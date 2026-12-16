@@ -1485,8 +1485,8 @@ struct Config {
     uint64_t head_model = 0;      // "Head from": the head side of the look comes from this second person (0 = off)
     bool pad = true;              // the editor works with a pad (creator.inc cc_pad_*)
     std::string pad_open = "RB+RIGHT";  // the pad buttons that open and close the editor together ("off": none)
-    // the editor's menu language (creator.inc ui_lang_*): a code with a plugins/modmee_language.<code>.tsv
-    // next to the plugin, "en" for the built-in English text, "file" for the older plugins/modmee_language.tsv
+    // the editor's menu language (creator.inc UI_LANGS): "en" or "zh-CN" (plugins/modmee_language.zh-CN.tsv);
+    // "file" for the older single plugins/modmee_language.tsv
     std::string language;
     bool language_seen = false;    // the ini has the key (without it the older single file still wins)
     int editor_vk = 0x74;               // the key that opens and closes the editor (editor_key=; F5 unless set)
@@ -1807,9 +1807,9 @@ const char* DEFAULT_INI =
     "# virtual-key code such as 0x7A. Keys the editor uses itself or that type in its search box are not taken, nor is\n"
     "# F4, the trainer menu's key (F5 then)\n"
     "editor_key=F5\n"
-    "# the editor's menu language: en = the built-in English text, or the code of a language pack next to the\n"
-    "# plugin (plugins/modmee_language.<code>.tsv). \"file\" is the older plugins/modmee_language.tsv, which is\n"
-    "# what the editor picks on its own while this line is left out. Settings > Language writes it.\n"
+    "# the editor's menu language: en (English) or zh-CN (Simplified Chinese). Settings > Language in the editor\n"
+    "# writes it and changes the words at once. While this line is left out, an older plugins/modmee_language.tsv\n"
+    "# is used if there is one.\n"
     "# language=en\n"
     "# Lucia's stock hair style and hair colours (hex): wearing these means \"no choice made\" = the person's hair\n"
     "stock=02b84ee7,afa8b4c2,18661102\n"

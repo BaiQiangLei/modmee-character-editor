@@ -645,8 +645,9 @@ std::string su_keep_tail(SuFont f, const std::string& t, float room)
             return t;
     static std::map<std::string, std::string> memo;
     static float memo_s = 0;
-    if (memo_s != g_ccw.s || memo.size() > 600)
-        memo.clear(), memo_s = g_ccw.s;
+    static uint32_t memo_g = 0;  // (another language: other widths)
+    if (memo_s != g_ccw.s || memo_g != g_lang_gen.load() || memo.size() > 600)
+        memo.clear(), memo_s = g_ccw.s, memo_g = g_lang_gen.load();
     const std::string key = std::to_string(static_cast<int>(f)) + "|" + std::to_string(static_cast<int>(room)) + "|" + t;
     if (const auto it = memo.find(key); it != memo.end())
         return it->second;
@@ -682,10 +683,11 @@ int su_help_h(const std::string& t)
     static std::map<std::string, int> memo;
     static float memo_s = 0;
     static int memo_w = 0;
+    static uint32_t memo_g = 0;  // (another language: other heights)
     const CcLay L = su_lay_of(false);
     const int width = L.list_x1 - L.list_x0 - cc_px(8);
-    if (memo_s != g_ccw.s || memo_w != width || memo.size() > 400)
-        memo.clear(), memo_s = g_ccw.s, memo_w = width;
+    if (memo_s != g_ccw.s || memo_w != width || memo_g != g_lang_gen.load() || memo.size() > 400)
+        memo.clear(), memo_s = g_ccw.s, memo_w = width, memo_g = g_lang_gen.load();
     if (const auto it = memo.find(t); it != memo.end())
         return it->second;
     const std::wstring ws = cc_w(t);
@@ -705,8 +707,9 @@ float su_opt_vw(const CcRow& r)
 {
     static std::map<std::string, float> memo;  // (by the row's text and the scale: the choices do not change often)
     static float memo_s = 0;
-    if (memo_s != g_ccw.s || memo.size() > 400)
-        memo.clear(), memo_s = g_ccw.s;
+    static uint32_t memo_g = 0;  // (another language: other widths)
+    if (memo_s != g_ccw.s || memo_g != g_lang_gen.load() || memo.size() > 400)
+        memo.clear(), memo_s = g_ccw.s, memo_g = g_lang_gen.load();
     if (const auto it = memo.find(r.text); it != memo.end())
         return it->second;
     const auto k = r.text.find('\x1f');
@@ -724,8 +727,9 @@ float su_opt_vw_page(const CcView& v)
 {
     static std::map<std::string, float> lab;  // the names' widths (bold, as the chosen row has it)
     static float lab_s = 0;
-    if (lab_s != g_ccw.s || lab.size() > 400)
-        lab.clear(), lab_s = g_ccw.s;
+    static uint32_t lab_g = 0;  // (another language: other widths)
+    if (lab_s != g_ccw.s || lab_g != g_lang_gen.load() || lab.size() > 400)
+        lab.clear(), lab_s = g_ccw.s, lab_g = g_lang_gen.load();
     float w = 0, need = 0;
     for (const auto& r : v.rows)
         if (r.kind == 7) {

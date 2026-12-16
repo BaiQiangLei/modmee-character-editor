@@ -1,8 +1,6 @@
-# UTF-8. Replace the English text after the tab. Save as plugins/modmee_language.<code>.tsv
-# (e.g. modmee_language.fr.tsv), then pick it with Settings > Language in the editor.
-# A "#name: ..." line below gives the name that row shows; without one it shows the code.
-# Saving as plugins/modmee_language.tsv still works and is listed as "Custom file".
-#name: English (copy)
+# UTF-8. Replace the English text after the tab and save as plugins/modmee_language.tsv: the editor uses it
+# while modmee.ini has no language= line. For Simplified Chinese, pick it in Settings > Language instead
+# (plugins/modmee_language.zh-CN.tsv has every label of the editor).
 A-Z	A-Z
 BODY	BODY
 Back of the head	Back of the head

@@ -531,7 +531,7 @@ are at the bottom right.
 | **10 Fit, naked and motion** | Walking style, anatomy, bounce, clothes fit and build. |
 | **11 Saved characters** | Save what is on now as a character (person, body and face together), put a saved one back on, or remove it (it asks twice and moves the file into `modmee_saved\removed`). Lucia and Jason each have their own list. |
 | **More sliders** | Body controls the game has no public name for yet. Their names are guessed from the bones they moved when the list was measured, so expect some wrong ones. |
-| **12 Settings** | The three look switches of the menu (a person's look, keep shop haircuts and tattoos, naked), each with a line on what it does, plus **Language** when a language pack sits next to the plugin. |
+| **12 Settings** | The three look switches of the menu (a person's look, keep shop haircuts and tattoos, naked), each with a line on what it does, plus **Language** (English or 简体中文). |
 
 On every wardrobe page the kinds sit in a strip at the top (click one, or <kbd>Left</kbd>/<kbd>Right</kbd>), each
 with how many pieces it has; a gold mark shows the kinds you picked something in. The pieces are a grid of
@@ -835,27 +835,26 @@ always agree.
 | `pad` | 1 (the default): the editor works with a controller (see [With a controller](#with-a-controller)). 0 switches that off. |
 | `pad_open` | The buttons that open and close the editor: hold the first ones, then press the last (default `RB+RIGHT`, for example `LB+RIGHT`; names: A B X Y LB RB L3 R3 UP DOWN LEFT RIGHT START VIEW; `off`: none). |
 | `editor_key` | The key that opens and closes the editor (default `F5`; new in 0.26.3): `F1` to `F24` except `F4`, `INSERT`, `HOME`, `END`, `PAUSE`, `SCROLLLOCK` or a virtual-key code such as `0x7A`. Letters, digits and the keys the editor uses itself are not taken (F5 stays, and the log says so). |
-| `language` | The editor's menu language: `en` for the built-in English text, or the code of a pack next to the plugin (`plugins/modmee_language.<code>.tsv`, so `zh-CN` for the bundled `modmee_language.zh-CN.tsv`). `file` is the older single `plugins/modmee_language.tsv`, which the editor picks on its own while this line is missing. **Settings > Language** in the editor writes it. |
+| `language` | The editor's menu language: `en` (English) or `zh-CN` (Simplified Chinese, from `plugins/modmee_language.zh-CN.tsv`). **Settings > Language** in the editor writes it. While the line is missing, an older single `plugins/modmee_language.tsv` is used if there is one. |
 | `add`, `remove`, `keep`, `skip` | Lists for single items (hex ids as the log shows them). |
 
 ### Menu language
 
-The editor draws English unless a language pack is next to the plugin. A pack is
-`plugins/modmee_language.<code>.tsv`: one `English<tab>translated` row per line, UTF-8, with an
-optional `#name: ...` line giving the name the editor shows for it. Simplified Chinese
-(`modmee_language.zh-CN.tsv`) ships with the mod; `plugins/modmee_language.example.tsv` is the full
-list of labels to start a new one from.
-
-Pick a pack in the editor with **F5 → Settings → Language** — it changes the text straight away and
-writes `language` to the ini. **Look for language packs again** on the same page re-reads the folder,
-for a pack you added or edited while the game runs. Only the words the editor draws are translated:
+Pick the editor's language with **F5 → Settings → Language**: English or 简体中文. The words change at
+once and the choice is written to `language` in the ini. Only the words the editor draws are translated:
 searching, saved character names and file paths keep their English keys.
+
+The Chinese words are `plugins/modmee_language.zh-CN.tsv`, one `English<tab>中文` line each (UTF-8). A
+line whose key starts with `*` is a piece of a longer text the editor builds, such as a name followed by
+`'s body`. While Chinese is chosen, any text the file has no line for is written once to
+`plugins/modmee_language_missing.txt` in the same format, ready to translate and copy into the file;
+choosing the language again in Settings reads the file again.
 
 ## In this repository
 
 | | |
 |---|---|
-| [`plugins/`](plugins) | The data files that ship next to the mod: the people list, the slider lists for Lucia and Jason, a measured body shape, and the menu language packs (`modmee_language.*.tsv`). |
+| [`plugins/`](plugins) | The data files that ship next to the mod: the people list, the slider lists for Lucia and Jason, a measured body shape, and the menu's Chinese words (`modmee_language.zh-CN.tsv`). |
 | [`source/`](source) | The full source of the loader (`modmee.asi`) and the mod (`modmee_core.dll`). |
 | [`assets/`](assets) | Pictures for this page. |
 | [Releases](https://github.com/Modmee/modmee-character-editor/releases) | The built mod, ready to copy into VISE's `plugins` folder. |
