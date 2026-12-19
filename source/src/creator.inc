@@ -12939,7 +12939,7 @@ void wd_offer_outer(int kind){
 void cc_press(const CcRow& r, int chip)
 {
 #ifdef MODMEE_LOCAL_GARMENTS
-    const bool fitsTry=r.act==gf::Try;
+    const bool fitsTry=gf::applies(r.act);
 #else
     const bool fitsTry=false;
 #endif
@@ -13021,7 +13021,7 @@ void cc_press(const CcRow& r, int chip)
             g_cc_undo.erase(g_cc_undo.begin());
         g_cc_redo.clear();
         g_cc_undo_key = 0;
-        if(fitsTry)g_cc_undo.back().what="GTAFits outfit";
+        if(fitsTry)g_cc_undo.back().what=gf::undo_label(r.act,r.arg);
         if (cmw)
             g_cc_undo.back().what = cpy_undo_what;  // copy modes: "Alicia's clothes" (the Undo / Redo note names it)
     }

@@ -86,18 +86,57 @@ static int fits_test(){
     CHECK_FITS(click(gf::Page,3)&&click(gf::Select,19)&&wait());
     CHECK_FITS(!gf::compatible()&&find(gf::Try)<0&&draw(L"wrong-lead.png"));
     g_cc_who=g_who_played=PERSCHAR_LUCIA;
-    CHECK_FITS(draw(L"lucia.png")&&gf::ui.outfit.id=="3019"&&gf::count()==3);
-    CHECK_FITS(gf::ui.picks[6].arg<0 && gf::ui.picks[1].conflict && gf::ui.picks[3].conflict);
-    CHECK_FITS(click(gf::Toggle,1)&&click(gf::Toggle,2)&&!gf::ui.picks[1].chosen&&click(gf::Toggle,3)&&gf::count()==5);
+    CHECK_FITS(draw(L"lucia.png")&&gf::ui.outfit.id=="3019"&&gf::count()==4);
+    CHECK_FITS(gf::ui.picks[6].arg>=0 && gf::ui.picks[1].conflict && gf::ui.picks[3].conflict);
+    CHECK_FITS(click(gf::Toggle,1)&&click(gf::Toggle,2)&&!gf::ui.picks[1].chosen&&click(gf::Toggle,3)&&gf::count()==6);
     CHECK_FITS(g_wear.kinds==original && g_cc_undo.empty());
     build();g_cc.sel=find(gf::Try);
-    CHECK_FITS(draw(L"selection.png")&&click(gf::Try)&&g_wear.kinds.size()==5&&g_cc_undo.size()==1);
-    CHECK_FITS(g_wear.kinds.at(12).front().h==0x3421f55b&&g_wear.kinds.at(15).front().h==0x536c21f7);
+    CHECK_FITS(draw(L"selection.png")&&click(gf::Try)&&gf::ui.prompt&&g_wear.kinds==original&&g_cc_undo.empty());
+    CHECK_FITS(click(gf::ApplyPrompt)&&g_wear.kinds.size()==6&&g_cc_undo.size()==1);
+    CHECK_FITS(g_wear.kinds.at(12).front().h==0x3421f55b&&g_wear.kinds.at(15).front().h==0x536c21f7&&g_wear.kinds.at(31).front().h==0x990817b3u);
     cc_undo(false);CHECK_FITS(g_wear.kinds==original);
+    puts("PASS Lucia hair + conflict selection through the copy prompt");
+    g_cc_who=g_who_played=PERSCHAR_JASON;
+    gf::request("3021");
+    CHECK_FITS(wait());
+    CHECK_FITS(gf::ui.outfit.id=="3021"&&gf::ui.picks.size()==10&&gf::count()==10);
+    CHECK_FITS(find(gf::Cat,gf::CAT_OUTFIT)>=0&&find(gf::Cat,gf::CAT_HAIR)>=0&&find(gf::Cat,gf::CAT_MAKEUP)>=0&&
+               find(gf::Cat,gf::CAT_TATTOOS)>=0&&find(gf::Cat,gf::CAT_N)>=0);
+    auto mixed=g_wear.kinds;
+    CHECK_FITS(click(gf::Try)&&gf::ui.prompt&&g_wear.kinds==mixed&&g_cc_undo.empty());
+    build();
+    CHECK_FITS(find(gf::PromptToggle,gf::CAT_OUTFIT)>=0&&find(gf::PromptToggle,gf::CAT_HAIR)>=0&&
+               find(gf::PromptToggle,gf::CAT_MAKEUP)>=0&&find(gf::PromptToggle,gf::CAT_TATTOOS)>=0);
+    CHECK_FITS(draw(L"prompt.png"));
+    CHECK_FITS(click(gf::PromptToggle,gf::CAT_HAIR,1)&&!gf::ui.inc[gf::CAT_HAIR]);
+    CHECK_FITS(click(gf::ApplyPrompt)&&!gf::ui.prompt&&g_wear.kinds.count(31)==0&&g_wear.kinds.count(32)==0&&
+               g_wear.kinds.count(36)&&g_wear.kinds.count(37)&&g_wear.kinds.count(38)&&g_wear.kinds.at(38).size()==2&&
+               g_wear.kinds.count(0)&&g_wear.kinds.count(17)&&g_wear.kinds.count(39));
+    CHECK_FITS(g_cc_undo.size()==1&&g_cc_undo.back().what=="GTAFits outfit, makeup, tattoos");
+    cc_undo(false);CHECK_FITS(g_wear.kinds==mixed);
+    g_cc_hair.t[0].on=true;
+    CHECK_FITS(click(gf::Cat,gf::CAT_HAIR)&&g_wear.kinds.size()==3&&g_wear.kinds.count(31)&&
+               g_wear.kinds.count(32)&&g_wear.kinds.count(33)&&!g_cc_hair.any());
+    CHECK_FITS(g_cc_undo.size()==1&&g_cc_undo.back().what=="GTAFits hair");
+    cc_undo(false);CHECK_FITS(g_wear.kinds==mixed);
+    CHECK_FITS(click(gf::Cat,gf::CAT_MAKEUP)&&g_wear.kinds.size()==2&&g_wear.kinds.count(36)&&g_wear.kinds.count(37));
+    CHECK_FITS(g_cc_undo.size()==1&&g_cc_undo.back().what=="GTAFits makeup");
+    cc_undo(false);CHECK_FITS(g_wear.kinds==mixed);
+    CHECK_FITS(click(gf::Cat,gf::CAT_TATTOOS)&&g_wear.kinds.size()==1&&g_wear.kinds.count(38)&&g_wear.kinds.at(38).size()==2);
+    CHECK_FITS(g_cc_undo.size()==1&&g_cc_undo.back().what=="GTAFits tattoos");
+    cc_undo(false);CHECK_FITS(g_wear.kinds==mixed);
+    CHECK_FITS(click(gf::Cat,gf::CAT_OUTFIT)&&g_wear.kinds.size()==3&&g_wear.kinds.count(0)&&g_wear.kinds.count(17)&&g_wear.kinds.count(39));
+    CHECK_FITS(g_cc_undo.size()==1&&g_cc_undo.back().what=="GTAFits outfit");
+    cc_undo(false);CHECK_FITS(g_wear.kinds==mixed);
+    CHECK_FITS(click(gf::Cat,gf::CAT_N)&&g_wear.kinds.size()==9&&g_wear.kinds.at(38).size()==2);
+    CHECK_FITS(g_cc_undo.size()==1&&g_cc_undo.back().what=="GTAFits everything");
+    cc_undo(false);CHECK_FITS(g_wear.kinds==mixed);
+    CHECK_FITS(click(gf::Try)&&gf::ui.prompt&&click(gf::PromptBack)&&!gf::ui.prompt);
+    puts("PASS hair, makeup, tattoos, stackables, category buttons and copy prompt");
     gf::request("1");gtafits::cancel();CHECK_FITS(draw(L"loading.png"));
     gf::request("1");CHECK_FITS(!wait()&&!gf::ui.loading&&draw(L"offline.png")&&find(gf::Try)<0);
     CHECK_FITS(click(gf::Back)&&click(gf::Close)&&!gf::ui.open&&g_wear.kinds==original);
-    puts("PASS wrong lead, Lucia 3+2, independent conflicts, unsupported hair, undo, loading, network error, Back");
+    puts("PASS wrong lead, Lucia hair, categories, stackables, prompt, undo, loading, network error, Back");
     return 0;
 #undef CHECK_FITS
 }

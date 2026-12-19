@@ -22,6 +22,16 @@ b614f943 Cargo Mini Skirt (Black)
 8e967c99 Twist Halter Top (White)
 990817b3 Voluminous Curls
 eaa4e0a6 Wide Visor Shades (Pink-Black & Purple)"""
+MIXED = """8bf724a7 Leonida Oranges T-Shirt (White & Blue)
+3436e09a Slouch Beanie (Blue Checkered)
+b54c9127 90s Preppy
+1f0805bf Ash Blonde
+24cdc4d4 Boxed Beard
+d7286217 80s Pop Shimmer
+11cf6789 Abstract Silver
+67a18b64 A Call To Adventure
+322d7907 Aim and Fire
+1a212810 Left Brow Bar (Silver)"""
 
 
 def fixtures(folder):
@@ -43,7 +53,7 @@ def fixtures(folder):
         heading = f'Top Player-Created {lead} Outfits (48)' if lead else 'Latest Community Outfits'
         content = ''.join(rows if lead else rows[:36])
         (folder/f'list{suffix}.public').write_text(f'<section><h2>{heading}</h2><ul>{content}</ul></section>')
-    for number, leads, pieces in [(3015,['jason'],JASON),(3019,['lucia'],LUCIA),(3020,['lucia','jason'],JASON)]:
+    for number, leads, pieces in [(3015,['jason'],JASON),(3019,['lucia'],LUCIA),(3020,['lucia','jason'],JASON),(3021,['jason'],MIXED)]:
         links = ''.join(f'<a href="/outfits/{lead}"></a>' for lead in leads)
         items = []
         for line in pieces.splitlines():

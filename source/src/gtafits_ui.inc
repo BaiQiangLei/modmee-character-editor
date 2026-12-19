@@ -2,13 +2,15 @@
 // the regular wardrobe edit transaction, after all selected rows revalidate.
 namespace gf {
 using namespace gtafits;
+enum Cat { CAT_OUTFIT=0, CAT_HAIR, CAT_MAKEUP, CAT_TATTOOS, CAT_N };
+constexpr int CAT_ALL=(1<<CAT_N)-1;
 struct Pick {
     int arg=-1;
     std::string reason;
     bool adapted=false,conflict=false,chosen=false;
 };
 struct Screen {
-    bool open=false,loading=false;
+    bool open=false,loading=false,prompt=false;
     int filter=0,page=0,saved=1,lead=0;
     std::string detail,error,query;
     std::vector<size_t> hits;
@@ -16,6 +18,7 @@ struct Screen {
     std::vector<Card> cards;
     Outfit outfit;
     std::vector<Pick> picks;
+    bool inc[CAT_N]={true,true,true,true};  // copy prompt: categories to include
 } ui;
 uint64_t revision=1;
 int lead(){
@@ -33,7 +36,6 @@ Pick resolve(const Tag& t,int owner,int target) {
     auto src=t.hash?wd_find(t.hash):nullptr;
     if(!src || !src->name)return miss("ID unavailable");
     if(fullName(*src)!=t.label)return miss("Name or colour mismatch");
-    if(!su_outfit_kind(src->cat))return miss("Outside Clothes and accessories");
     auto exact=src;
     if(src->sex && src->sex!=target){
         if(owner==3 || !wd_garment(src->cat))return miss("Other character");
@@ -50,19 +52,77 @@ Pick resolve(const Tag& t,int owner,int target) {
     if(wd_places(exact->h).empty())return miss("Unknown clothing slot");
     return {int(exact-wd::PIECES),{},src!=exact};
 }
+int kind_cat(int k){
+    if((k>=31&&k<=35)||k==41)return CAT_HAIR;
+    if(k==36||k==37)return CAT_MAKEUP;
+    if(k==38)return CAT_TATTOOS;
+    return CAT_OUTFIT;
+}
+const char* item_cat(int k){
+    if((k>=31&&k<=35)||k==41)return "Hair";
+    if(k==36||k==37)return "Makeup";
+    if(k==38)return "Tattoos";
+    if((k>=17&&k<=25)||k==39||k==40||k==42)return "Accessory";
+    return "Clothes";
+}
 bool clash(int a,int b){
     if(a<0||b<0)return false;
     int x=wd_arg_kind(a),y=wd_arg_kind(b);
-    return x==y || (modmee::wardrobe::blocked(x)&wd_bit(y)) ||
-        wd_share_place(wd_places(wd_arg_item(a).h),wd_places(wd_arg_item(b).h));
+    if(x==y)return !wd_stack(x);  // stackable kinds hold several distinct pieces at once
+    if(modmee::wardrobe::blocked(x)&wd_bit(y))return true;
+    if(wd_stack(x)||wd_stack(y))return false;  // stackables may share places with other layers
+    const bool ax=(x>=31&&x<=35)||x==41,ay=(y>=31&&y<=35)||y==41;
+    if(ax&&ay)return false;  // hair, colour, beard and brows are separate picks
+    return wd_share_place(wd_places(wd_arg_item(a).h),wd_places(wd_arg_item(b).h));
 }
 void match(){
     ui.lead=lead();ui.picks.clear();++revision;
+    ui.prompt=false;
+    for(int c=0;c<CAT_N;++c)ui.inc[c]=true;
     if(!indexed()||!ui.lead)return;
     for(auto& t:ui.outfit.tags)ui.picks.push_back(resolve(t,ui.outfit.lead,ui.lead));
     for(size_t i=0;i<ui.picks.size();++i)for(size_t k=0;k<i;++k)
         if(clash(ui.picks[i].arg,ui.picks[k].arg))ui.picks[i].conflict=ui.picks[k].conflict=true;
     for(auto& p:ui.picks)p.chosen=p.arg>=0 && !p.conflict && ui.outfit.lead!=3;
+}
+int present_mask(){
+    int m=0;
+    for(auto& p:ui.picks)if(p.arg>=0)m|=1<<kind_cat(wd_arg_kind(p.arg));
+    return m;
+}
+int chosen_mask(){
+    int m=0;
+    for(auto& p:ui.picks)if(p.chosen&&p.arg>=0)m|=1<<kind_cat(wd_arg_kind(p.arg));
+    return m;
+}
+int cat_pieces(int c){
+    int n=0;
+    for(auto& p:ui.picks)if(p.chosen&&p.arg>=0&&kind_cat(wd_arg_kind(p.arg))==c)++n;
+    return n;
+}
+bool applies(int act){return act==Try||act==Cat||act==ApplyPrompt;}
+std::string undo_label(int act,int arg){
+    if(act==Cat){
+        if(arg==CAT_HAIR)return "GTAFits hair";
+        if(arg==CAT_MAKEUP)return "GTAFits makeup";
+        if(arg==CAT_TATTOOS)return "GTAFits tattoos";
+        if(arg==CAT_N)return "GTAFits everything";
+        return "GTAFits outfit";
+    }
+    if(act==ApplyPrompt){
+        static const char* const parts[CAT_N]={"outfit","hair","makeup","tattoos"};
+        const int pm=present_mask();
+        std::string s="GTAFits";
+        bool first=true;
+        for(int c=0;c<CAT_N;++c)
+            if(ui.inc[c]&&(pm&(1<<c))){
+                s+=first?" ":", ";
+                s+=parts[c];
+                first=false;
+            }
+        return first?"GTAFits outfit":s;
+    }
+    return "GTAFits outfit";
 }
 void jump(int sel=1){++revision;++g_cc.top;g_cc.sel=sel;}
 void close(){
@@ -83,7 +143,8 @@ void request(std::string id={}){
         ui.cards.clear();ui.hits.clear();ui.page=0;
         g_cc.search.clear();ui.query.clear();
     }
-    ui.detail=id;ui.outfit={};ui.picks.clear();ui.error.clear();
+    ui.detail=id;ui.outfit={};ui.picks.clear();ui.error.clear();ui.prompt=false;
+    for(int c=0;c<CAT_N;++c)ui.inc[c]=true;
     ui.loading=gtafits::start({ui.filter,id});
     if(!ui.loading)ui.error="Could not start outfit reader.";
     jump();
@@ -121,33 +182,60 @@ std::string clipboard(){
 }
 bool compatible(){return ui.lead && (ui.outfit.lead==ui.lead||ui.outfit.lead==3);}
 int count(){return int(std::count_if(ui.picks.begin(),ui.picks.end(),[](auto& p){return p.chosen;}));}
-void apply(){
+bool apply(int mask){
     if(!compatible()||ui.lead!=lead()||!indexed()||ui.loading||ui.detail.empty()||ui.detail!=ui.outfit.id||
        ui.picks.size()!=ui.outfit.tags.size()||!count()||g_pe.on||g_wear_cross||g_cc.cmp||!g_cc.open||
        g_cc.page!=P_WD-3||su_tryon_on()||g_wd_bake_saved||!sharing::guard()){
-        g_cc_note="Character or preview changed. Review again.";return;
+        g_cc_note="Character or preview changed. Review again.";return false;
     }
     std::vector<int> args;
+    std::map<int,std::vector<Item>> want;
     for(size_t i=0;i<ui.picks.size();++i){
         auto& p=ui.picks[i];
-        if(!p.chosen)continue;
-        if(p.arg<0||resolve(ui.outfit.tags[i],ui.outfit.lead,ui.lead).arg!=p.arg||
-           std::any_of(args.begin(),args.end(),[&](int a){return clash(a,p.arg);})){
-            match();g_cc_note="Wardrobe changed. Review the list again.";return;
+        if(!p.chosen||p.arg<0)continue;
+        const int k=wd_arg_kind(p.arg);
+        if(!(mask&(1<<kind_cat(k))))continue;
+        if(resolve(ui.outfit.tags[i],ui.outfit.lead,ui.lead).arg!=p.arg){
+            match();g_cc_note="Wardrobe changed. Review the list again.";return false;
         }
+        if(std::any_of(args.begin(),args.end(),[&](int a){return clash(a,p.arg);})){
+            g_cc_note="These pieces cannot be combined. Nothing applied.";return false;
+        }
+        Item it=wd_arg_item(p.arg);
+        auto& v=want[k];
+        if(wd_stack(k)){
+            if(!wd_item_in(v,it.h))v.push_back(it);
+        }else v={it};
         args.push_back(p.arg);
     }
+    if(args.empty()){
+        g_cc_note=ui.prompt?"Choose at least one category with selected pieces.":"No selected pieces in that category.";
+        return false;
+    }
     // Same category replacement as saved outfits, leaving other categories alone.
+    // Stackable kinds keep every selected piece; single-piece kinds replace.
     // Do not toggle an already worn piece off, even in Layered mode.
     auto next=g_wear;
-    for(auto a:args)su_put(next,wd_arg_kind(a),{wd_arg_item(a)});
-    for(auto a:args)if(!next.has(wd_arg_kind(a))||next.kinds.at(wd_arg_kind(a))!=std::vector<Item>{wd_arg_item(a)}){
-        g_cc_note="These pieces cannot be combined. Nothing applied.";return;
+    for(auto& [k,v]:want)su_put(next,k,v);
+    for(auto& [k,v]:want)if(!next.has(k)||next.kinds.at(k)!=v){
+        g_cc_note="These pieces cannot be combined. Nothing applied.";return false;
     }
-    if(next.kinds==g_wear.kinds){g_cc_note="Already selected.";return;}
+    const bool hair=(mask&(1<<CAT_HAIR))!=0;
+    bool hairOff=false;
+    if(hair&&g_cc_hair.any()){
+        // The outfit's hair colour wins: turn any-colour overrides off (Undo restores them).
+        for(auto& c:g_cc_hair.t)c.on=false;
+        hairOff=true;
+    }
+    if(next.kinds==g_wear.kinds&&!hairOff){g_cc_note="Already selected.";return false;}
+    if(hairOff)cc_touch();
     g_wear=std::move(next);
+    const bool wasPrompt=ui.prompt;
+    ui.prompt=false;
+    if(wasPrompt){++g_cc.top;g_cc.sel=1;}
     wd_changed("Trying "+std::to_string(args.size())+" pieces. Undo before closing F5 to revert.");
     ++revision;
+    return true;
 }
 bool rows(CcView& v){
     if(!ui.open)return false;
@@ -166,7 +254,8 @@ bool rows(CcView& v){
     Result r;while(gtafits::poll(r))receive(std::move(r));
     bool detail=!ui.detail.empty();
     v.fitsList=(detail?-1:1)*(1+ui.filter*100+ui.page);
-    v.keys="Choose an outfit to review   Enter select   Undo reverts a try-on";
+    v.keys=detail?"Enter or Left/Right change   Up/Down choose   Undo reverts a try-on"
+                 :"Choose an outfit to review   Enter select   Undo reverts a try-on";
     size_t first=v.rows.size();
     if(!detail){
         cc_row(v,2,"GTAFits   /   Browse outfits");
@@ -189,6 +278,23 @@ bool rows(CcView& v){
             if(ui.page+1<int(pages))cc_row(v,0,"Next page",Page,ui.page+1);
             if(ui.page)cc_row(v,0,"Previous page",Page,ui.page-1);
         }
+    }else if(ui.prompt){
+        cc_row(v,2,"GTAFits   /   Copy categories");
+        cc_row(v,4,"Choose what to copy from this outfit. Enter or Left/Right changes Yes/No.");
+        static const char* const ask[CAT_N]={"Copy clothes & accessories?","Copy hair & facial hair?",
+                                             "Copy makeup & nails?","Copy tattoos?"};
+        const int pm=present_mask();
+        int chosen=0;
+        for(int c=0;c<CAT_N;++c){
+            if(!(pm&(1<<c)))continue;
+            cc_row(v,7,std::string(ask[c])+"\x1f" "Yes|No",PromptToggle,c,ui.inc[c]?"10":"01",ui.inc[c]);
+            if(ui.inc[c])chosen+=cat_pieces(c);
+        }
+        if(chosen)
+            cc_row(v,0,"Copy selected categories",ApplyPrompt,0,std::to_string(chosen)+(chosen==1?" piece":" pieces"));
+        else
+            cc_row(v,4,"Choose at least one category with selected pieces.");
+        cc_row(v,0,"Back to review",PromptBack,0,"change pieces");
     }else{
         cc_row(v,2,"GTAFits   /   Review");
         cc_row(v,0,"Back to outfits",Back);
@@ -207,15 +313,27 @@ bool rows(CcView& v){
                 if(!compatible()||i>=ui.picks.size()){cc_row(v,4,t.label);continue;}
                 auto& p=ui.picks[i];
                 if(p.arg<0){cc_row(v,4,t.label+"  /  "+p.reason);continue;}
+                const int k=wd_arg_kind(p.arg);
                 std::string hint=p.chosen?"Selected":p.conflict?"Conflict - choose one":"Off";
                 if(p.adapted)hint+=ui.lead==1?" / Jason cut":" / Lucia cut";
-                cc_row(v,0,t.label,Toggle,int(i),hint+"   /   "+WD_SHORT[wd_arg_kind(p.arg)],p.chosen);
+                cc_row(v,0,std::string(item_cat(k))+"  -  "+t.label,Toggle,int(i),hint+"   /   "+WD_SHORT[k],p.chosen);
                 v.rows.back().pic=97;
             }
             if(compatible()&&count()&&indexed()){
                 cc_row(v,0,"Try on selected",Try,count(),std::to_string(count())+" of "+std::to_string(o.tags.size()));
                 v.rows.back().pic=82;
+                if(chosen_mask()&~1)cc_row(v,4,"Hair, makeup or tattoos selected: choose which categories to copy next.");
             }else if(compatible()&&indexed())cc_row(v,4,"No pieces selected.");
+            if(compatible()&&indexed()){
+                static const char* const copy[CAT_N+1]={"Copy outfit & accessories","Copy hair & facial hair",
+                    "Copy makeup & nails","Copy tattoos","Copy everything"};
+                for(int c=0;c<CAT_N;++c){
+                    const int n=cat_pieces(c);
+                    cc_row(v,0,copy[c],Cat,c,n?std::to_string(n)+(n==1?" piece":" pieces"):"none");
+                }
+                const int all=count();
+                cc_row(v,0,copy[CAT_N],Cat,CAT_N,std::to_string(all)+(all==1?" piece":" pieces"));
+            }
             cc_row(v,0,"Back to outfits",Back);
         }
     }
@@ -226,7 +344,7 @@ bool rows(CcView& v){
     return true;
 }
 bool press(const CcRow& r,int chip){
-    if(r.act<Open||r.act>Close)return false;
+    if(r.act<Open||r.act>PromptBack)return false;
     if(!g_cc.open||g_cc.cmp||g_pe.on||g_wear_cross||g_cc.page!=P_WD-3)return true;
     if(r.act==Open){
         if(!ui.open){
@@ -258,7 +376,7 @@ bool press(const CcRow& r,int chip){
         break;
     case Back:
         gtafits::cancel();ui.loading=false;ui.detail.clear();ui.outfit={};ui.picks.clear();ui.error.clear();
-        jump(ui.saved);photos();break;
+        ui.prompt=false;jump(ui.saved);photos();break;
     case Toggle:
         if(compatible()&&r.arg>=0&&size_t(r.arg)<ui.picks.size()){
             auto& p=ui.picks[r.arg];
@@ -268,7 +386,34 @@ bool press(const CcRow& r,int chip){
             }
         }
         break;
-    case Try:apply();break;
+    case Try:
+        if(chosen_mask()&~1){
+            const int pm=present_mask();
+            for(int c=0;c<CAT_N;++c)ui.inc[c]=(pm&(1<<c))!=0;
+            ui.prompt=true;++revision;++g_cc.top;g_cc.sel=1;
+        }else apply(CAT_ALL);
+        break;
+    case Cat:
+        if(r.arg>=0&&r.arg<=CAT_N){
+            const int mask=r.arg==CAT_N?CAT_ALL:(1<<r.arg);
+            if(!(chosen_mask()&mask)){g_cc_note="No selected pieces in that category.";++revision;break;}
+            apply(mask);
+        }
+        break;
+    case PromptToggle:
+        if(r.arg>=0&&r.arg<CAT_N){
+            ui.inc[r.arg]=chip==0?true:chip==1?false:!ui.inc[r.arg];
+            ++revision;
+        }
+        break;
+    case ApplyPrompt:{
+        int mask=0;
+        for(int c=0;c<CAT_N;++c)if(ui.inc[c])mask|=1<<c;
+        apply(mask);
+        break;
+    }
+    case PromptBack:
+        ui.prompt=false;++revision;++g_cc.top;g_cc.sel=1;break;
     case Close:close();jump(0);break;
     }
     return true;

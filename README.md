@@ -22,7 +22,7 @@ Open **F5 → Clothes**. Browse community outfits, pick just the pieces you like
 | [GTAFits](https://gtafits.com/) | [Garment Studio](GARMENT-STUDIO.md) |
 | --- | --- |
 | ![F5 title search for blue across the Latest feed](assets/fits-search.png) | ![Custom clothing fit controls and a synthetic striped shirt](assets/studio-fit.png) |
-| **GTAFits** → Latest, Jason or Lucia. Type `blue` to find titles like *Boardwalk Blues* across every page of that feed. Open a result, resolve conflicts and choose **Try on selected**. | **Custom clothing** → Import a garment file. Choose the meshes, fit the garment, adjust its shape and recolour up to eight regions. Save it in the selected lead’s library. |
+| **GTAFits** → Latest, Jason or Lucia. Type `blue` to find titles like *Boardwalk Blues* across every page of that feed. Open a result, resolve conflicts and choose **Try on selected**: outfits can include clothes, accessories, hair, makeup, nails and tattoos, with a Yes/No prompt and direct category copy buttons on the review page. | **Custom clothing** → Import a garment file. Choose the meshes, fit the garment, adjust its shape and recolour up to eight regions. Save it in the selected lead’s library. |
 
 *Offline F5 panel captures with synthetic examples. Actual listings change. Live fit, colours and clipping still need in-game verification.*
 
