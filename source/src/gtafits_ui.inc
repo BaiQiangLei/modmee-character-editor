@@ -224,12 +224,17 @@ bool apply(int mask){
     }
     // Clean the selected categories first, then apply the new pieces:
     // stackable kinds keep every selected piece; single-piece kinds replace.
-    // Bra (6) and underwear (13) are never cleaned or cleared by copying; an
-    // outfit that supplies them replaces them, otherwise the current pick remains.
+    // Bra (6), underwear (13) and the lower-body garments (bodysuits/dresses/
+    // coveralls 7-9, pants/shorts/skirts/bikini bottoms/leggings 10-14, shoes
+    // and socks 15-16) are never blanket-cleaned by copying: an outfit that
+    // supplies them replaces them through the normal conflict resolution
+    // below (and keeps bra/underwear), otherwise the current lower-body
+    // outfit stays on. Backing out of the editor or an outfit must never
+    // leave the character bottomless.
     // Do not toggle an already worn piece off, even in Layered mode.
     auto next=g_wear;
     for(int k=0;k<WD_N;++k){
-        if(!(mask&(1<<kind_cat(k)))||wd_keep_on_clean(k)||!wd_can_none(k))continue;
+        if(!(mask&(1<<kind_cat(k)))||wd_keep_on_clean(k)||wd_keep_lower_on_clean(k)||!wd_can_none(k))continue;
         const auto it=next.kinds.find(k);
         if(it!=next.kinds.end()&&!it->second.empty())su_put(next,k,{},true);
     }

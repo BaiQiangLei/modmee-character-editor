@@ -10319,7 +10319,7 @@ void lc_put(uint64_t model, const std::string& name, const std::vector<Item>* ou
             const auto it = picks.find(k);
             if (it != picks.end())
                 su_put(w, k, it->second, true);
-            else if (!wd_keep_on_clean(k) && (v2 ? !held.count(k) : (!outfit && pg == 3 && !blind && !held.count(k))) && wd_can_none(k) &&
+            else if (!wd_keep_on_clean(k) && !wd_keep_lower_on_clean(k) && (v2 ? !held.count(k) : (!outfit && pg == 3 && !blind && !held.count(k))) && wd_can_none(k) &&
                      (w.has(k) ? !w.kinds.at(k).empty() : !wd_worn_in(g_wd_seen, k).empty())) {
                 // a kind of clothes they do not wear: off (the wardrobe's "None"). dress_v2=1: also for Copy clothes and on
                 // the jewellery page - the copy is what they wear, not their pieces laid over yours.

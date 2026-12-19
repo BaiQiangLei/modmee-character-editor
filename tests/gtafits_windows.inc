@@ -151,18 +151,61 @@ static int fits_test(){
                g_wear.kinds.at(33).front().h==0x24cdc4d4u);
     CHECK_FITS(g_cc_undo.back().what=="GTAFits hair");
     cc_undo(false);CHECK_FITS(g_wear.kinds==seeded);
-    CHECK_FITS(click(gf::Cat,gf::CAT_N)&&g_wear.kinds.at(4).empty()&&g_wear.kinds.at(10).empty()&&
+    CHECK_FITS(click(gf::Cat,gf::CAT_N)&&g_wear.kinds.at(4).empty()&&
                g_wear.kinds.at(20).empty()&&g_wear.kinds.at(41).empty()&&
                g_wear.kinds.at(36).front().h==0xd7286217u&&g_wear.kinds.at(37).front().h==0x11cf6789u&&
                g_wear.kinds.at(0).front().h==0x8bf724a7u&&g_wear.kinds.at(38).size()==2);
-    CHECK_FITS(g_wear.kinds.at(6)==seeded.at(6)&&g_wear.kinds.at(13)==seeded.at(13));
+    // 3021 has no lower-body or footwear pieces: cleaning must not strip the seeded pants/bra/underwear.
+    CHECK_FITS(g_wear.kinds.at(10)==seeded.at(10)&&g_wear.kinds.at(6)==seeded.at(6)&&g_wear.kinds.at(13)==seeded.at(13));
     CHECK_FITS(g_cc_undo.back().what=="GTAFits everything");
     cc_undo(false);CHECK_FITS(g_wear.kinds==seeded);
+    // Seeded pants/shoes/socks/underwear survive opening the feed, backing out with Back/Close
+    // (Escape path) without applying, and a Copy everything that supplies no lower-body pieces.
+    g_wear={};
+    g_wear.kinds[10]={{0x51A9C1BEU,0}};  // pants
+    g_wear.kinds[15]={{0xE202D665U,0}};  // shoes
+    g_wear.kinds[16]={{0x12510F45U,0}};  // socks
+    g_wear.kinds[13]={{0xA0BB721BU,0}};  // underwear
+    g_wear.kinds[6]={{0x9F022EE9U,0}};   // bra
+    g_wear.kinds[4]={{0x0C6BC76FU,0}};   // old jacket, cleaned by an outfit copy
+    auto seededLower=g_wear.kinds;
+    gf::request("3021");CHECK_FITS(wait());
+    CHECK_FITS(click(gf::Back)&&g_wear.kinds==seededLower);
+    gf::request("3021");CHECK_FITS(wait());
+    CHECK_FITS(click(gf::Cat,gf::CAT_OUTFIT)&&g_wear.kinds.at(10)==seededLower.at(10)&&
+               g_wear.kinds.at(15)==seededLower.at(15)&&g_wear.kinds.at(16)==seededLower.at(16)&&
+               g_wear.kinds.at(13)==seededLower.at(13)&&g_wear.kinds.at(6)==seededLower.at(6)&&
+               g_wear.kinds.at(4).empty());
+    // Backing out of the review/feed or closing the editor keeps the lower body intact.
+    CHECK_FITS(click(gf::Back)&&click(gf::Close)&&!gf::ui.open&&g_wear.kinds.at(10)==seededLower.at(10)&&
+               g_wear.kinds.at(15)==seededLower.at(15)&&g_wear.kinds.at(16)==seededLower.at(16));
+    CHECK_FITS(click(gf::Open)&&wait());
+    gf::close();CHECK_FITS(g_wear.kinds.at(10)==seededLower.at(10)&&g_wear.kinds.at(15)==seededLower.at(15)&&
+               g_wear.kinds.at(16)==seededLower.at(16)&&g_wear.kinds.at(13)==seededLower.at(13)&&
+               g_wear.kinds.at(6)==seededLower.at(6));
+    cc_undo(false);CHECK_FITS(g_wear.kinds==seededLower);
+    CHECK_FITS(click(gf::Open)&&wait());
+    // An outfit that does supply different lower-body pieces still replaces the seeded pants
+    // (shorts from 3015) and keeps bra/underwear/socks.
+    g_wear={};
+    g_wear.kinds[10]={{0x51A9C1BEU,0}};
+    g_wear.kinds[16]={{0x12510F45U,0}};
+    g_wear.kinds[13]={{0xA0BB721BU,0}};
+    g_wear.kinds[6]={{0x9F022EE9U,0}};
+    auto seededShorts=g_wear.kinds;
+    gf::request("3015");CHECK_FITS(wait()&&gf::count()==7);
+    CHECK_FITS(click(gf::Cat,gf::CAT_OUTFIT)&&
+               !(g_wear.kinds.count(10)&&!g_wear.kinds.at(10).empty())&&
+               g_wear.kinds.at(11).size()==1&&g_wear.kinds.at(11).front().h==0x591711D9U&&
+               g_wear.kinds.at(15).size()==1&&g_wear.kinds.at(16).front().h==0x1CD3F55FU&&
+               g_wear.kinds.at(13)==seededShorts.at(13)&&g_wear.kinds.at(6)==seededShorts.at(6));
+    cc_undo(false);CHECK_FITS(g_wear.kinds==seededShorts);
     gf::request("3022");CHECK_FITS(wait()&&gf::count()==2);
     CHECK_FITS(click(gf::Cat,gf::CAT_OUTFIT)&&g_wear.kinds.at(6).front().h==0x7641dbfbu&&
-               g_wear.kinds.at(13).front().h==0x8211522fu&&g_wear.kinds.at(4).empty()&&g_wear.kinds.at(10).empty());
+               g_wear.kinds.at(13).front().h==0x8211522fu&&
+               g_wear.kinds.at(10)==seededShorts.at(10)&&g_wear.kinds.at(16)==seededShorts.at(16));
     CHECK_FITS(g_cc_undo.back().what=="GTAFits outfit");
-    cc_undo(false);CHECK_FITS(g_wear.kinds==seeded);
+    cc_undo(false);CHECK_FITS(g_wear.kinds==seededShorts);
     // GTAFits fixes: unnamed pants resolve, couple outfits adapt shoes to the lead's cut,
     // and Copy outfit / Copy everything replace seeded pants and shoes while cleaning stays intact.
     g_wear={};
@@ -190,13 +233,13 @@ static int fits_test(){
                g_wear.kinds.at(4).empty()&&g_wear.kinds.at(6)==seeded2.at(6)&&g_wear.kinds.at(13)==seeded2.at(13));
     cc_undo(false);CHECK_FITS(g_wear.kinds==seeded2);
     g_wear.kinds=seeded;  // restore the earlier seeded set for the Copy clothes check below
-    // People's Copy clothes with dress_v2 clears old clothing but never bra/underwear.
+    // People's Copy clothes with dress_v2 clears old upper clothing but never bra/underwear/lower body.
     g_cfg.dress_v2=true;
     std::vector<Item> donor{{0x8bf724a7u,0}};
     lc_put(0,"Donor",&donor);
     g_cfg.dress_v2=false;
     CHECK_FITS(g_wear.kinds.at(6)==seeded.at(6)&&g_wear.kinds.at(13)==seeded.at(13)&&
-               g_wear.kinds.at(4).empty()&&g_wear.kinds.at(10).empty()&&
+               g_wear.kinds.at(4).empty()&&g_wear.kinds.at(10)==seeded.at(10)&&
                g_wear.kinds.at(0).front().h==0x8bf724a7u);
     g_wear={};
     gf::request("1");gtafits::cancel();CHECK_FITS(draw(L"loading.png"));

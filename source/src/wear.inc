@@ -35,6 +35,11 @@ inline bool wd_stack(int k) { return modmee::wardrobe::stack(k); }
 inline bool wd_can_none(int k) { return k != 31 && k != 32 && k != 34 && k != 35; }
 // Underwear kept by cleaning and copying: bras & bikini tops (6) and bikini bottoms & leggings (13).
 inline bool wd_keep_on_clean(int k) { return k == 6 || k == 13; }
+// Lower-body garments (bodysuits/dresses/coveralls 7-9, pants/shorts/skirts/
+// bikini bottoms/leggings 10-14, shoes 15 and socks 16) are not blanket-cleaned
+// when a copy supplies no replacement: taking them all off leaves the character
+// bottomless. Supplied pieces still replace them through conflict resolution.
+inline bool wd_keep_lower_on_clean(int k) { return k >= 7 && k <= 16; }
 inline bool wd_full_body(int k) { return (modmee::wardrobe::bit(k)&modmee::wardrobe::suits)!=0; }
 inline bool wd_top_bottom(int k) { return (modmee::wardrobe::bit(k)&(modmee::wardrobe::tops|modmee::wardrobe::bottoms))!=0; }
 // Clothing categories can compete even with distinct physical slots. Resolve
