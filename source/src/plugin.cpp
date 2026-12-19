@@ -1644,6 +1644,7 @@ struct Config {
     bool language_seen = false;    // the ini has the key (without it the older single file still wins)
     int editor_vk = 0x74;               // the key that opens and closes the editor (editor_key=; F5 unless set)
     std::string editor_key = "F5";      // ... and its name for the help line
+    float ui_scale = 1.0f;              // F5 editor menu scale (ui_scale=; 1.0 default, 0.3..2.0)
     bool dress_gate = true;       // dressgate.inc: the game's own outfits for the played one get the look and the set first
     bool look_unknown = false;    // lookfilter (wear_ui.inc look_off): 1 = a whole look carries every piece of its person, also those no table knows (as before 12-11)
     std::unordered_set<uint32_t> look_keep, look_drop;  // lookfilter: pieces or places (hex) that always / never go on with a look (look_keep=, look_drop=)
@@ -1965,6 +1966,8 @@ const char* DEFAULT_INI =
     "# virtual-key code such as 0x7A. Keys the editor uses itself or that type in its search box are not taken, nor is\n"
     "# F4, the trainer menu's key (F5 then)\n"
     "editor_key=F5\n"
+    "# F5 editor menu scale (1.0 default; 0.6-0.75 on 4K displays). 0.3 to 2.0\n"
+    "ui_scale=1.0\n"
     "# the editor's menu language: en = the built-in English text, or the code of a language pack next to the\n"
     "# plugin (plugins/modmee_language.<code>.tsv). \"file\" is the older plugins/modmee_language.tsv, which is\n"
     "# what the editor picks on its own while this line is left out. Settings > Language writes it.\n"
@@ -2053,6 +2056,10 @@ void load_cfg(bool force)
             }
         }
         else if (k == "dress_gate") c.dress_gate = on;
+        else if (k == "ui_scale") {
+            const double x = atof(v.c_str());
+            c.ui_scale = std::isfinite(x) ? std::clamp(static_cast<float>(x), 0.3f, 2.0f) : 1.0f;
+        }
         else if (k == "close_hold") c.close_hold = std::clamp(atof(v.c_str()), 0.0, 5.0);
         else if (k == "edit_twin") c.edit_twin = v == "2" ? 2 : (on ? 1 : 0);
 #ifndef LOOK_ONLY
@@ -2138,9 +2145,9 @@ void load_cfg(bool force)
     logf("config: enabled=%d body_meshes=%d shape=%d skip_noise=%d keep_unknown=%d apply_mode=%d period=%.2f capture_shape=%d add=%zu remove=%zu keep=%zu skip=%zu",
          g_cfg.enabled, g_cfg.body_meshes, g_cfg.shape, g_cfg.skip_noise, g_cfg.keep_unknown, g_cfg.apply_mode, g_cfg.period,
          g_cfg.capture_shape, g_cfg.add.size(), g_cfg.remove.size(), g_cfg.keep.size(), g_cfg.skip.size());
-    logf("config: frame=%d glasses=%d stand=%d custom_looks=%d source_clothes=%d dress_gate=%d dress_v2=%d body_swap=%d hair_hit=%d pad=%d pad_open=%s editor_key=%s",
+    logf("config: frame=%d glasses=%d stand=%d custom_looks=%d source_clothes=%d dress_gate=%d dress_v2=%d body_swap=%d hair_hit=%d pad=%d pad_open=%s editor_key=%s ui_scale=%.2f",
          g_cfg.frame, g_cfg.glasses, g_cfg.stand, g_cfg.custom_looks, g_cfg.source_clothes, g_cfg.dress_gate, g_cfg.dress_v2, g_cfg.body_swap, g_cfg.hair_hit,
-         g_cfg.pad, g_cfg.pad_open.c_str(), g_cfg.editor_key.c_str());
+         g_cfg.pad, g_cfg.pad_open.c_str(), g_cfg.editor_key.c_str(), g_cfg.ui_scale);
     if (!bad_key.empty())
         logf("config: editor_key=%s cannot open the editor - F5 stays. Use F1 to F24, INSERT, HOME, END, PAUSE, SCROLLLOCK or a virtual-key code such as 0x7A; not a "
              "key the editor uses itself (arrows, Enter, Esc, Delete ...), one that types in its search box, or F4 (the trainer menu's)",

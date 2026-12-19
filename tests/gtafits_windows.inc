@@ -163,6 +163,33 @@ static int fits_test(){
                g_wear.kinds.at(13).front().h==0x8211522fu&&g_wear.kinds.at(4).empty()&&g_wear.kinds.at(10).empty());
     CHECK_FITS(g_cc_undo.back().what=="GTAFits outfit");
     cc_undo(false);CHECK_FITS(g_wear.kinds==seeded);
+    // GTAFits fixes: unnamed pants resolve, couple outfits adapt shoes to the lead's cut,
+    // and Copy outfit / Copy everything replace seeded pants and shoes while cleaning stays intact.
+    g_wear={};
+    g_wear.kinds[10]={{0x9D58B3A0U,0}};  // old pants, not in 3023
+    g_wear.kinds[15]={{0xE202D665U,0}};  // old shoes, not in 3023
+    g_wear.kinds[4]={{0x0C6BC76FU,0}};   // old jacket, not in 3023
+    g_wear.kinds[6]={{0x9F022EE9U,0}};   // old bra, kept
+    g_wear.kinds[13]={{0xA0BB721BU,0}};  // old underwear, kept
+    auto seeded2=g_wear.kinds;
+    gf::request("3023");CHECK_FITS(wait());
+    CHECK_FITS(gf::ui.outfit.lead==3&&gf::ui.picks.size()==3);
+    CHECK_FITS(gf::ui.picks[0].arg>=0&&!gf::ui.picks[0].adapted&&wd_arg_item(gf::ui.picks[0].arg).h==0x51A9C1BEU);
+    CHECK_FITS(gf::ui.picks[1].arg>=0&&gf::ui.picks[1].adapted&&wd_arg_item(gf::ui.picks[1].arg).h==0xF5CA6141U);
+    CHECK_FITS(gf::ui.picks[2].arg>=0&&!gf::ui.picks[2].adapted&&wd_arg_item(gf::ui.picks[2].arg).h==0x8BF724A7U);
+    CHECK_FITS(gf::count()==0);
+    CHECK_FITS(click(gf::Toggle,0)&&click(gf::Toggle,1)&&click(gf::Toggle,2)&&gf::count()==3);
+    CHECK_FITS(click(gf::Cat,gf::CAT_OUTFIT)&&g_wear.kinds.at(10).front().h==0x51A9C1BEU&&
+               g_wear.kinds.at(15).front().h==0xF5CA6141U&&g_wear.kinds.at(0).front().h==0x8BF724A7U&&
+               g_wear.kinds.at(4).empty()&&g_wear.kinds.at(6)==seeded2.at(6)&&g_wear.kinds.at(13)==seeded2.at(13));
+    cc_undo(false);CHECK_FITS(g_wear.kinds==seeded2);
+    gf::request("3023");CHECK_FITS(wait());
+    CHECK_FITS(click(gf::Toggle,0)&&click(gf::Toggle,1)&&click(gf::Toggle,2)&&gf::count()==3);
+    CHECK_FITS(click(gf::Cat,gf::CAT_N)&&g_wear.kinds.at(10).front().h==0x51A9C1BEU&&
+               g_wear.kinds.at(15).front().h==0xF5CA6141U&&g_wear.kinds.at(0).front().h==0x8BF724A7U&&
+               g_wear.kinds.at(4).empty()&&g_wear.kinds.at(6)==seeded2.at(6)&&g_wear.kinds.at(13)==seeded2.at(13));
+    cc_undo(false);CHECK_FITS(g_wear.kinds==seeded2);
+    g_wear.kinds=seeded;  // restore the earlier seeded set for the Copy clothes check below
     // People's Copy clothes with dress_v2 clears old clothing but never bra/underwear.
     g_cfg.dress_v2=true;
     std::vector<Item> donor{{0x8bf724a7u,0}};

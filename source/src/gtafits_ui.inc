@@ -32,20 +32,30 @@ std::string fullName(const wd::Piece& p) {
     return s;
 }
 Pick resolve(const Tag& t,int owner,int target) {
+    (void)owner;
     auto miss=[](const char* msg){return Pick{-1,msg};};
     auto src=t.hash?wd_find(t.hash):nullptr;
-    if(!src || !src->name)return miss("ID unavailable");
-    if(fullName(*src)!=t.label)return miss("Name or colour mismatch");
+    if(!src)return miss("ID unavailable");
+    if(src->name){
+        if(fullName(*src)!=t.label)return miss("Name or colour mismatch");
+    }else if(src->var){
+        // Some catalogue pieces have no name string (e.g. the Pressed Crease Pants):
+        // the tag's label still names them on GTAFits, so match its colour/variant.
+        const std::string var=wd::STR[src->var], suffix=" ("+var+")";
+        if(t.label!=var && !(t.label.size()>=suffix.size() &&
+            t.label.compare(t.label.size()-suffix.size(),suffix.size(),suffix)==0))
+            return miss("Name or colour mismatch");
+    }
     auto exact=src;
     if(src->sex && src->sex!=target){
-        if(owner==3 || !wd_garment(src->cat))return miss("Other character");
+        if(!wd_garment(src->cat))return miss("Other character");
         exact=nullptr;
         for(auto& p:wd::PIECES)
             if(p.cat==src->cat && p.sex==target && p.name==src->name && p.var==src->var){
                 if(exact)return miss("Ambiguous variant");
                 exact=&p;
             }
-        if(!exact)return miss("No matching cut");
+        if(!exact)return miss("Other character");
     }
     if(!target || !wd_fits(*exact,3-target))return miss("Other character");
     if(!wd_usable(*exact)||wd_hidden_fit(exact->h))return miss("Unavailable in this wardrobe");

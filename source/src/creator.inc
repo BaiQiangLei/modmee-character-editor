@@ -1991,7 +1991,8 @@ DWORD WINAPI cc_ui_thread(void*)
         POINT o{0, 0};
         GetClientRect(game, &cr);
         ClientToScreen(game, &o);
-        g_ccw.s = std::clamp(cr.bottom / 1080.f, 0.75f, 2.5f);
+        const float ui_scale = std::isfinite(g_cfg.ui_scale) ? std::clamp(g_cfg.ui_scale, 0.3f, 2.0f) : 1.0f;
+        g_ccw.s = std::clamp(cr.bottom / 1080.f, 0.75f, 2.5f) * ui_scale;
         const int W = cr.right, H = cr.bottom;  // the whole game window: a screen of its own
         const int x = o.x, y = o.y;
         if (W < 900 || H < 500) {

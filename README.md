@@ -1033,6 +1033,7 @@ always agree.
 | `pad` | 1 (the default): the editor works with a controller (see [With a controller](#with-a-controller)). 0 switches that off. |
 | `pad_open` | The buttons that open and close the editor: hold the first ones, then press the last (default `RB+RIGHT`, for example `LB+RIGHT`; names: A B X Y LB RB L3 R3 UP DOWN LEFT RIGHT START VIEW; `off`: none). |
 | `editor_key` | The key that opens and closes the editor (default `F5`; new in 0.26.3): `F1` to `F24` except `F4`, `INSERT`, `HOME`, `END`, `PAUSE`, `SCROLLLOCK` or a virtual-key code such as `0x7A`. Letters, digits and the keys the editor uses itself are not taken (F5 stays, and the log says so). |
+| `ui_scale` | F5 editor menu scale (default `1.0`; clamped to 0.3–2.0). Use `0.6`–`0.75` on 4K displays where the menu looks too large. This install uses `0.65`. |
 | `language` | The editor's menu language: `en` for the built-in English text, or the code of a pack next to the plugin (`plugins/modmee_language.<code>.tsv`, so `zh-CN` for the bundled `modmee_language.zh-CN.tsv`). `file` is the older single `plugins/modmee_language.tsv`, which the editor picks on its own while this line is missing. **Settings > Language** in the editor writes it. |
 | `add`, `remove`, `keep`, `skip` | Lists for single items (hex ids as the log shows them). |
 

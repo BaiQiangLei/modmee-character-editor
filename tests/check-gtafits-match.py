@@ -26,14 +26,16 @@ std::vector<int> wd_places(uint32_t h){return {16};}
 int main(){
     Tag t{"Sports Socks (White)",1};
     assert(resolve(t,1,1).reason=="Ambiguous variant");
-    assert(resolve(t,3,1).reason=="Other character");
+    assert(resolve(t,3,1).reason=="Ambiguous variant");
     wd::PIECES[2].var=3;
     assert(resolve(t,1,1).arg==1&&resolve(t,1,1).adapted);
+    assert(resolve(t,3,1).arg==1&&resolve(t,3,1).adapted);
     wd::PIECES[1].var=3;
-    assert(resolve(t,1,1).arg==-1);
+    assert(resolve(t,1,1).arg==-1&&resolve(t,1,1).reason=="Other character");
+    assert(resolve(t,3,1).reason=="Other character");
     assert(resolve(t,2,2).arg==0&&!resolve(t,2,2).adapted);
     t.label="Sports Socks (Black)"; assert(resolve(t,2,2).arg==-1);
-    puts("PASS ambiguous and absent cuts refused, couples stay on their native rig, exact colour and ID required");
+    puts("PASS ambiguous and absent cuts refused, couples adapt garments to the lead's cut, exact colour and ID required");
 }
 '''
 with tempfile.TemporaryDirectory() as folder:
