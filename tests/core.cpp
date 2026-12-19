@@ -112,6 +112,9 @@ int main() {
     assert(wardrobe::stack(38) && !wardrobe::stack(31));
     assert(wardrobe::blocked(7)&wardrobe::bit(12));
     assert(!(wardrobe::blocked(4)&wardrobe::bit(0)));
+    assert(wardrobe::separateLayers(8,13) && wardrobe::separateLayers(13,8));
+    assert(wardrobe::separateLayers(8,14) && wardrobe::separateLayers(14,8));
+    assert(!wardrobe::separateLayers(8,12) && !wardrobe::separateLayers(8,10));
     const auto inspect=[](Row row) {
         return Appearance<Part>::resolve(row,[](Part p){return static_cast<Layer>(p.h);});
     };
