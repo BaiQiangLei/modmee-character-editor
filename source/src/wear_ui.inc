@@ -925,8 +925,10 @@ bool iu_press(const CcRow&,int);
 namespace gf {
 constexpr int Open=18320,Filter=18321,Page=18322,Select=18323,Paste=18324,Refresh=18325,Back=18326,Toggle=18327,Try=18328,Close=18329;
 constexpr int Cat=18330,ApplyPrompt=18331,PromptToggle=18332,PromptBack=18333;
+constexpr int SaveOutfit=18334,Star=18335;
 bool rows(CcView&);
 bool press(const CcRow&,int);
+bool toggle_star(const CcRow&);
 bool applies(int act);
 std::string undo_label(int act,int arg);
 void close();

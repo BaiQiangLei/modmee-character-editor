@@ -69,6 +69,7 @@
 #include "core/tattoo.hpp"
 #include "core/ink_composition.hpp"
 #include "core/favorites.hpp"
+#include "core/gtafits_stars.hpp"
 #include "core/editor_options.hpp"
 #include "core/body_finish.hpp"
 #include "core/shape_library.hpp"

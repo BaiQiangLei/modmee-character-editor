@@ -14425,7 +14425,8 @@ void cc_tick()
                 cc_reset_all();
             logf("ui1: top bar RESET (%s)", g_pe.on ? "the person" : main ? "back to the original defaults" : "everything to the base look");
         } else if (e.type == editor_input::Favorite) {
-            wd_toggle_favorite(now.rows[e.a]);
+            if(row_ok(e.a) && g_cc.page==P_WD-3 && g_cc.open && gf::toggle_star(now.rows[e.a])) { cc_publish(); return; }
+            if(row_ok(e.a)) wd_toggle_favorite(now.rows[e.a]);
         } else if (e.type==editor_input::ExpandStyles) {
             if(row_ok(e.a) && cc_is_wd(g_cc.page) && su_is_card(now.rows[e.a])) {
                 g_grid_style=2;
@@ -14528,6 +14529,7 @@ void cc_tick()
         return;
     }
     if (front && !g_ccm.st && !g_cc.cmp && star && row_ok(g_cc.sel) && now.rows[g_cc.sel].favorite_key) {
+        if(g_cc.page==P_WD-3 && g_cc.open && gf::toggle_star(now.rows[g_cc.sel])) { cc_publish(); return; }
         wd_toggle_favorite(now.rows[g_cc.sel]);
         cc_publish();
         return;

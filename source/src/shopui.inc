@@ -2210,6 +2210,13 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             d.text(SF_ROW_B,r.text,tx,y+25*s,tw,42*s,fg);
             d.text(SF_VALUE,r.value,tx,y+67*s,tw,35*s,sel?SU_INK:SU_TEAL);
             fits(i==v.sel,r.text,tw);
+            if(r.favorite_key){
+                const float size=31*s,sx=LX0+pw-size-4*s,sy=y+9*s;
+                const float top=std::max(sy,static_cast<float>(L.top)),bottom=std::min(sy+size,static_cast<float>(L.bot));
+                d.round(sx,sy,size,size,size/2,su_a(SU_INK,.90f));
+                d.wtext(SF_ICON,r.favorite?L"\xE735":L"\xE734",sx,sy,size,size,r.favorite?SU_GOLD:SU_WHITE,1);
+                if(bottom>top)g_suh.boxes.push_back({sx,top,sx+size,bottom,19,i});
+            }
         }else if(r.kind==0 && r.pic==97){
             bar();
             d.text(SF_ROW_B,r.text,LX0+12*s,y+1*s,LW-24*s,35*s,fg);

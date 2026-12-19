@@ -5,6 +5,9 @@ static int fits_test(){
     struct Stop { ~Stop(){gf::close();gtafits::shutdown();su_free();CoUninitialize();} } stop;
     g_dir=std::filesystem::temp_directory_path()/L"fits-panel";
     std::filesystem::create_directories(g_dir);
+    {std::error_code ec;std::filesystem::remove_all(g_dir/"modmee_saved",ec);std::filesystem::remove(g_dir/"modmee_gtafits_stars.txt",ec);}
+    gf::g_photo_cache.clear();
+    gf::load_stars(true);
     g_cc.open=true;g_cc.page=P_WD-3;g_cc_who=g_who_played=PERSCHAR_JASON;
     g_cfg.enabled=false;g_cfg.f5_session_yield=false;g_not_offered_read=true;
     g_wd_slots_done=true;g_wd_read=std::size(wd::PIECES);g_wd_kits.resize(g_wd_read);
@@ -241,11 +244,105 @@ static int fits_test(){
     CHECK_FITS(g_wear.kinds.at(6)==seeded.at(6)&&g_wear.kinds.at(13)==seeded.at(13)&&
                g_wear.kinds.at(4).empty()&&g_wear.kinds.at(10)==seeded.at(10)&&
                g_wear.kinds.at(0).front().h==0x8bf724a7u);
+    // GTAFits stars: star a card, render the badge, filter Starred, search, unstar,
+    // star from Review, and keep the list across a simulated restart.
+    gf::close();
+    CHECK_FITS(click(gf::Open)&&wait()&&gf::ui.filter==0&&gf::ui.cards.size()==36);
+    build();
+    const int cardRow=find(gf::Select,0);
+    CHECK_FITS(cardRow>=0&&v.rows[cardRow].favorite_key==3000&&!v.rows[cardRow].favorite);
+    auto staleStar=v.rows[cardRow];staleStar.transaction^=1;
+    CHECK_FITS(!gf::toggle_star(staleStar));
+    auto wearStar=g_wear.kinds;
+    const auto undoStar=g_cc_undo.size();
+    CHECK_FITS(gf::toggle_star(v.rows[cardRow]));
+    CHECK_FITS(g_wear.kinds==wearStar&&g_cc_undo.size()==undoStar);
+    CHECK_FITS(std::filesystem::exists(gf::stars_path()));
+    CHECK_FITS(gf::load_stars(true)&&gf::g_stars.has(3000));
+    build();
+    CHECK_FITS(v.rows[find(gf::Select,0)].favorite);
+    CHECK_FITS(draw(L"card-star.png"));
+    bool badge=false;
+    for(const auto& b:g_suh.boxes)if(b.kind==19&&b.i==find(gf::Select,0))badge=true;
+    CHECK_FITS(badge);
+    CHECK_FITS(click(gf::Filter,0,3));
+    build();
+    CHECK_FITS(gf::ui.filter==3&&gf::ui.cards.size()==1&&gf::ui.hits.size()==1&&gf::ui.cards[0].id=="3000");
+    CHECK_FITS(find(gf::Select,0)>=0);
+    g_cc.search="street";build();CHECK_FITS(gf::ui.hits.size()==1);
+    g_cc.search="ocean";build();CHECK_FITS(gf::ui.hits.empty());
+    bool noMatch=false;
+    for(const auto& r:v.rows)if(r.kind==4&&r.text.find("0 matches")!=std::string::npos)noMatch=true;
+    CHECK_FITS(noMatch);
+    g_cc.search.clear();build();CHECK_FITS(gf::ui.hits.size()==1);
+    CHECK_FITS(draw(L"starred.png"));
+    CHECK_FITS(gf::toggle_star_entry("3010","Streetwear 10","00000000-0000-0000-0000-000000000010.png"));
+    build();
+    CHECK_FITS(gf::ui.cards.size()==2&&gf::ui.cards[0].id=="3010"&&gf::ui.cards[1].id=="3000");
+    CHECK_FITS(gf::toggle_star(v.rows[find(gf::Select,0)]));
+    build();CHECK_FITS(gf::ui.cards.size()==1&&gf::ui.cards[0].id=="3000");
+    CHECK_FITS(gf::toggle_star(v.rows[find(gf::Select,0)]));
+    build();CHECK_FITS(gf::ui.cards.empty()&&gf::ui.hits.empty());
+    bool noStars=false;
+    for(const auto& r:v.rows)if(r.kind==4&&r.text.find("No starred outfits yet")!=std::string::npos)noStars=true;
+    CHECK_FITS(noStars&&draw(L"starred-empty.png"));
+    CHECK_FITS(gf::load_stars(true)&&!gf::g_stars.has(3000)&&!gf::g_stars.has(3010));
+   // Star from the Review page and the Insert-key path.
+    gf::request("3015");CHECK_FITS(wait());
+    build();
+    CHECK_FITS(find(gf::Star)>=0&&v.rows[find(gf::Star)].text=="Star this outfit");
+    CHECK_FITS(click(gf::Star));build();
+    CHECK_FITS(gf::g_stars.has(3015)&&v.rows[find(gf::Star)].text=="Unstar this outfit");
+    CHECK_FITS(gf::toggle_star(v.rows[find(gf::Star)]));build();
+    CHECK_FITS(!gf::g_stars.has(3015)&&v.rows[find(gf::Star)].text=="Star this outfit");
+    // Save as Modmee outfit: writes a preset without touching g_wear or Undo.
+    auto wearSave=g_wear.kinds;
+    const auto undoBeforeSave=g_cc_undo.size();
+    CHECK_FITS(click(gf::SaveOutfit));
+    CHECK_FITS(g_wear.kinds==wearSave&&g_cc_undo.size()==undoBeforeSave);
+    CHECK_FITS(g_cc_note.find("Saved as outfit 1")!=std::string::npos);
+    WearSet savedOutfit;int savedSex=0;std::string savedLabel;
+    CHECK_FITS(su_outfit_read(1,savedOutfit,savedSex,savedLabel));
+    CHECK_FITS(savedSex==2&&savedLabel=="Boardwalk Blues");
+    CHECK_FITS(savedOutfit.kinds.count(0)&&savedOutfit.kinds.at(0).front().h==0x8BF724A7U);
+    CHECK_FITS(savedOutfit.kinds.count(11)&&savedOutfit.kinds.at(11).front().h==0x591711D9U);
+    CHECK_FITS(savedOutfit.kinds.count(15)&&savedOutfit.kinds.at(15).size()==1);
+    // Hair/makeup/tattoo picks are skipped with an explicit hint.
+    gf::request("3021");CHECK_FITS(wait());
+    build();
+    bool hint=false;
+    for(const auto& r:v.rows)if(r.kind==4&&r.text.find("Hair, makeup and tattoos are not part")!=std::string::npos)hint=true;
+    CHECK_FITS(hint);
+    auto wearSave2=g_wear.kinds;
+    const auto undoBeforeSave2=g_cc_undo.size();
+    CHECK_FITS(click(gf::SaveOutfit));
+    CHECK_FITS(g_wear.kinds==wearSave2&&g_cc_undo.size()==undoBeforeSave2);
+    CHECK_FITS(g_cc_note.find("Saved as outfit 2")!=std::string::npos);
+    CHECK_FITS(su_outfit_read(2,savedOutfit,savedSex,savedLabel)&&savedSex==2&&savedLabel=="Together");
+    CHECK_FITS(savedOutfit.kinds.count(0)&&!savedOutfit.kinds.count(31)&&!savedOutfit.kinds.count(36)&&!savedOutfit.kinds.count(38));
+    // Wrong lead is refused with a note and no file.
+    gf::request("3019");CHECK_FITS(wait()&&gf::ui.outfit.id=="3019"&&!gf::compatible());
+    build();CHECK_FITS(find(gf::SaveOutfit)>=0);
+    CHECK_FITS(click(gf::SaveOutfit));
+    CHECK_FITS(g_cc_note.find("other lead")!=std::string::npos&&!std::filesystem::exists(g_dir/"modmee_saved"/L"outfit_3.txt"));
+    // Restart persistence: reload stars from disk and show them in Starred without loading a feed.
+    gf::close();
+    CHECK_FITS(gf::toggle_star_entry("3002","Streetwear 2","00000000-0000-0000-0000-000000000002.webp"));
+    CHECK_FITS(gf::toggle_star_entry("3010","Streetwear 10","00000000-0000-0000-0000-000000000010.png"));
+    gf::g_stars={};gf::g_stars_loaded=false;
+    CHECK_FITS(gf::load_stars(true)&&gf::g_stars.has(3002)&&gf::g_stars.has(3010));
+    CHECK_FITS(click(gf::Open)&&wait());
+    CHECK_FITS(click(gf::Filter,0,3));build();
+    CHECK_FITS(gf::ui.filter==3&&!gf::ui.loading&&gf::ui.cards.size()==2&&
+               gf::ui.cards[0].id=="3010"&&gf::ui.cards[1].id=="3002");
+    CHECK_FITS(gf::ui.cards[0].title=="Streetwear 10"&&gf::ui.cards[1].title=="Streetwear 2");
+    CHECK_FITS(gf::ui.cards[0].file=="00000000-0000-0000-0000-000000000010.png");
     g_wear={};
     gf::request("1");gtafits::cancel();CHECK_FITS(draw(L"loading.png"));
     gf::request("1");CHECK_FITS(!wait()&&!gf::ui.loading&&draw(L"offline.png")&&find(gf::Try)<0);
     CHECK_FITS(click(gf::Back)&&click(gf::Close)&&!gf::ui.open&&g_wear.kinds==original);
     puts("PASS wrong lead, Lucia hair, categories, stackables, prompt, undo, clean-before-copy, underwear kept, loading, network error, Back");
+    puts("PASS GTAFits stars: card badge, Starred chips/search/empty, unstar, Review star, restart reload; Save as Modmee outfit");
     return 0;
 #undef CHECK_FITS
 }
