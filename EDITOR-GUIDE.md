@@ -33,7 +33,7 @@ Open **F5 → Clothes → Custom clothing**. See [the garment guide](GARMENT-STU
 
 ## F5 menu scale
 
-The F5 editor menu scales with `ui_scale` in `modmee.ini` (default `1.0`, clamped to `0.3`–`2.0`). On 4K displays where the menu looks too large, set `0.6`–`0.75`; this install uses `0.65`. Fonts, rows and click areas follow the same scale, and the file is read again when saved.
+The F5 editor menu scales with `ui_scale` in `modmee.ini` (default `1.0`, clamped to `0.3`–`2.0`). On 4K displays where the menu looks too large, set `0.6`–`0.75`. Fonts, rows and click areas follow the same scale, and the file is read again when saved.
 
 ## Package checks
 
