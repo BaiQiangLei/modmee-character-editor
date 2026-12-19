@@ -212,11 +212,18 @@ bool apply(int mask){
         g_cc_note=ui.prompt?"Choose at least one category with selected pieces.":"No selected pieces in that category.";
         return false;
     }
-    // Same category replacement as saved outfits, leaving other categories alone.
-    // Stackable kinds keep every selected piece; single-piece kinds replace.
+    // Clean the selected categories first, then apply the new pieces:
+    // stackable kinds keep every selected piece; single-piece kinds replace.
+    // Bra (6) and underwear (13) are never cleaned or cleared by copying; an
+    // outfit that supplies them replaces them, otherwise the current pick remains.
     // Do not toggle an already worn piece off, even in Layered mode.
     auto next=g_wear;
-    for(auto& [k,v]:want)su_put(next,k,v);
+    for(int k=0;k<WD_N;++k){
+        if(!(mask&(1<<kind_cat(k)))||wd_keep_on_clean(k)||!wd_can_none(k))continue;
+        const auto it=next.kinds.find(k);
+        if(it!=next.kinds.end()&&!it->second.empty())su_put(next,k,{},true);
+    }
+    for(auto& [k,v]:want)su_put(next,k,v,true);
     for(auto& [k,v]:want)if(!next.has(k)||next.kinds.at(k)!=v){
         g_cc_note="These pieces cannot be combined. Nothing applied.";return false;
     }

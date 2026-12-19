@@ -133,10 +133,49 @@ static int fits_test(){
     cc_undo(false);CHECK_FITS(g_wear.kinds==mixed);
     CHECK_FITS(click(gf::Try)&&gf::ui.prompt&&click(gf::PromptBack)&&!gf::ui.prompt);
     puts("PASS hair, makeup, tattoos, stackables, category buttons and copy prompt");
+    // Clean the selected categories before copying; bra (6) and underwear (13) survive every path.
+    g_wear={};
+    g_wear.kinds[4]={{0x0C6BC76FU,0}};   // old jacket, not in 3021
+    g_wear.kinds[10]={{0x51A9C1BEU,0}};  // old pants, not in 3021
+    g_wear.kinds[20]={{0x614A7A58U,0}};  // old glasses, not in 3021
+    g_wear.kinds[41]={{0x83675BCEU,0}};  // old chest hair, not in 3021
+    g_wear.kinds[36]={{0x1B3FCBDDU,0}};  // old makeup, replaced by 3021
+    g_wear.kinds[6]={{0x9F022EE9U,0}};   // old bra, kept (3021 has a shirt but no bra)
+    g_wear.kinds[13]={{0xA0BB721BU,0}};  // old underwear, kept (3021 has no underwear)
+    auto seeded=g_wear.kinds;
+    gf::request("3021");CHECK_FITS(wait());
+    CHECK_FITS(click(gf::Cat,gf::CAT_HAIR)&&g_wear.kinds.at(41).empty()&&
+               g_wear.kinds.at(4)==seeded.at(4)&&g_wear.kinds.at(10)==seeded.at(10)&&
+               g_wear.kinds.at(6)==seeded.at(6)&&g_wear.kinds.at(13)==seeded.at(13)&&
+               g_wear.kinds.at(31).front().h==0xb54c9127u&&g_wear.kinds.at(32).front().h==0x1f0805bfu&&
+               g_wear.kinds.at(33).front().h==0x24cdc4d4u);
+    CHECK_FITS(g_cc_undo.back().what=="GTAFits hair");
+    cc_undo(false);CHECK_FITS(g_wear.kinds==seeded);
+    CHECK_FITS(click(gf::Cat,gf::CAT_N)&&g_wear.kinds.at(4).empty()&&g_wear.kinds.at(10).empty()&&
+               g_wear.kinds.at(20).empty()&&g_wear.kinds.at(41).empty()&&
+               g_wear.kinds.at(36).front().h==0xd7286217u&&g_wear.kinds.at(37).front().h==0x11cf6789u&&
+               g_wear.kinds.at(0).front().h==0x8bf724a7u&&g_wear.kinds.at(38).size()==2);
+    CHECK_FITS(g_wear.kinds.at(6)==seeded.at(6)&&g_wear.kinds.at(13)==seeded.at(13));
+    CHECK_FITS(g_cc_undo.back().what=="GTAFits everything");
+    cc_undo(false);CHECK_FITS(g_wear.kinds==seeded);
+    gf::request("3022");CHECK_FITS(wait()&&gf::count()==2);
+    CHECK_FITS(click(gf::Cat,gf::CAT_OUTFIT)&&g_wear.kinds.at(6).front().h==0x7641dbfbu&&
+               g_wear.kinds.at(13).front().h==0x8211522fu&&g_wear.kinds.at(4).empty()&&g_wear.kinds.at(10).empty());
+    CHECK_FITS(g_cc_undo.back().what=="GTAFits outfit");
+    cc_undo(false);CHECK_FITS(g_wear.kinds==seeded);
+    // People's Copy clothes with dress_v2 clears old clothing but never bra/underwear.
+    g_cfg.dress_v2=true;
+    std::vector<Item> donor{{0x8bf724a7u,0}};
+    lc_put(0,"Donor",&donor);
+    g_cfg.dress_v2=false;
+    CHECK_FITS(g_wear.kinds.at(6)==seeded.at(6)&&g_wear.kinds.at(13)==seeded.at(13)&&
+               g_wear.kinds.at(4).empty()&&g_wear.kinds.at(10).empty()&&
+               g_wear.kinds.at(0).front().h==0x8bf724a7u);
+    g_wear={};
     gf::request("1");gtafits::cancel();CHECK_FITS(draw(L"loading.png"));
     gf::request("1");CHECK_FITS(!wait()&&!gf::ui.loading&&draw(L"offline.png")&&find(gf::Try)<0);
     CHECK_FITS(click(gf::Back)&&click(gf::Close)&&!gf::ui.open&&g_wear.kinds==original);
-    puts("PASS wrong lead, Lucia hair, categories, stackables, prompt, undo, loading, network error, Back");
+    puts("PASS wrong lead, Lucia hair, categories, stackables, prompt, undo, clean-before-copy, underwear kept, loading, network error, Back");
     return 0;
 #undef CHECK_FITS
 }

@@ -9435,12 +9435,12 @@ std::vector<uint16_t> su_rand_pool(int k)
     return out;
 }
 // kind k of the set becomes v (empty: taken off), as a pick on the page makes it
-void su_put(WearSet& w, int k, std::vector<Item> v)
+void su_put(WearSet& w, int k, std::vector<Item> v, bool keep_underwear = false)
 {
     if (k < 0 || k >= WD_N || (v.empty() && !wd_can_none(k)))
         return;
     if (!v.empty() && wd_garment(k))
-        wd_replace_conflicts(w,k,v.front());
+        wd_replace_conflicts(w,k,v.front(),keep_underwear);
     if (!w.has(k))
         wd_note_was(w, k);
     if (!g_pe.on)
@@ -10045,9 +10045,11 @@ void su_outfit_load(int n)
     for (int pg : SU_OUTFIT_PAGES)
         for (int k : WD_PAGES[pg].kinds) {
             const auto it = o.kinds.find(k);
-            if (it != o.kinds.end())
-                su_put(w, k, it->second);
-            else
+            // Bra (6) and underwear (13) are never stripped by a saved outfit:
+            // apply real pieces, ignore empty rows and keep the current pick/absence.
+            if (it != o.kinds.end() && !(wd_keep_on_clean(k) && it->second.empty()))
+                su_put(w, k, it->second, true);
+            else if (!wd_keep_on_clean(k))
                 w.kinds.erase(k);  // not in the outfit: the character's own again
         }
     wd_changed("Loaded outfit " + std::to_string(n) + " (clothes and accessories only): " + label + ".");
@@ -10146,7 +10148,7 @@ void su_pp_put(int i)
     for (auto& [k, v] : picks) {
         for (const auto& it : v)
             snprintf(b, sizeof b, "%08x ", it.h), put += b;
-        su_put(w, k, std::move(v));
+        su_put(w, k, std::move(v), true);
     }
     wd_changed(o.who + "'s outfit is on: " + words + ". The rest stays as it was worn (None on the Clothes page takes a piece off); Undo goes back.");
     logf("creator: people's outfit - %s: %d pieces of theirs picked once as wardrobe picks (%s), body %d", o.who.c_str(), n, put.c_str(), sex);
@@ -10315,8 +10317,8 @@ void lc_put(uint64_t model, const std::string& name, const std::vector<Item>* ou
         for (int k : WD_PAGES[pg].kinds) {
             const auto it = picks.find(k);
             if (it != picks.end())
-                su_put(w, k, it->second);
-            else if ((v2 ? !held.count(k) : (!outfit && pg == 3 && !blind && !held.count(k))) && wd_can_none(k) &&
+                su_put(w, k, it->second, true);
+            else if (!wd_keep_on_clean(k) && (v2 ? !held.count(k) : (!outfit && pg == 3 && !blind && !held.count(k))) && wd_can_none(k) &&
                      (w.has(k) ? !w.kinds.at(k).empty() : !wd_worn_in(g_wd_seen, k).empty())) {
                 // a kind of clothes they do not wear: off (the wardrobe's "None"). dress_v2=1: also for Copy clothes and on
                 // the jewellery page - the copy is what they wear, not their pieces laid over yours.

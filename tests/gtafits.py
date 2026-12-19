@@ -32,6 +32,8 @@ d7286217 80s Pop Shimmer
 67a18b64 A Call To Adventure
 322d7907 Aim and Fire
 1a212810 Left Brow Bar (Silver)"""
+UNDERWEAR = """7641dbfb Lure & Reel Graphic Top (White & Blue Camo)
+8211522f Meat Shield Briefs (Emerald Green)"""
 
 
 def fixtures(folder):
@@ -53,7 +55,7 @@ def fixtures(folder):
         heading = f'Top Player-Created {lead} Outfits (48)' if lead else 'Latest Community Outfits'
         content = ''.join(rows if lead else rows[:36])
         (folder/f'list{suffix}.public').write_text(f'<section><h2>{heading}</h2><ul>{content}</ul></section>')
-    for number, leads, pieces in [(3015,['jason'],JASON),(3019,['lucia'],LUCIA),(3020,['lucia','jason'],JASON),(3021,['jason'],MIXED)]:
+    for number, leads, pieces in [(3015,['jason'],JASON),(3019,['lucia'],LUCIA),(3020,['lucia','jason'],JASON),(3021,['jason'],MIXED),(3022,['jason'],UNDERWEAR)]:
         links = ''.join(f'<a href="/outfits/{lead}"></a>' for lead in leads)
         items = []
         for line in pieces.splitlines():

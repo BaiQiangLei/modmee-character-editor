@@ -1321,13 +1321,17 @@ bool wd_split_one_piece(WearSet& w, int k, Item pick)
 }
 // Resolve explicit choices while the most recent pick is known.
 // Keep empty rows so the look cannot add displaced pieces back.
-bool wd_replace_conflicts(WearSet& w, int k, Item pick)
+// keep_underwear: bra (6) and underwear (13) are never cleared by a copy,
+// and a copied bra/underwear never clears other copied pieces.
+bool wd_replace_conflicts(WearSet& w, int k, Item pick, bool keep_underwear = false)
 {
     if (g_pe.on || wd_additive(k) || !wd_garment(k)) return false;
+    if (keep_underwear && wd_keep_on_clean(k)) return false;
     const auto places = wd_places(pick.h);
     bool changed = wd_split_one_piece(w,k,pick);
     for (auto& [other, row] : w.kinds) {
         if (other == k || row.empty() || !wd_garment(other)) continue;
+        if (keep_underwear && wd_keep_on_clean(other)) continue;
         // In Classic a newly chosen shirt owns the actual native slot.
         // A shared secondary kit slot still need not replace a top.
         if (wd_layers(k,other) && (g_stack_clothes || !wd_slot(pick.h) ||

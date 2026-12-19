@@ -48,6 +48,8 @@ static int sharing_test(const std::string& mode)
         mockBusy=false;
         WearSet outfit;
         outfit.kinds[8]={{0x12345678u,2}};
+        outfit.kinds[6]={{0x2B67C7B2u,0}};
+        outfit.kinds[13]={{}};
         VERIFY_SHARE(su_outfit_write_new(outfit,1,"Clothes only")==1);
         VERIFY_SHARE(ix_copy_file(su_outfit_file(1)));
         ix_paste();
@@ -78,11 +80,17 @@ static int sharing_test(const std::string& mode)
         puts("PASS new redirected Unicode Documents, duplicate names, busy clipboard, two story and two NPC file shares");
     } else if (mode=="restart" || mode=="import") {
         if (mode=="restart") {
+            g_wear={};
+            g_wear.kinds[6]={{0x2B67C7B1u,0}};
+            g_wear.kinds[13]={{0x8211522Fu,0}};
+            g_wear.kinds[10]={{0x51A9C1BEU,0}};
             su_outfits_scan(true);
             g_cc.page=P_OUTFITS;
             g_cc_skin=9;
             su_outfit_load(1);
-            VERIFY_SHARE(g_wear.has(8) && g_wear.kinds.at(8).at(0).h==0x12345678u && g_cc_skin==9);
+            VERIFY_SHARE(g_wear.has(8) && g_wear.kinds.at(8).at(0).h==0x12345678u && g_cc_skin==9 &&
+                         g_wear.kinds.at(6).at(0).h==0x2B67C7B2u &&
+                         g_wear.kinds.at(13).at(0).h==0x8211522Fu && !g_wear.has(10));
             auto generation=g_wd_gen;
             su_outfit_load(404);
             VERIFY_SHARE(g_wd_gen==generation && g_cc_note.find("missing")!=std::string::npos);

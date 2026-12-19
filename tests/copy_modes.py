@@ -37,6 +37,10 @@ def between(text, start, end):
 
 creator, plugin, body, face_ui, cm, wear = (read(n) for n in
                                             ("creator.inc", "plugin.cpp", "body_presets.inc", "face_copy_ui.inc", "copy_modes.inc", "wear.inc"))
+check("Copy clothes keeps bras (6) and underwear (13) during cleaning/copying",
+      "inline bool wd_keep_on_clean(int k) { return k == 6 || k == 13; }" in wear and
+      "else if (!wd_keep_on_clean(k) && (v2 ? !held.count(k) : (!outfit && pg == 3 && !blind && !held.count(k)))" in creator,
+      "underwear protection missing")
 
 # ---- Part 1: the sources
 people = between(creator, "    } else if (g_cc.page == P_PEOPLE) {", "    } else if (g_cc.page == P_PELOOK && g_pe.on) {") or ""
