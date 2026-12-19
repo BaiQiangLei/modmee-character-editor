@@ -90,7 +90,8 @@ static int sharing_test(const std::string& mode)
             su_outfit_load(1);
             VERIFY_SHARE(g_wear.has(8) && g_wear.kinds.at(8).at(0).h==0x12345678u && g_cc_skin==9 &&
                          g_wear.kinds.at(6).at(0).h==0x2B67C7B2u &&
-                         g_wear.kinds.at(13).at(0).h==0x8211522Fu && !g_wear.has(10));
+                         g_wear.kinds.at(13).at(0).h==0x8211522Fu &&
+                         (!g_wear.has(10) || g_wear.kinds.at(10).empty()));
             auto generation=g_wd_gen;
             su_outfit_load(404);
             VERIFY_SHARE(g_wd_gen==generation && g_cc_note.find("missing")!=std::string::npos);

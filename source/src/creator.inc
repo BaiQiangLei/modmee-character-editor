@@ -10046,11 +10046,16 @@ void su_outfit_load(int n)
     for (int pg : SU_OUTFIT_PAGES)
         for (int k : WD_PAGES[pg].kinds) {
             const auto it = o.kinds.find(k);
-            // Bra (6) and underwear (13) are never stripped by a saved outfit:
-            // apply real pieces, ignore empty rows and keep the current pick/absence.
-            if (it != o.kinds.end() && !(wd_keep_on_clean(k) && it->second.empty()))
+            // Bra (6), underwear (13) and the lower-body garments (7-16) are
+            // never stripped by a saved outfit: apply real pieces, ignore empty
+            // rows and keep the current pick/absence. A lower-body piece the
+            // outfit supplies still replaces the current one (su_put handles
+            // conflicts); loading a top-only preset must not leave the
+            // character bottomless.
+            const bool keep = wd_keep_on_clean(k) || wd_keep_lower_on_clean(k);
+            if (it != o.kinds.end() && !(keep && it->second.empty()))
                 su_put(w, k, it->second, true);
-            else if (!wd_keep_on_clean(k))
+            else if (!keep)
                 w.kinds.erase(k);  // not in the outfit: the character's own again
         }
     wd_changed("Loaded outfit " + std::to_string(n) + " (clothes and accessories only): " + label + ".");

@@ -188,6 +188,75 @@ static int fits_test(){
                g_wear.kinds.at(6)==seededLower.at(6));
     cc_undo(false);CHECK_FITS(g_wear.kinds==seededLower);
     CHECK_FITS(click(gf::Open)&&wait());
+    // Actual Escape/editor-close path: the Escape handler calls g_wd_close_fit.take(true) then
+    // cc_toggle(). Seed pants/shorts/shoes/socks/underwear/bra, copy 3021 (which supplies no
+    // lower-body pieces) with an active fitting/preview, close through cc_toggle(), and verify
+    // the lower body survives both the finish restore and Undo.
+    g_wear={};
+    g_wear.kinds[10]={{0x51A9C1BEU,0}};  // pants
+    g_wear.kinds[11]={{0x591711D9U,0}};  // shorts
+    g_wear.kinds[15]={{0xE202D665U,0}};  // shoes
+    g_wear.kinds[16]={{0x12510F45U,0}};  // socks
+    g_wear.kinds[13]={{0xA0BB721BU,0}};  // underwear
+    g_wear.kinds[6]={{0x9F022EE9U,0}};   // bra
+    g_wear.kinds[4]={{0x0C6BC76FU,0}};   // old jacket, cleaned by the copy
+    auto escapeLower=g_wear.kinds;
+    auto escapeBefore=g_wear;
+    gf::request("3021");CHECK_FITS(wait());
+    CHECK_FITS(click(gf::Cat,gf::CAT_N));
+    auto copiedEscape=g_wear;
+    CHECK_FITS(copiedEscape.kinds.at(10)==escapeLower.at(10)&&copiedEscape.kinds.at(11)==escapeLower.at(11)&&
+               copiedEscape.kinds.at(15)==escapeLower.at(15)&&copiedEscape.kinds.at(16)==escapeLower.at(16)&&
+               copiedEscape.kinds.at(13)==escapeLower.at(13)&&copiedEscape.kinds.at(6)==escapeLower.at(6)&&
+               copiedEscape.kinds.at(4).empty()&&copiedEscape.kinds.at(0).size()==1);
+    // The real click leaves g_wd_fitting active when a stand-in exists. The panel harness has no
+    // game actor to read back, so restore that active fitting state with the same pre-copy snapshot.
+    g_subj=Subj{};
+    g_subj.on=true;g_subj.tick=true;g_subj.ptr=0x5100;g_subj.who=g_cc_who;g_subj.real_who=g_cc_who;
+    g_wd_fitting=WdFitting{};
+    g_wd_fitting.actor=g_subj.ptr;g_wd_fitting.who=g_cc_who;g_wd_fitting.load=g_load_over_gen;g_wd_fitting.gen=g_wd_gen;
+    g_wd_fitting.before.who=g_cc_who;g_wd_fitting.before.set=escapeBefore;
+    g_wd_fitting.selected=g_wear;
+    CHECK_FITS(g_wd_fitting.current());
+    // The state a first Escape leaves when the close gate defers the close: the gate holds this
+    // fitting; a second Escape clears it and closes through cc_toggle().
+    g_wd_close_fit={};
+    g_wd_close_fit.actor=g_wd_fitting.actor;g_wd_close_fit.who=g_wd_fitting.who;
+    g_wd_close_fit.gen=g_wd_fitting.gen;g_wd_close_fit.load=g_wd_fitting.load;g_wd_close_fit.until=g_now+3.0;
+    CHECK_FITS(g_wear.kinds==copiedEscape.kinds&&g_wd_fitting.current());
+    CHECK_FITS(g_wd_close_fit.take(true)&&!g_wd_close_fit.actor);
+    cc_toggle();                            // the Escape handler's full editor close
+    CHECK_FITS(!g_cc.open&&!gf::ui.open&&!g_wd_fitting.current()&&!g_wd_fitting.owner());
+    CHECK_FITS(g_wear.kinds==escapeLower);
+    g_subj=Subj{};
+    g_cc.open=true;g_cc.page=P_WD-3;g_cc_who=g_who_played=PERSCHAR_JASON;
+    cc_undo(false);CHECK_FITS(g_wear.kinds==escapeLower);
+    // Escape close with an active try-on preview snapshot (su_prev_back's Restore branch): the
+    // snapshot taken when the preview began is restored, so a draft is never left without the lower body.
+    g_wear={};
+    g_wear.kinds[10]={{0x51A9C1BEU,0}};
+    g_wear.kinds[11]={{0x591711D9U,0}};
+    g_wear.kinds[15]={{0xE202D665U,0}};
+    g_wear.kinds[16]={{0x12510F45U,0}};
+    g_wear.kinds[13]={{0xA0BB721BU,0}};
+    g_wear.kinds[6]={{0x9F022EE9U,0}};
+    g_wear.kinds[0]={{0x8BF724A7U,0}};   // shirt, changed by the try-on draft below
+    auto previewSaved=g_wear;
+    g_sup={};
+    g_sup.pe=false;g_sup.owner=g_cc_who;g_sup.cross=false;
+    g_sup.preview(g_wear,{},false,g_wd_changed_in_subj);
+    CHECK_FITS(g_sup.active()&&g_sup.committed(su_owner()));
+    g_wear.kinds[0]={{0x0C6BC76FU,0}};
+    g_wear.kinds[10].clear();  // damaged draft: the restore snapshot must bring the lower body back
+    g_wd_fitting={};
+    g_wd_close_fit={};
+    CHECK_FITS(g_wd_close_fit.take(true));
+    cc_toggle();
+    CHECK_FITS(!g_cc.open&&!g_sup.active());
+    CHECK_FITS(g_wear.kinds==previewSaved.kinds);
+    g_subj=Subj{};
+    g_cc.open=true;g_cc.page=P_WD-3;g_cc_who=g_who_played=PERSCHAR_JASON;
+    CHECK_FITS(click(gf::Open)&&wait());
     // An outfit that does supply different lower-body pieces still replaces the seeded pants
     // (shorts from 3015) and keeps bra/underwear/socks.
     g_wear={};
@@ -325,6 +394,39 @@ static int fits_test(){
     build();CHECK_FITS(find(gf::SaveOutfit)>=0);
     CHECK_FITS(click(gf::SaveOutfit));
     CHECK_FITS(g_cc_note.find("other lead")!=std::string::npos&&!std::filesystem::exists(g_dir/"modmee_saved"/L"outfit_3.txt"));
+    // Saved outfits: a preset saved from GTAFits 3021 (no lower-body pieces) must not strip the
+    // seeded pants/shoes/socks/underwear/bra when it is loaded; a preset that supplies lower pieces
+    // still replaces the current ones.
+    gf::request("3021");CHECK_FITS(wait()&&gf::compatible());
+    build();CHECK_FITS(find(gf::SaveOutfit)>=0);
+    CHECK_FITS(click(gf::SaveOutfit)&&g_cc_note.rfind("Saved as outfit ",0)==0);
+    int lowerSaved=0;
+    CHECK_FITS(sscanf(g_cc_note.c_str(),"Saved as outfit %d",&lowerSaved)==1&&lowerSaved>0);
+    g_wear={};
+    g_wear.kinds[10]={{0x51A9C1BEU,0}};  // pants
+    g_wear.kinds[15]={{0xF5CA6141U,0}};  // old shoes, replaced by outfit 1 below
+    g_wear.kinds[16]={{0x12510F45U,0}};  // socks
+    g_wear.kinds[13]={{0xA0BB721BU,0}};  // underwear
+    g_wear.kinds[6]={{0x9F022EE9U,0}};   // bra
+    g_wear.kinds[4]={{0x0C6BC76FU,0}};   // old jacket, cleared by the preset
+    auto presetLower=g_wear.kinds;
+    g_cc.page=P_OUTFITS;g_cc.sel=1;build();
+    CHECK_FITS(click(A_OUTFIT,lowerSaved));
+    CHECK_FITS(g_wear.kinds.at(0).size()==1&&g_wear.kinds.at(0).front().h==0x8BF724A7U&&
+               g_wear.kinds.at(10)==presetLower.at(10)&&g_wear.kinds.at(15)==presetLower.at(15)&&
+               g_wear.kinds.at(16)==presetLower.at(16)&&g_wear.kinds.at(13)==presetLower.at(13)&&
+               g_wear.kinds.at(6)==presetLower.at(6)&&!(g_wear.kinds.count(4)&&!g_wear.kinds.at(4).empty()));
+    cc_undo(false);CHECK_FITS(g_wear.kinds==presetLower);
+    g_wear={};
+    g_wear.kinds[10]={{0x51A9C1BEU,0}};  // pants, replaced by outfit 1's shorts
+    g_wear.kinds[15]={{0xF5CA6141U,0}};  // old shoes, replaced by outfit 1's
+    auto replacedBefore=g_wear;
+    g_cc.page=P_OUTFITS;build();
+    CHECK_FITS(click(A_OUTFIT,1));
+    CHECK_FITS(!(g_wear.kinds.count(10)&&!g_wear.kinds.at(10).empty())&&
+               g_wear.kinds.at(11).size()==1&&g_wear.kinds.at(11).front().h==0x591711D9U&&
+               !g_wear.kinds.at(15).empty()&&g_wear.kinds.at(15)!=replacedBefore.kinds.at(15));
+    g_cc.page=P_WD-3;g_cc.search.clear();g_cc.sel=1;g_cc_who=g_who_played=PERSCHAR_JASON;
     // Restart persistence: reload stars from disk and show them in Starred without loading a feed.
     gf::close();
     CHECK_FITS(gf::toggle_star_entry("3002","Streetwear 2","00000000-0000-0000-0000-000000000002.webp"));
