@@ -58,6 +58,7 @@
 #include "core/settle.hpp"
 #include "core/equipment.hpp"
 #include "core/whole.hpp"
+#include "core/redress.hpp"
 #include "core/appearance.hpp"
 #include "core/document.hpp"
 #include "core/snapshot.hpp"
@@ -101,12 +102,13 @@
 // Garment Studio (garment_studio.inc): here, outside the file's namespace below - its standard headers (<numeric>,
 // <random>, <optional>, <set>) must not be opened inside it.
 #include "garment_studio/gs_ui.hpp"
+#include "garment_studio/gs_wear.hpp"  // (here, outside the anonymous namespace garment_studio.inc is read in)
 #include "gtafits.hpp"
 #include "models/wire.hpp"
 #include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.41.1"
+#define CORE_VERSION "0.41.2"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -757,9 +759,30 @@ bool coll_insert(uint32_t c, uint32_t h, uint32_t v)
 }
 // dressgate.inc: > 0 while one of the mod's own outfits goes on (the gate leaves those as they are)
 std::atomic<int> g_gt_own{0};
+// GUESS LMB-C (0.41.2, ini own_target=1; core/redress.hpp): which ped each of those put-ons is for, so a re-dress of
+// another ped in that time (the main character not played) is the game's and is counted; 0.41.1 dropped it.
+redress::OwnTargets g_gt_own_peds;
+std::atomic<bool> g_gt_own_target{true};  // own_target in the ini (set with the config; read by the gate on game threads)
+uintptr_t gt_own_actor_of(vise::NativeHandle h);  // after ped_ptr_by_handle
 struct GtOwn {
-    GtOwn() { g_gt_own.fetch_add(1); }
-    ~GtOwn() { g_gt_own.fetch_sub(1); }
+    int slot = redress::OwnTargets::NONE;
+    explicit GtOwn(vise::NativeHandle ped)
+    {
+        g_gt_own.fetch_add(1);
+        if (g_gt_own_target)
+            slot = g_gt_own_peds.claim(gt_own_actor_of(ped));  // 0 (not found): counts for every ped, as before
+    }
+    explicit GtOwn(uintptr_t actor)
+    {
+        g_gt_own.fetch_add(1);
+        if (g_gt_own_target)
+            slot = g_gt_own_peds.claim(actor);
+    }
+    ~GtOwn()
+    {
+        g_gt_own_peds.release(slot);
+        g_gt_own.fetch_sub(1);
+    }
     GtOwn(const GtOwn&) = delete;
     GtOwn& operator=(const GtOwn&) = delete;
 };
@@ -767,7 +790,7 @@ void tw_before_apply(vise::NativeHandle ped);  // twin.inc (SMOOTH-c, edit_twin)
 bool story_collection_ok(vise::NativeHandle ped, uint32_t c);
 bool coll_force_apply_plain(uint32_t c, vise::NativeHandle ped)
 {
-    GtOwn own;
+    GtOwn own(ped);
     vise::NativeCall nc{};
     nc.push_u32(c);
     nc.push_u64(0);
@@ -781,7 +804,7 @@ bool coll_force_apply(uint32_t c, vise::NativeHandle ped)
 {
     if (!story_collection_ok(ped, c)) return false;
     tw_before_apply(ped);
-    GtOwn own;
+    GtOwn own(ped);
     if (g_apply_mode_cfg != 2) {
         vise::NativeCall nc{};
         nc.push_u32(c);
@@ -1385,6 +1408,18 @@ uintptr_t ped_ptr_by_handle(vise::NativeHandle h)
     }
     return 0;
 }
+// GtOwn (GUESS LMB-C): the ped a put-on of the mod's own is for. The played one is told without the pool walk.
+uintptr_t gt_own_actor_of(vise::NativeHandle h)
+{
+    if (!h.valid() || !g_spawn_ok)  // the game's entity->handle routine not verified: not known (counts for every ped)
+        return 0;
+    if (const uintptr_t me = real_player_ptr()) {
+        const auto g = entity_guid(me);
+        if (g.lo == h.lo && g.hi == h.hi)
+            return me;
+    }
+    return ped_ptr_by_handle(h);
+}
 vise::Vec3 coords_of(vise::NativeHandle h)
 {
     vise::NativeCall nc{};
@@ -1747,6 +1782,22 @@ struct Config {
                                   // body while the phone is out, 2 the hips come down while it is out, 3 the camera only goes up with the hips
     bool remove_now = false;      // GUESS (12-19): F5 Remove asks a loaded imported character's module to retire (imported.inc retireSlot),
                                   // so its slot frees at once; 0 = it frees at the next game start (modules older than 0.40 always do)
+    // GUESS LMB-C (0.41.2, core/redress.hpp): the dress gate tells the mod's own put-ons apart by the ped each is for; a
+    // re-dress of the main character not played that comes during one is counted and the selected look put back on
+    // them. 0 = as 0.41.1 (dropped: they kept the game's look until the player switched to them)
+    bool own_target = true;
+    // GUESS LMB-H (0.41.2, core/redress.hpp): a piece of Jason's whole look (hair) that goes off with a re-dress - a hat
+    // or glasses from the item wheel, the game's own outfit - is put back and not counted as one the game drops on its
+    // own. 0 = as 0.41.1 (the second time it stayed off until the next load)
+    bool look_redress = true;
+    // GUESS LMB-J (0.41.2, core/redress.hpp 3, creator.inc CompanionChoice): a swap whose look has its own hair keeps
+    // that hair on the main character not played when the game re-dresses them with their own stock cut. 0 = as 0.41.1
+    // (the stock cut passed as the look and stayed until the player switched to them)
+    bool companion_hair = true;
+    // GUESS (0.41.2, garment_studio.inc put_on_its_way, garment_studio/gs_wear.hpp Hold): a Wear done when F5 closes
+    // waits (at most 10 s) while Modmee's own put-ons for the close are on their way - the changed set, the look, the
+    // original outfit - which are built from the body before it and would take it off again. 0 = as 0.41.1 (at once)
+    bool wear_waits = true;
 };
 Config g_cfg;
 std::atomic<bool> g_knee_fix{true};  // animation jobs read this independently of ini reloads
@@ -1967,6 +2018,14 @@ const char* DEFAULT_INI =
     "skin_match_gain=100\n"
     "# A story or mission outfit that comes without face, head or body gets only the missing body added (its clothes stay): 1 on, 0 off\n"
     "hollow_fix=1\n"
+    "# A swap (Jason or Lucia with another person's look): the one you are not playing keeps the look when the game re-dresses them: 1 on, 0 as before 0.41.2\n"
+    "own_target=1\n"
+    "# Jason with another person's look: hair of the look that goes off with a clothing change is put back: 1 on, 0 as before 0.41.2\n"
+    "look_redress=1\n"
+    "# A swap whose look has its own hair: the one you are not playing keeps that hair, not their own stock haircut: 1 on, 0 as before 0.41.2\n"
+    "companion_hair=1\n"
+    "# Wear in Custom clothing: the garment waits (at most 10 s) until the set or look that closing F5 puts on is on: 1 on, 0 as before 0.41.2\n"
+    "wear_waits=1\n"
     "f5_face_hold=1\n"
     "f5_slider_ms=85\n"
     "f5_reveal=1\n"
@@ -2132,6 +2191,10 @@ void load_cfg(bool force)
         else if (k == "hair_hit") c.hair_hit = on;
         else if (k == "phone_cam") c.phone_cam = std::clamp(atoi(v.c_str()), 0, 3);
         else if (k == "remove_now") c.remove_now = on;
+        else if (k == "own_target") c.own_target = on;
+        else if (k == "look_redress") c.look_redress = on;
+        else if (k == "companion_hair") c.companion_hair = on;
+        else if (k == "wear_waits") c.wear_waits = on;
         else if (k == "stock") {
             c.stock.clear();
             each_token(v, [&](const std::string& t) { c.stock.insert(static_cast<uint32_t>(parse_hex(t))); });
@@ -2155,6 +2218,7 @@ void load_cfg(bool force)
         logf("F5CLEAN try-on: edit_twin 1 -> 2 (single body)");
     }
     hollow_fix_set(c.hollow_fix, c.hollow_cut);  // hollow_fix: the pure story checks read it (story_body.inc)
+    g_gt_own_target = c.own_target;               // GtOwn (GUESS LMB-C)
     g_cfg = std::move(c);
     g_wd_wear_any = g_cfg.wear_any;
     g_stack_clothes = g_cfg.layered_clothing == 1;
@@ -2175,6 +2239,11 @@ void load_cfg(bool force)
          g_cfg.pad, g_cfg.pad_open.c_str(), g_cfg.editor_key.c_str(), g_cfg.hollow_fix, int(g_cfg.hollow_cut));
     if (g_cfg.remove_now)
         logf("config: remove_now=1 (GUESS, 12-19): F5 Remove asks a loaded imported character's module to retire, so its slot frees now");
+    logf("config: own_target=%d look_redress=%d companion_hair=%d (GUESS, 0.41.2: a swap keeps its look and the look's hair on the one not "
+         "played and Jason's look keeps its hair when the game re-dresses them; 0 = as before 0.41.2)", int(g_cfg.own_target),
+         int(g_cfg.look_redress), int(g_cfg.companion_hair));
+    logf("config: wear_waits=%d (GUESS, 0.41.2: a Wear done when F5 closes waits, at most 10 s, for the set or look the close puts on; "
+         "0 = as before 0.41.2)", int(g_cfg.wear_waits));
     if (!bad_key.empty())
         logf("config: editor_key=%s cannot open the editor - F5 stays. Use F1 to F24, INSERT, HOME, END, PAUSE, SCROLLLOCK or a virtual-key code such as 0x7A; not a "
              "key the editor uses itself (arrows, Enter, Esc, Delete ...), one that types in its search box, or F4 (the trainer menu's)",
@@ -2229,6 +2298,10 @@ bool g_dress_soft = false;  // a creator piece: a refusal is not "the person lef
 vise::NativeHandle g_pending_ped{};  // the ped the pending look is for (never apply it to anyone else)
 std::pair<uint64_t, uint64_t> g_pending_id{};
 double g_pending_at = 0;
+// 0.41.2: the request is a Wear's (local_garment.inc ai::put, a soft dress). It may go on whichever lead is played. Until
+// 0.41.1 the finishing below took a request only for Lucia, so a Wear on Jason was dropped the pass after it was asked
+// (the log, 12-11: "dress(additem: wear) ... requested", 12 ms later "the player changed before the look loaded - dropped")
+bool g_pending_soft = false;
 // The person's model + outfit are requested from whatever game script is running at the time; when that
 // script ends (a new game's prologue does this a lot) the game lets her go and then refuses her
 // items. Keep checking, ask again when she is gone, and never put a half look on anyone meanwhile.
@@ -2594,6 +2667,7 @@ bool dress(vise::NativeHandle ped, const std::vector<Item>& items, const char* w
         g_pending_ped = ped;
         g_pending_id = g_look_backend.id;
         g_pending_at = g_now;
+        g_pending_soft = g_dress_soft;
         logf("dress(%s): %zu items (%d refused: %s), collection holds %zu; requested, waiting to apply", why, items.size(), refused, ref.c_str(), got.size());
         return true;
     }
@@ -5502,6 +5576,9 @@ void VISE_CALL on_tick(void*, double dt)
         iu_tick();
         gs_tick();
     }
+    else  // a Wear waits: its reason, once, for the next F5 open (0.41.2)
+        gs_wait(in_load() ? "the game is loading" : g_bs_sv || g_bs_sq ? "the game is saving" : g_game_cut ? "a cutscene is playing"
+                : importSwitch.busy() ? "an imported character is switched in" : "an imported character is shown");
 #endif
     garment_visual::clock.advance();
     cc_tick();
@@ -5605,7 +5682,8 @@ void VISE_CALL on_tick(void*, double dt)
     // request-mode apply finishing
     if (coll_valid(g_pending)) {
         using Decision=LookBackend1021::Decision;
-        const bool same=is_lucia && ped.lo==g_pending_ped.lo && ped.hi==g_pending_ped.hi;
+        // (a Wear's request: also for Jason - the same body it was asked for, the same key in poll(); 0.41.2)
+        const bool same=(is_lucia || g_pending_soft) && ped.lo==g_pending_ped.lo && ped.hi==g_pending_ped.hi;
         const double elapsed=g_now-g_pending_at;
         auto decision=g_look_backend.poll(same,elapsed,false);
         if (decision==Decision::Wait)

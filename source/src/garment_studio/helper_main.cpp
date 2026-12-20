@@ -551,7 +551,7 @@ int run(const Args& a)
             if (!kit)
                 log_line("no kit: " + why);
             job.step(96, "saving");
-            const auto e = lib::save(plugins, plan, jobdir, kit);
+            const auto e = lib::save(plugins, plan, jobdir, kit, a.get("--replace"));
             job.step(100, "done");
             say("OK", "save " + e.id + " " + (kit ? "kit" : "nokit") + (kit ? std::string() : " " + why));
             return 0;
@@ -658,7 +658,7 @@ int main(int argc, char** argv)
     std::vector<std::string> v(argv + 1, argv + argc);
 #endif
     if (v.size() == 1 && v[0] == "--version") {
-        puts("Modmee Garment Studio 1 (0.41.1)");
+        puts("Modmee Garment Studio 1 (0.41.2)");
         return 0;
     }
 #ifdef MGS_TEST_PINS

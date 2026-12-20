@@ -146,7 +146,7 @@ bool tick(uint64_t now){
     }
     model_mesh::reset();s.refit=true;
     vise::NativeCall n{};n.push_handle(v.copy);n.push_u64(s.request.first);n.push_u64(s.request.second);n.push_bool(false);
-    GtOwn owned;
+    GtOwn owned(v.copy);  // 0.41.2: for the copy only (GUESS LMB-C)
     if(!call(nat::APPLY_INVENTORY_ITEM_TO_PED,n)||!n.return_bool()){
         finish("Game refused the item.");return matches(capture(v.copy));
     }

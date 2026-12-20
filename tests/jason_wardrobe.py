@@ -19,12 +19,14 @@ fixture = (root / "tests/story_visibility.cpp").read_text().split("int main()")[
 state = look[look.index("struct OlState {"):look.index("void ol_word_drop(")]
 active = look[look.index("    case OlState::On: {"):look.index("    case OlState::Cached: {")]
 assert "o.fresh" in active and "o.was_on = true" in active
-fixture = (fixture[:fixture.index("struct OlState {")] + """
+# 0.41.2 (core/redress.hpp): the whole look's re-dress rule (look_redress). Older trees have neither.
+redress = (src / "core/redress.hpp").exists()
+fixture = (fixture[:fixture.index("struct OlState {")] + ('#include "core/redress.hpp"\n' if redress else "") + """
 struct SpawnTask {};
 struct IdOut {};
 constexpr uint32_t INVALID_MODEL_ID=0, OL_JASON=PERSCHAR_JASON;
 """ + state + fixture[fixture.index("struct BodySwap {"):])
-fixture = fixture.replace('body_meshes=true;', 'body_meshes=true, custom_looks=true;')
+fixture = fixture.replace('body_meshes=true;', 'body_meshes=true, custom_looks=true' + (', look_redress=true;' if redress else ';'))
 fixture = fixture.replace("bool fs_head_visible(uintptr_t,uint32_t){return false;}", """
 bool headSeen;
 bool fs_head_visible(uintptr_t actor,uint32_t who){

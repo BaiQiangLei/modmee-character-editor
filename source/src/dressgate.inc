@@ -177,12 +177,15 @@ using GtRecordOf = uintptr_t (*)(const uint8_t*);
 using GtMaskOk = uint8_t (*)(uint8_t, uint8_t);
 using GtRequest = bool (*)(uint32_t, int32_t, const uint64_t*, const uint64_t*);
 bool g_gt_sites = false;  // every routine the gate calls is the 1.0.2.1 code
+const Site* g_gt_site_bad = nullptr;  // 0.41.2: the first routine that differs, for the log (a runner's patch shows here)
 bool gt_sites_ok()
 {
     for (const Site* s : {&S_APPLY_OUTFIT, &S_RECORD_OF, &S_C_ALLOC, &S_C_RELEASE, &S_C_CLEAR, &S_C_ADD, &S_C_ADD_LOOK, &S_MASK_OK, &S_OUTFIT_LOOKUP,
                           &S_LOCK_ENTER, &S_LOCK_LEAVE, &S_OUTFIT_REQUEST})
-        if (s != &S_APPLY_OUTFIT && !site_ok(*s))
+        if (s != &S_APPLY_OUTFIT && !site_ok(*s)) {
+            g_gt_site_bad = s;
             return false;
+        }
     return true;
 }
 constexpr uint32_t GT_MAX = 255;
@@ -492,6 +495,7 @@ void gt_queue_story(int index, uintptr_t ped, uint32_t who, bool native = false)
                        native && g_load_now && !g_load_had_screen};
 }
 uint32_t g_gt_pend_gen = 0;  // counted up each time the waiting outfit went on (gt_handles: waiting for it again is a new wait)
+std::atomic<uint32_t> g_gt_other_amid{0};  // GUESS LMB-C: re-dresses of the one not played counted during a put-on of ours
 std::atomic<bool> g_gt_own_far{false};        // the mod dressed the played one outside its tick: the outfit on now is not known
 // (12-10, "suddenly you see Lucia again for a few frames") The game dressed the played one while a tick of the mod's ran
 // on another thread: the gate could not answer, the game's own outfit (her own head) went on and stayed till the look
@@ -618,6 +622,7 @@ struct CompanionActor {
     int index=-1;
     double at=0;
     std::vector<Item> clothes,repair_row,style_row,before;
+    redress::Budget repairs;  // GUESS LMB-C loop guard: the put-backs made for this actor (at most 6 in 30 s)
     bool pending() const { return delivery.loading(); }
     bool verifying() const { return delivery.awaiting(); }
     bool confirmed() const { return delivery.state()==modmee::Phase::Matched; }
@@ -2541,6 +2546,8 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     // matching live body, never reconstruct one from a saved wardrobe.
     choice.native=!choice.model && choice.source.empty() && g_cfg.custom_looks &&
         (!g_companion_style.picks.kinds.empty() || !profile.values.empty()) && (slot || !g_cfg.enabled);
+    // GUESS LMB-J (companion_hair=1): the look's own hair stays; a saved or cleared salon cut decides, as in 0.41.1.
+    choice.keep_hair=g_cfg.companion_hair && !(g_cfg.custom_looks && g_companion_style.picks.has(story_style::cut));
     if (!choice.native && (!choice.model || choice.source.empty())) return false;
     if (choice.native && (cut || g_cc.open || g_subj.on)) {
         g_companion_actors.erase(p);
@@ -2584,7 +2591,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     }
     if (a.verifying()) {
         const auto shown=capture(h);
-        const bool identity=choice.valid(shown);
+        const bool identity=choice.complete(shown);
         const bool garments=a.repair_row.empty() ? companion_clothes(shown)==a.clothes :
             CopyAppearance::keeps(shown,a.clothes);
         a.observe(seq,shown,identity,garments);
@@ -2601,6 +2608,16 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     if (a.seen && a.seq==seq && !a.pending() && !source_changed) {
         if (!a.refused.resumed(companion_available(a.refused.item, resident))) return true;
         a.seen = false;  // this tick can still have no readable body
+    }
+    // GUESS LMB-C loop guard (own_target=1): if the game answered each put-back with a re-dress of its own, the two
+    // would take turns without end. The re-dress stays unread until the oldest of the last 6 put-backs is 30 s old.
+    if (g_gt_own_target && !a.pending() && a.repairs.full(g_now)) {
+        if (!a.repairs.said) {
+            a.repairs.said = true;
+            logf("companion: %08x actor=%llu load=%u event=%llu re-dressed by the game again right after 6 put-backs in 30 s - "
+                 "the next waits (loop guard, GUESS own_target=1)", who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq);
+        }
+        return true;
     }
     a.refused = {};
     auto now=capture(h);
@@ -2646,8 +2663,8 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     // Rebuild only from this actor. A different native haircut or tattoo can
     // arrive while the selected body is streaming with identical clothing.
     const bool style=!repair && g_cfg.custom_looks;
-    const bool valid=choice.valid(now);
-    const auto styled=style ? g_companion_style.companion(valid ? now : choice.source,now,
+    const bool valid=choice.complete(now);  // GUESS LMB-J: the look's head with their own stock cut is not the look yet
+    const auto styled=style ? g_companion_style.companion(valid ? now : choice.source,choice.style_native(now),
         story_body::own(who,story_body::inspect(now))) : std::vector<Item>{};
     if (a.pending() && (a.seq!=seq || !wd_exact_same(a.before,now) || a.style_row!=styled || clothes!=a.clothes ||
         repair!=(!a.repair_row.empty()) || (repair && (a.repair_row!=now || a.queued_switch!=entry.from_switch))))
@@ -2682,6 +2699,9 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
         a.queued_switch=repair && entry.from_switch;
         a.delivery.begin(seq,std::move(want));
         a.clothes=std::move(clothes); a.index=idx; a.at=g_now;
+        if (!valid && choice.valid(now))
+            logf("companion: %08x actor=%llu load=%u event=%llu shows the look with their own stock hair - the look's hair goes "
+                 "back on (GUESS, companion_hair=1)",who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq);
         return true;
     }
     if (a.index<0 || static_cast<size_t>(a.index)>=g_gt_outs.size() || g_now-a.at>15) { a.discard(); return true; }
@@ -2694,7 +2714,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
         entry.restore(identity,now)!=o.want)) { a.discard(); return true; }
     std::pair<uint64_t,uint64_t> req{};
     memcpy(&req.first,o.look,8); memcpy(&req.second,o.look+8,4);
-    if (apply_request(h,req)) a.accepted(seq);
+    if (apply_request(h,req)) { a.accepted(seq); a.repairs.note(g_now); }
     else a.discard();
     logf("companion: %08x actor=%llu load=%u event=%llu selected %016llx with %zu game garments, accepted=%d cut=%d",
          who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,
@@ -2738,7 +2758,7 @@ try {
     if (!story_body::own(c.who,story_body::inspect(game)) || companion_clothes(game)!=a.clothes ||
         !wd_exact_same(game,a.before)) return;
     if (g_cfg.custom_looks &&
-        g_companion_style.companion(c.source,game)!=a.style_row) return;
+        g_companion_style.companion(c.source,c.style_native(game))!=a.style_row) return;
     uint64_t token=0,rec=0;
     if (!rd(reinterpret_cast<uintptr_t>(r)+sizeof(GtRegs)+0x28,token) || gt_fits_raw(o.look,token,&rec)!=1) return;
     gt_hand(r,o.look);
@@ -2762,10 +2782,13 @@ void gt_cb(GtRegs* r)
                 copy = true;
             else if (pg_listed(ped))  // a changed person of the world (creator.inc)
                 person = true;
-            else if (w && g_gt_own.load() == 0)  // #17: the main character you are not playing, dressed by the game
-                other = true;
+            else if (w && redress::other_is_game(g_gt_own.load(), g_gt_own_target, g_gt_own_peds.covers(ped)))
+                other = true;  // #17: the main character you are not playing, dressed by the game (GUESS LMB-C: also while
+                               // one of the mod's own put-ons for someone else is under way; 0.41.1 dropped those)
             else
                 return;
+            if (other && g_gt_own.load() != 0)
+                g_gt_other_amid.fetch_add(1, std::memory_order_relaxed);
         }
         uint8_t look[12];
         if (r->rdx < 0x10000 || !safe_read(r->rdx, look, 12)) {
@@ -3179,7 +3202,9 @@ void gt_tick()
     static bool tried = false;
     if (!tried && g_base) {
         tried = true;
-        g_gt_sites = gt_sites_ok() && site_ok(S_ARCHETYPE_FROM_HASH);
+        g_gt_sites = gt_sites_ok();
+        if (g_gt_sites && !site_ok(S_ARCHETYPE_FROM_HASH))
+            g_gt_sites = false, g_gt_site_bad = &S_ARCHETYPE_FROM_HASH;
         if (g_gt_sites) {
             auto arch = reinterpret_cast<uintptr_t (*)(uint64_t, uint32_t*, uint8_t)>(g_base + S_ARCHETYPE_FROM_HASH.rva);
             uint32_t id = 0;
@@ -3196,7 +3221,9 @@ void gt_tick()
         if (!g_cfg.dress_gate)
             logf("dress gate: off in the ini (dress_gate = 0) - the look machines put the game's changes right afterwards, as before");
         else if (!g_gt_sites)
-            logf("dress gate: the game's outfit routines are not what this build expects - off (the look machines put the game's changes right afterwards)");
+            logf("dress gate: the game's outfit routines are not what this build expects - off (the look machines put the game's changes right afterwards; "
+                 "first difference at game+%07llx, %s)", static_cast<unsigned long long>(g_gt_site_bad ? g_gt_site_bad->rva : 0),
+                 !g_gt_site_bad ? "not known" : site_result(*g_gt_site_bad) == PoolResult::Unreadable ? "not readable" : "other bytes");
         else if (const std::string why = gt_hook_install(); !why.empty())
             logf("dress gate: not in place - %s", why.c_str());
         else {
@@ -3223,6 +3250,14 @@ void gt_tick()
         g_story_ready.set != g_wd_gen)) g_story_ready = {};
     if (g_gt_own_far.exchange(false))
         g_gt_cur = -1, g_gt_own_at = g_now;
+    {  // GUESS LMB-C: how often the game re-dressed the one not played during a put-on of ours (said at 1, 2, 4, 8 ...)
+        static uint32_t next = 1;
+        if (const uint32_t n = g_gt_other_amid.load(std::memory_order_relaxed); n >= next) {
+            next = n * 2;
+            logf("dress gate: %u re-dresses of the main character not played came while one of the mod's own outfits went on - counted, so "
+                 "the selected look goes back on them (dropped before 0.41.2; GUESS, own_target=1)", n);
+        }
+    }
     // outfits of ours not used for two minutes: given back (never the one on now or the one waiting)
     for (size_t i = 0; i < g_gt_outs.size();) {
         if (!gt_out_busy(static_cast<int>(i)) && g_now - g_gt_outs[i].used > 120.0)

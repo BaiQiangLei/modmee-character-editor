@@ -49,7 +49,7 @@ int equip(vise::NativeHandle ped,uintptr_t actor,Item item,bool first)
     n.push_u64(uint64_t(key.item)|(uint64_t(key.variant)<<32));
     n.push_u64(key.flags);
     n.push_bool(true);
-    GtOwn own;
+    GtOwn own(actor);
     const bool ok=call(nat::APPLY_INVENTORY_ITEM_TO_PED,n) && n.return_bool();
     logf("layers: individual equip item=%08x place=%08x accepted=%d target=%s",item.h,wd_slot(item.h),ok,
          actor==real_player_ptr()?"player":actor==g_subj.ptr?"preview":"model");

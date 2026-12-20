@@ -1,5 +1,5 @@
 // ------------------------------------------------------------------------------------------------
-// garment_studio.inc - F5 -> Clothes -> Custom clothing (Modmee Garment Studio, 0.41.1).
+// garment_studio.inc - F5 -> Clothes -> Custom clothing (Modmee Garment Studio, 0.41.2).
 // Inspired by Vice City Studio's outfit editor (DVS-code, GPL-3.0): pick a garment file, choose its meshes, fit it to
 // Lucia or Jason, adjust it, see a private preview, save it by name and wear it - all inside F5.
 //  - The heavy work runs in modmee_core\modmee_garment.exe: no window, below normal priority, in a job object that
@@ -319,6 +319,7 @@ struct Pending {
     std::array<uint32_t, 8> colours{};
     int regions = 0;
     double at = 0;
+    mgs::wear::Hold hold;  // 0.41.2: waits for a put-on asked before it (put_on_its_way)
 };
 std::vector<Pending> g_pending;
 struct Worn {  // what we put on, for its region colours
@@ -328,6 +329,9 @@ struct Worn {  // what we put on, for its region colours
     uint32_t block = 0;
     int tries = 0;
     double next = 0;
+    double check = 0;   // 0.41.2: the one look whether the game kept it on (after_put)
+    std::string label;
+    int lead = 0;
 };
 std::vector<Worn> g_worn;
 std::unordered_set<uint32_t> g_wearing;  // items the played lead wears now (refreshed with the rows)
@@ -415,9 +419,17 @@ struct GameHost : mgs::ui::Host {
             why = "that folder's name cannot be saved";
             return false;
         }
+        // 0.41.2: a folder of the game that runs now comes first (gs_gamefiles.hpp ahead_of_choice), so the choice is not
+        // saved then and F5 says which folder that is; until 0.41.1 it was saved, not used, and F5 said "modmee.ini could
+        // not be written" - also for the folder in use spelt another way (now same_dir)
+        if (const auto first = mgs::gamefiles::ahead_of_choice(mgs::gamefiles::windows_inputs(g_dir / MM_BASE L".ini"), dir); !first.dir.empty()) {
+            why = "the game runs from " + mgs::u8(first.dir) + " (" + first.from + "), which holds packs.rpf. Modmee reads the game files there";
+            logf("garment studio: game folder %s not saved - %s", v.c_str(), why.c_str());
+            return false;
+        }
         ini_set("game_dir", v);
         game_looked_ = false;
-        return game() == dir || (why = "modmee.ini could not be written", false);
+        return mgs::gamefiles::same_dir(game(), dir) || (why = "modmee.ini could not be written", false);
     }
     std::vector<std::pair<std::string, std::filesystem::path>> places() override
     {
@@ -526,7 +538,15 @@ bool g_open = false;
 #include "models/browser.inc"
 material_rgb::Colour g_wheel[8];
 uint32_t g_drawn = 0;
-std::string g_world_note;  // what happened while F5 was closed (shown at the next open)
+// what happened while F5 was closed (0.41.2: every outcome, shown on the Clothes page and in Custom clothing at the next
+// open, and each one in modmee.log - gs_wear.hpp)
+mgs::wear::Notes g_notes;
+mgs::wear::Wait g_wait;  // a Wear held while gs_tick cannot run (gs_wait)
+void world_note(const Pending& p, const std::string& text, bool bad)
+{
+    g_notes.add(text, bad);
+    logf("garment studio: %s %s - %s", p.on ? "wear" : "take off", p.id.c_str(), text.c_str());
+}
 
 // the region colours on the worn piece (a private copy of its preset; Garment RGB's request and checks)
 bool apply_regions(Worn& w)
@@ -562,40 +582,86 @@ bool apply_regions(Worn& w)
     return false;
 }
 
+// 0.41.2: a put-on still on its way to the played one, which a Wear waits for (gs_wear.hpp Hold); nullptr: none.
+// guess: the reason is one of the GUESS list (wear_waits=1). The first is a bug fix and always on: the game takes one
+// outfit request at a time here (plugin.cpp dress() replaces one that waits), so of two Wears in one F5 visit only the
+// second went on. The rest is the close hold's list (creator.inc ch_tick): what the close puts on the played one is
+// built from the body before the Wear and would take it off again.
+const char* put_on_its_way(uint32_t who, bool& guess)
+{
+    guess = false;
+    if (coll_valid(::g_pending) && g_pending_soft)
+        return "the garment put on before it is still on its way";
+    if (!g_cfg.wear_waits)
+        return nullptr;
+    guess = true;
+    return g_wd_keep_kick > 0 && g_now - g_wd_keep_kick < 20.0 && g_wd_keep_done_at < g_wd_keep_kick ? "the changed set is still going on"
+           : g_ol_kick_real || g_ol_kick_force                                 ? "the look picked in F5 is still due"
+           : g_ol_back_real || g_ol_backing_real                               ? "his own look is still going back on"
+           : g_own_back_real || coll_valid(::g_pending)                        ? "her look is still on its way"
+           : who == PERSCHAR_JASON && g_ol.who == who && ol_busy()             ? "his look machine is still at work"
+           : who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage != Stage::Ready ? "her look is still being made ready"
+           : orig_due_for(who)                                                 ? "the original outfit is still due"
+                                                                               : nullptr;
+}
+
 void world_tick()
 {
-    if (g_cc.open || g_pending.empty())
+    static double closed = -1;  // 0.41.2: when F5 closed (the first pass here that saw it closed)
+    if (g_cc.open) {
+        closed = -1;
         return;
-    // F5 is closed: each waiting change, checked again first
+    }
+    if (closed < 0)
+        closed = g_now;
+    // F5 is closed: each waiting change, checked again first. 0.41.2: every outcome is a note for the next F5 open and a
+    // modmee.log line (world_note); until 0.41.1 four of them wrote no log line and a later one hid an earlier one.
     std::vector<Pending> todo;
     todo.swap(g_pending);
     for (const auto& p : todo) {
         std::string why;
+        const char* name = p.lead == 2 ? "Lucia" : "Jason";
         const int lead = g_who_played == PERSCHAR_LUCIA ? 2 : g_who_played == PERSCHAR_JASON ? 1 : 0;
         if (lead != p.lead || g_cc_who != g_who_played) {
-            g_world_note = "Not worn: the lead changed before F5 closed.";
+            world_note(p, "Not worn: the lead changed before F5 closed.", true);
             continue;
         }
         if ((uint64_t(g_cc_who) << 32 | g_load_over_gen) != (p.identity ^ (uint64_t(real_player_ptr()) * 0x9E3779B97F4A7C15ull))) {
-            g_world_note = "Not worn: the game loaded or the player changed. Choose Wear again.";
+            world_note(p, "Not worn: the game loaded or the player changed. Choose Wear again.", true);
             continue;
         }
         if (p.on && !g_stack_clothes) {
-            g_world_note = "Not worn: Clothing fit is not Layered. Choose Layered on the Clothes page, then Wear again.";
+            world_note(p, "Not worn: Clothing fit is not Layered. Choose Layered on the Clothes page, then Wear again.", true);
             continue;
         }
         if (iu::busy(why)) {
-            if (g_now - p.at < 30)
+            if (mgs::wear::may_wait(p.at, closed, g_now))  // (30 s from the close, 0.41.2: from the press until 0.41.1)
                 g_pending.push_back(p);  // (a few seconds of a transition: tried again)
             else
-                g_world_note = "Not worn: " + why;
+                world_note(p, "Not worn: " + why, true);
             continue;
+        }
+        {  // 0.41.2: a put-on still on its way goes first (put_on_its_way); at most 10 s
+            Pending q = p;
+            bool guess = false, fresh = false;
+            const char* busy = put_on_its_way(g_who_played, guess);
+            const auto step = q.hold.step(busy ? busy : "", g_now, 10.0, fresh);
+            if (step == mgs::wear::Hold::Wait) {
+                if (fresh)
+                    logf("garment studio: %s waits - %s (at most 10 s)%s", p.id.c_str(), busy, guess ? " (GUESS wear_waits=1)" : "");
+                g_pending.push_back(std::move(q));
+                continue;
+            }
+            if (step == mgs::wear::Hold::Capped)
+                logf("garment studio: %s goes on after 10 s though %s", p.id.c_str(), busy);
+            else if (q.hold.on)
+                logf("garment studio: %s waited %.1f s - what was on its way is through", p.id.c_str(), g_now - q.hold.since);
         }
         if (!p.on) {
             if (const ai::Added* a = ai::added(p.item); a && a->in_cat)
                 ai::put(*a, false);
             g_worn.erase(std::remove_if(g_worn.begin(), g_worn.end(), [&](const Worn& w) { return w.item == p.item; }), g_worn.end());
-            g_world_note = "Taken off.";
+            world_note(p, "Taken off.", false);
             continue;
         }
         const ai::Added* a = ai::added(p.item);
@@ -605,28 +671,49 @@ void world_tick()
             a = ai::added(p.item);
         }
         if (!a || !a->in_cat) {
-            g_world_note = "Not worn: " + (ai::g_add_why.empty() ? std::string("see modmee.log") : ai::g_add_why);
-            logf("garment studio: %s not added - %s", p.id.c_str(), ai::g_add_why.c_str());
+            world_note(p, "Not worn: " + (ai::g_add_why.empty() ? std::string("the game's list did not take it (see modmee.log)") : ai::g_add_why), true);
             continue;
         }
         if (!ai::put(*a, true)) {
-            g_world_note = "Added, but the game did not put it on. Try again from My imports.";
+            world_note(p, "Added, but the game did not put it on" + std::string(real_player_ped().valid() ? "" : " (no played body)") +
+                              ". Try again from My imports.", true);
             continue;
         }
         Worn w;
         w.item = p.item, w.colours = p.colours, w.regions = p.regions, w.next = g_now + 1.5;
+        w.check = g_now + 5.0, w.label = a->label, w.lead = p.lead;
         g_worn.erase(std::remove_if(g_worn.begin(), g_worn.end(), [&](const Worn& x) { return x.item == w.item; }), g_worn.end());
         g_worn.push_back(w);
-        g_world_note = "Wearing '" + a->label + "'.";
+        world_note(p, "Wearing '" + a->label + "' on " + name + ".", false);
         logf("garment studio: %s worn as %08x", p.id.c_str(), p.item);
     }
-    // region colours: a few tries once it has settled
-    for (auto& w : g_worn)
+    // 0.41.2: this ran only while another change was waiting (the return above was "or nothing waits"), so the region
+    // colours never went on after a Wear, and nothing looked whether the game kept the piece on.
+    for (auto& w : g_worn) {
         if (w.regions > 1 && !w.block && w.tries < 6 && g_now >= w.next) {
             w.next = g_now + 2.0;
             ++w.tries;
             apply_regions(w);
         }
+        if (w.check > 0 && g_now >= w.check) {  // one look, nothing put on again
+            const double after = g_now - w.check + 5.0;  // (later than 5 s when F5 was open again by then)
+            w.check = 0;
+            const auto me = real_player_ped();
+            if (!me.valid())
+                continue;
+            std::vector<uint32_t> now;
+            for (const auto& i : capture(me))
+                now.push_back(i.h);
+            const std::string lost = mgs::wear::after_put(now, w.item, w.label, w.lead == 2 ? "Lucia" : "Jason");
+            if (lost.empty()) {
+                logf("garment studio: %08x still on %.0f s after the put-on (%zu pieces worn)", w.item, after, now.size());
+            } else {
+                g_notes.add(lost, true);
+                logf("garment studio: %08x NOT on %.0f s after the put-on - the game or a Modmee re-dress took it off (%zu pieces worn)", w.item, after,
+                     now.size());
+            }
+        }
+    }
 }
 
 void refresh_wearing()
@@ -699,11 +786,16 @@ void gs_tick()
     if (!g_cfg.additem)
         return;
     try {
+        gstudio::g_wait.ran();
+        auto& notes = gstudio::g_notes;
+        if (!g_cc.open && notes.seen)
+            notes.clear();  // shown on the Clothes page while F5 was open
         gstudio::world_tick();
         if(gstudio::browser::b.open){gstudio::browser::tick();return;}
-        if (g_cc.open && !gstudio::g_world_note.empty()) {
-            gstudio::g_studio.note = gstudio::g_world_note;
-            gstudio::g_world_note.clear();
+        if (g_cc.open && gstudio::g_open && !notes.empty()) {  // in Custom clothing: its note line (0.41.1: only here)
+            gstudio::g_studio.note = notes.text();
+            gstudio::g_studio.note_bad = notes.bad();
+            notes.clear();
         }
         // Only while F5 is open (Custom clothing open, or its converter working): nothing is read or hashed in plain
         // gameplay. With F5 closed Host::lead() is 0, which the studio would take for a change of lead and cancel the job
@@ -719,6 +811,22 @@ void gs_tick()
         gstudio::contain("tick", e.what());
     } catch (...) {
         gstudio::contain("tick", "unknown");
+    }
+}
+// 0.41.2: plugin.cpp calls this instead of gs_tick while gs_tick cannot run (the game loads or saves, a cutscene, an
+// imported character switched in or shown). A Wear then waits; until 0.41.1 without a word. Now the reason is a note
+// for the next F5 open and one modmee.log line, once per reason (gstudio::g_wait). Nothing is put on from here.
+void gs_wait(const char* why)
+{
+    if (!g_cfg.additem)
+        return;
+    try {
+        const std::string note = gstudio::g_wait.note(gstudio::g_pending.size(), g_cc.open, why);
+        if (note.empty())
+            return;
+        gstudio::g_notes.add(note, false);
+        logf("garment studio: %zu waiting - %s", gstudio::g_pending.size(), why);
+    } catch (...) {
     }
 }
 bool gs_models_back(){
@@ -785,6 +893,10 @@ bool gs_rows(CcView& v, int page)
         return false;
     if (!gstudio::g_open) {
         cc_row(v, 0, "Custom clothing", mgs::ui::Open, 0, "Import, fit and wear your own garments");
+        if (!gstudio::g_notes.empty()) {  // 0.41.2: what the last Wear did, on the page F5 opens on
+            cc_row(v, 4, gstudio::g_notes.text());
+            gstudio::g_notes.seen = true;
+        }
         return false;
     }
     const size_t first = v.rows.size();

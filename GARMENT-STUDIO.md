@@ -1,4 +1,4 @@
-# Models and Custom clothing (0.41.1)
+# Models and Custom clothing (0.41.2)
 
 **F5 → Clothes → Custom clothing** imports your own garment, fits it to Lucia or Jason, lets you adjust and recolour it with a private preview, saves it by name and puts it on — all inside F5. Inspired by [Vice City Studio](https://github.com/DVS-code/Vice-City-Studio) by DVS-code ([notice](https://github.com/Modmee/modmee-character-editor/blob/v0.41.0/NOTICE-vicecitystudio.md)).
 
@@ -70,13 +70,13 @@ Before downgrading, preserve any newly created numbered slots, their modules and
 
 ## Use it
 
-1. Play as Lucia or Jason in free roam. Open **F5 → Clothes → Custom clothing**. Fitting, preview and saving work in any clothing mode. **Wearing** needs **Clothing fit: Layered**, the chip row at the top of the Clothes page, because Modmee adds an import as a layer. With Classic or Solo the studio says so and offers **Use Layered fit**. That button does the same as the chip and saves `layered_clothing=1` in `modmee.ini`.
+1. Play as Lucia or Jason in free roam. Open **F5 → Clothes → Custom clothing**. Fitting, preview and saving work in any clothing mode. **Wearing** needs **Clothing fit: Layered**, the chip row at the top of the Clothes page, because Modmee adds an import as a layer. With Classic or Solo the studio says so and offers **Use Layered fit**, and each saved garment offers **Switch to Layered and wear** instead of **Wear**. Both do the same as the chip and save `layered_clothing=1` in `modmee.ini`; the second one also wears the garment in the same press.
 2. **Import a garment file.** Browse Downloads, Documents, Desktop or a drive and choose a `.glb`, `.gltf`, `.vrm`, `.obj` or `.fbx`. The file is read where it is and never copied or changed. A self-contained GLB works best. A glTF or OBJ may use plainly named files in the same folder. An FBX needs a local Blender, which Modmee runs hidden.
-3. **Meshes and type.** Tick the meshes that belong to the garment. Meshes that look like a body or mannequin start unticked. Choose the type (Top, Dress, Bottoms, Shoes, Hat, Glasses, Bag, Vest), the lead it is fitted to and up to eight fabric colours. Then **Fit to Lucia** or **Fit to Jason**.
+3. **Meshes and type.** Tick the meshes that belong to the garment. Meshes that look like a body or mannequin start unticked. Choose the type (Top, Dress, Bottoms, Shoes, Hat, Glasses, Bag, Vest), the lead it is fitted to and up to eight fabric colours. Then **Fit to Lucia** or **Fit to Jason**, at the bottom of the page (the first rows say so).
 4. **Adjust.** The preview shows the fitted garment in its colours on a grey body. Turn the preview, then change Size, Width, Depth, Length, Left/right, Up/down, Back/front, Turn, Tilt and Lean. The preview follows at once and the exact fit follows when the slider rests. **Undo** steps back, **Reset fit** returns to the automatic fit.
 5. **Fabric colours.** Each region lists its share of the garment. Select a region to recolour it with the wheel or RGB sliders. **Use the file's colour** reverts it.
-6. **Save as "…"** stores it under **Saved for Lucia** or **Saved for Jason**.
-7. **Wear.** Choose the saved garment, then **Wear** and close F5. Only the lead it was fitted to can wear it. **Take off**, **Edit the fit**, **Delete** and **Put back the last deleted** are on the same row.
+6. **Save as "…"**, at the bottom of the fit page, stores it under **Saved for Lucia** or **Saved for Jason**. Right after the save the page offers **Wear now** for it. Saving again after **Edit the fit** replaces that garment (the old one can be put back with **Put back the last deleted**), unless it is worn.
+7. **Wear.** Choose the saved garment, then **Wear** and close F5. Only the lead it was fitted to can wear it. **Take off**, **Edit the fit**, **Delete** and **Put back the last deleted** are on the same row. The next time F5 opens, the Clothes page shows what happened (for example "Wearing '…' on Jason." or "Not worn: …"), and `modmee.log` has a `garment studio:` line for it.
 
 The converter runs hidden, below normal priority. Every step shows progress and can be cancelled. You can keep playing. Closing F5 does not stop it: its result is waiting when F5 opens again. If **Wear** has to build the kit first, the garment is queued once you open F5 after the build, so wait for **Kit ready** before closing F5. When F5 opens on the other lead, that lead's unsaved fit is closed and its fit, save or kit build is cancelled. Setting up the game files is not cancelled.
 
@@ -91,7 +91,7 @@ Otherwise **Custom clothing → Game files** finds them in any of these places:
 - **Look again** uses Modmee's cache, the AutoFit data beside `import_conv`, or an AutoFit folder at `plugins\modmee_conv\fitsrc`. All are read only.
 - **Use a folder of decoded files** accepts a folder such as the character importer's rig folder.
 - **Read them with my vicerpf.exe** runs your own `vicerpf.exe` hidden against the game's `packs.rpf` and takes about a minute.
-- **Choose the game folder** picks the folder with `packs.rpf` when Modmee does not find it. With Vodka it is the folder Vodka runs the game from. Modmee keeps it as `game_dir=` in `modmee.ini`.
+- **Choose the game folder** picks the folder with `packs.rpf` when Modmee does not find it. With Vodka it is the folder Vodka runs the game from. Modmee keeps it as `game_dir=` in `modmee.ini`. From 0.41.2 your choice comes before the folder Vodka reports. If the game itself runs from another folder with `packs.rpf`, Modmee keeps reading that one and says which folder it is.
 
 Modmee needs vicerpf 0.2.1 or newer from [github.com/0x000NULL/vicerpf](https://github.com/0x000NULL/vicerpf). When vicerpf fails, the message ends with vicerpf's own error; `modmee.log` has the same line. If the running game keeps `packs.rpf` locked, close the game and double-click `set-up-game-files.cmd` in `plugins\modmee_garments` once. It runs the same step and only reads `packs.rpf`.
 
@@ -101,17 +101,18 @@ The carrier and Lucia's body are checked against the SHA-256 values the characte
 
 ## Settings and existing installs
 
-Custom clothing adds no setting. With an existing `modmee.ini`:
+Custom clothing adds one setting in 0.41.2, `wear_waits`. With an existing `modmee.ini`:
 
-| Key | 0.41.1 |
+| Key | 0.41.2 |
 | --- | --- |
+| `wear_waits=1` | New in 0.41.2, on by default. A garment you chose **Wear** for waits, at most 10 seconds, for the outfit or look that closing F5 puts on, so that outfit does not take it off again. `0` puts it on at once, as in 0.41.1. Experimental: made from the code, not yet tried in the game. |
 | `enabled=0` | The look switch: Lucia keeps her own look. Custom clothing does not use it. |
 | `layered_clothing=0` | Classic. Custom clothing fits and saves. **Wear** asks for Layered, see step 1. `1` is Layered, `2` is Solo. |
 | `additem=1` | The additem path is always on in this build. |
 | `import_swap=1` | It has no effect. |
 | `import_conv=…` | Custom clothing only reads it to find AutoFit's `fitsrc`. The existing AutoFit import still needs its own `plugins\modmee_conv` setup. |
 
-The studio never writes `modmee.ini` on its own. The only write is **Use Layered fit**, at your request, through the editor's own setting.
+The studio never writes `modmee.ini` on its own. It writes only at your request: **Use Layered fit** or **Switch to Layered and wear** through the editor's own setting, and **Choose the game folder** as `game_dir=`.
 
 ## What happens to your garment
 
@@ -120,7 +121,7 @@ The studio never writes `modmee.ini` on its own. The only write is **Use Layered
 - **Colours.** Each triangle takes the colour its texture shows at seven points. Triangles where the texture changes are split. The colours are gathered into at most eight regions, as the eye tells them apart. The game paints each region one colour: prints, logos and fine detail do not transfer.
 - **Binding.** Each point follows the joints of the nearest body points of the same limb, smoothed over the garment. Hats and glasses follow the head joint only.
 - **Kit.** The fitted garment is written into the carrier's layout at all three detail levels, with at most 40,000 triangles. The kit includes a 72-joint table, weights summing to 255, region marks and grown bounds, and every file is read back before it is accepted. Kit names are `modmee_imp_gs<8 hex>_<m|f>`.
-- **Wearing.** The kit is added through Modmee's existing additem path as a **new** wardrobe piece copied from a donor of the same kind and body. It is bound to a spare cutscene slot and put on the played lead after F5 closes. The lead, load and player are checked again first. The donor, anyone else wearing it and the game's files are not changed. Region colours are requested on the worn piece with Garment RGB's per-piece route.
+- **Wearing.** The kit is added through Modmee's existing additem path as a **new** wardrobe piece copied from a donor of the same kind and body. It is bound to a spare cutscene slot and put on the played lead, Jason or Lucia, after F5 closes. The lead, load and player are checked again first. A garment put on just before it in the same visit goes on first. With `wear_waits=1`, an outfit or look that closing F5 puts on goes on first too, for at most 10 seconds. The donor, anyone else wearing it and the game's files are not changed. Region colours are requested on the worn piece with Garment RGB's per-piece route.
 
 ## Files
 

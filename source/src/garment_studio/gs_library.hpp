@@ -171,7 +171,10 @@ inline fs::path to_trash(const fs::path& plugins, const fs::path& dir, const std
 }
 
 // Make an entry from finished files: plan.txt, fit.mgf, fit.txt (and a kit folder, optional) in `from`.
-inline Entry save(const fs::path& plugins, const Plan& plan, const fs::path& from, const std::optional<kit::Result>& kit)
+// replace (0.41.2): the id of the garment this one was edited from (Edit the fit): it goes to the trash once this one is in
+// place. Its id is the name and the fit's shape, so a changed fit got a new id and the old entry stayed beside it.
+inline Entry save(const fs::path& plugins, const Plan& plan, const fs::path& from, const std::optional<kit::Result>& kit,
+                  const std::string& replace = {})
 {
     const auto fit = read_file(from / "fit.mgf", 64 << 20, "fitted garment");
     const Fitted f = mgf_read(fit);
@@ -226,6 +229,16 @@ inline Entry save(const fs::path& plugins, const Plan& plan, const fs::path& fro
         }
         e.dir = final_dir;
         e.ok = true;
+        if (!replace.empty() && replace != e.id && valid_id(replace)) {
+            const fs::path was = dir / replace;
+            if (fs::is_directory(was, ec) && !is_link(was)) {
+                try {
+                    to_trash(plugins, was, std::string(lead_key(plan.sex)) + "-" + replace);
+                } catch (const Error&) {
+                    // (in use: it stays listed; the new one is saved)
+                }
+            }
+        }
     } catch (...) {
         if (inside(root(plugins), stage))
             fs::remove_all(stage, ec);

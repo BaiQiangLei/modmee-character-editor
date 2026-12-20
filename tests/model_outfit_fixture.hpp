@@ -8,7 +8,7 @@ bool stream_current(unsigned c,StreamId id){return !stale&&coll_valid(c)&&id==St
 bool stream_start(unsigned c,StreamId& id){id={111,222};return coll_valid(c);}
 bool request_loaded(StreamId){return ready;}
 vector<Item> coll_items(unsigned,bool* complete){*complete=full;return queued;}
-struct GtOwn{};
+struct GtOwn{GtOwn()=default;template<class T> explicit GtOwn(const T&){}};  // 0.41.2: a put-on names its ped
 bool wd_exact_same(const vector<Item>& a,const vector<Item>& b){return is_permutation(a.begin(),a.end(),b.begin(),b.end());}
 struct Page {vector<int> kinds;} WD_PAGES[]={{},{},{},{{0,1,4}},{{17}}};
 string WD_SHORT[18];

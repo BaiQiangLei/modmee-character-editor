@@ -11,9 +11,10 @@ namespace mgs::ui {
 enum Act {
     Open = 2300, Browse, Place, Up, Item, More, Back, Cancel, KindChip, LeadChip, PartToggle, Fit, Slider, Undo, ResetFit, Region,
     RegionReset, Save, Saved, Wear, TakeOff, Edit, Delete, Restore, Reference, ReferenceAuto, Retry, Build, AllParts, ViewTurn, Meshes, Close,
-    UseLayered, Models, AvatarReview, AutoRig, AvatarNew
+    UseLayered, Models, AvatarReview, AutoRig, AvatarNew,
+    LayeredWear, WearNow  // 0.41.2: Clothing fit Layered and Wear in one press; Wear the garment just saved
 };
-constexpr int FIRST = Open, LAST = AvatarNew;
+constexpr int FIRST = Open, LAST = WearNow;
 inline bool ours(int act) { return act >= FIRST && act <= LAST; }
 constexpr int PREVIEW_PIC = 90;  // a help row with this picture draws the preview image (row key: its version)
 constexpr int WHEEL_TRACK = 8;  // region colour wheels: tracks 8..15 (material_colours.inc studioFirst)
@@ -57,7 +58,8 @@ struct Host {
         why = "not available here";
         return false;
     }
-    // The game folder the player chose (it holds packs.rpf): kept as modmee.ini game_dir=, used when no other place has it.
+    // The game folder the player chose (it holds packs.rpf): kept as modmee.ini game_dir=, used before any folder Vodka
+    // reports (0.41.2); not kept when the game runs from another folder that holds packs.rpf (why says which).
     virtual bool set_game_dir(const fs::path& dir, std::string& why)
     {
         (void)dir;
@@ -94,6 +96,7 @@ public:
     int region = -1;              // the region whose colour is being edited
     std::vector<lib::Entry> saved;
     int expanded = -1;            // the saved garment whose actions are shown
+    std::string wear_now;         // 0.41.2: the garment just saved (Home offers Wear now until the next press)
     bool refs_ready = false;
     std::string refs_status;
     fs::path folder;
@@ -134,6 +137,10 @@ public:
                 row(0, "Use Layered fit", UseLayered, 0, "Saved in modmee.ini by the editor");
             }
             listed(lead);
+            for (size_t i = 0; i < saved.size() && !wear_now.empty(); ++i)
+                if (saved[i].id == wear_now && saved[i].ok && !h_.worn(saved[i]) && (saved[i].has_kit() || refs_ready))
+                    row(0, h_.clothing_mode() == 1 ? "Wear now" : "Switch to Layered and wear now", WearNow, int(i),
+                        label_text(saved[i].label, 40) + " on " + lead_name(lead));
             row(2, std::string("Saved for ") + lead_name(lead));
             if (saved.empty())
                 row(4, "No saved garments yet.");
@@ -151,6 +158,8 @@ public:
                 if (e.ok) {
                     if (h_.worn(e))
                         row(0, "Take off", TakeOff, int(i), lead_name(lead));
+                    else if (h_.clothing_mode() != 1)  // 0.41.2: one press instead of a refusal (the additem path needs Layered)
+                        row(0, "Switch to Layered and wear", LayeredWear, int(i), "Clothing fit: Layered, saved in modmee.ini");
                     else
                         row(0, "Wear", Wear, int(i), e.has_kit() ? "Close F5 to put it on" : refs_ready ? "Builds its kit first" : "Needs the game files");
                     row(0, "Edit the fit", Edit, int(i), e.source_name);
@@ -255,6 +264,7 @@ public:
             }
             if(characterFile())row(0,"Import as character",AvatarReview,0,"Review full model");
             row(2, "Garment: " + label_text(u8(plan.source.filename()), 60));
+            row(4, std::string("Choose the meshes and the type, then press \"Fit to ") + lead_name(plan.sex) + "\" at the bottom of this page.");
             {
                 Row r;
                 r.kind = 7, r.act = LeadChip, r.text = std::string("Fit to\x1f") + "Lucia|Jason", r.value = plan.sex == 2 ? "10" : "01";
@@ -300,6 +310,7 @@ public:
         if (page == Page::Adjust) {
             if (!plan.credit.empty()) row(4,plan.credit);
             row(2, label_text(plan.label.empty() ? u8(plan.source.filename()) : plan.label, 60));
+            row(4, "Change the fit and colours below, then press \"Save as\" at the bottom of this page. Wear it from the next page.");
             {
                 Row r;
                 r.kind = 4, r.pic = PREVIEW_PIC, r.key = preview_version;
@@ -366,6 +377,8 @@ public:
             return;  // (a press on a page of the lead the editor just left: dropped)
         note.clear(), note_bad = false;
         const int lead = h_.lead();
+        if (act != WearNow)
+            wear_now.clear();  // (offered once, right after the save)
         switch (act) {
         case Open: page = Page::Home; break;
         case Browse:
@@ -508,7 +521,18 @@ public:
                 break;
             }
             write_plan();
-            start(Run::Save, {"save", "--job", u8(job_), "--plugins", u8(h_.plugins())});
+            {
+                std::vector<std::string> args{"save", "--job", u8(job_), "--plugins", u8(h_.plugins())};
+                // 0.41.2 (a player's second "cubanchain" row): the id is the name and the fit's shape, so a changed fit
+                // was saved beside the garment it was edited from. Now it replaces it (to the trash, as a save over the
+                // same id does) - unless that one is worn, which stays until it is taken off.
+                bool worn = false;
+                for (const auto& x : saved)
+                    worn |= x.id == editing_ && h_.worn(x);
+                if (!editing_.empty() && !worn)
+                    args.insert(args.end(), {"--replace", editing_});
+                start(Run::Save, args);
+            }
             break;
         case Saved: expanded = expanded == arg ? -1 : arg; break;
         case Wear:
@@ -536,6 +560,17 @@ public:
             if (!last_args_.empty())
                 start(last_run_, last_args_);
             break;
+        case LayeredWear:
+        case WearNow: {
+            wear_now.clear();
+            std::string why;
+            if (h_.clothing_mode() != 1 && !h_.use_layered(why)) {
+                note = "Clothing fit not changed: " + why, note_bad = true;
+                break;
+            }
+            entry_action(Wear, arg, lead);
+            break;
+        }
         case UseLayered: {
             std::string why;
             if (h_.clothing_mode() == 1)
@@ -715,6 +750,7 @@ private:
     Run last_run_ = Run::None;
     std::vector<std::string> last_args_;
     std::string pending_wear_;
+    std::string editing_;  // 0.41.2: the saved garment whose fit is open (Edit the fit): its Save replaces it
     std::vector<fs::path> hints_;  // Host::reference_hints, read with the files' check
     std::set<std::string> tried_;  // hint folders already offered to the converter this session
     bool auto_ref_ = false;        // the running reference job is the automatic one
@@ -966,6 +1002,7 @@ private:
             note="New slot saved. After a normal restart open F5 > Character > Imported characters > Play as.";
             break;
         case Run::Inspect:
+            editing_.clear();  // (a new file: a new garment)
             try {
                 inspected = pipe::parse_inspect(read_text(job_ / "inspect.txt", 1 << 20));
                 if (!expected_hash.empty() && expected_hash!=inspected.sha256)
@@ -1014,7 +1051,16 @@ private:
             break;
         case Run::Save: {
             const auto w = words(answer);
-            note = "Saved for " + std::string(lead_name(plan.sex)) + (w.size() > 2 && w[2] == "kit" ? "." : ". Its kit is made once the game files are set up.");
+            const auto nokit = answer.find(" nokit ");  // "save <id> nokit <why>" (helper_main.cpp)
+            note = "Saved for " + std::string(lead_name(plan.sex)) +
+                   (w.size() > 2 && w[2] == "kit" ? "."
+                    : refs_ready && nokit != std::string::npos
+                        ? ", but its kit was not made: " + label_text(answer.substr(nokit + 7), 160) + ". Open it and choose Build its kit now."
+                        : ". Its kit is made once the game files are set up.");
+            note_bad = w.size() > 2 && w[2] != "kit" && refs_ready;
+            if (w.size() > 1)
+                wear_now = w[1];  // 0.41.2: Home offers Wear now for it
+            editing_.clear();
             page = Page::Home;
             listed_at_ = -100;
             fitted = exact = false;
@@ -1122,6 +1168,7 @@ private:
                 std::error_code ec;
                 if (!fs::is_regular_file(plan.source, ec))
                     note = "The original file was moved: you can recolour and save, not refit.";
+                editing_ = e.id;
                 ++preview_version;
                 page = Page::Adjust;
             } catch (const Error& x) {
@@ -1135,7 +1182,7 @@ private:
             return;
         }
         if (h_.clothing_mode() != 1) {
-            note = "Wearing needs Clothing fit: Layered. Choose Use Layered fit, or Layered in the Clothing fit row above.";
+            note = "Wearing needs Clothing fit: Layered. Choose Switch to Layered and wear, or Use Layered fit.";
             note_bad = true;
             return;
         }

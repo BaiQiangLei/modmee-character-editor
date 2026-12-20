@@ -15,7 +15,7 @@ bool equip(H h,std::pair<uint64_t,uint64_t> id){
     // Same native as apply_request without editor-side bookkeeping or twin dispatch.
     vise::NativeCall nc{};
     nc.push_handle(h);nc.push_u64(id.first);nc.push_u64(id.second);nc.push_bool(false);
-    GtOwn owned;return call(nat::APPLY_INVENTORY_ITEM_TO_PED,nc) && nc.return_bool();
+    GtOwn owned(h);return call(nat::APPLY_INVENTORY_ITEM_TO_PED,nc) && nc.return_bool();  // 0.41.2: for this ped only (GUESS LMB-C)
 }
 bool removed(H h,uintptr_t p){
     auto tmp=h;

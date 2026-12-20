@@ -68,6 +68,8 @@ struct OlState {
     std::vector<uint32_t> flaky;  // pieces of the look the game shows and drops on its own: not counted (until a load)
     std::map<uint32_t, int> drops;  // pieces of the look gone by themselves (a second time makes them flaky)
     std::vector<uint32_t> drop_seen;  // pieces of the look off him now (counted once each time they go)
+    redress::Turn turn;           // GUESS LMB-H (look_redress=1): the pieces on him that are not the look's, last pass (a change: re-dress)
+    int redress_said = 0;         // ... how many times a piece of the look that went with a re-dress was said (a few per load)
     std::vector<uint32_t> shown_best;  // the most of the look he showed after a put-on: looked for again after a load
     bool fresh = false;           // the look just went on: what he shows next is learnt (settled, shown)
     bool said_wait = false;       // the waiting between tries was written down
@@ -1486,6 +1488,7 @@ void ol_tick()
             o.flaky.clear();
             o.drops.clear();
             o.drop_seen.clear();
+            o.turn.reset();
         }
         ol_prev_drop();  // it is on: no earlier look to fall back to
         o.st = OlState::On;
@@ -1539,6 +1542,7 @@ void ol_tick()
             static uint32_t load_seen = 0;
             if (load_seen != g_load_over_gen) {
                 load_seen = g_load_over_gen, o.tries = 0, o.said_wait = false, o.stays.clear(), o.flaky.clear(), o.drops.clear(), o.drop_seen.clear();
+                o.turn.reset(), o.redress_said = 0;
                 o.kept.clear(), o.again_own.clear(), o.again_clash = 0, o.clash_own.clear();
                 if (o.shown_model == o.model && o.shown_best.size() > o.shown.size())
                     o.shown = o.shown_best;  // after sleep or a cut all of the look is looked for again
@@ -1607,6 +1611,14 @@ void ol_tick()
         // took the look's own nails off - "his pieces changed", and the whole look went on again with every pick: the
         // person's body controls written anew, tattoos and face colour gone for a moment).
         auto set_biz = [&](uint32_t h) { return wd_main_set_piece(h, o.who) || wd_main_set_kind(h, o.who); };
+        // GUESS LMB-H: the pieces on him that are not the look's (his clothes, his own pieces) - a change of them is a re-dress
+        auto others_of = [&](const std::vector<Item>& row) {
+            std::vector<uint32_t> v;
+            for (const auto& i : row)
+                if (!look_piece(i.h))
+                    v.push_back(i.h);
+            return v;
+        };
         auto same = [&](const std::vector<Item>& a, const std::vector<Item>& b) {
             std::vector<uint32_t> x, y;
             for (const auto& i : a)
@@ -1695,6 +1707,7 @@ void ol_tick()
             o.again_own.clear();
             if (!o.stays.empty())
                 logf("whole look: %zu of his own pieces are still on him right after the look went on - left to the game for 20 s or until the next load:%s", o.stays.size(), which.c_str());
+            o.turn.step(others_of(cur));  // GUESS LMB-H: what the look's own put-on left on him is the next pass's picture, not a re-dress
             learn();
             return;
         }
@@ -1710,31 +1723,40 @@ void ol_tick()
         // Only against a real picture of him (a kick leaves a placeholder; a switch of body leaves none), and a few at
         // a time: many pieces of the look at once is the look itself going on (12-09: 21 marked at an editor close).
         const bool real_settled = o.settled.size() > 1 || (o.settled.size() == 1 && o.settled[0].h != 1u);
+        // GUESS LMB-H (0.41.2, look_redress=1; core/redress.hpp): a pass where the pieces on him that are not the look's
+        // changed is a re-dress (a hat or glasses from the item wheel, the game's own outfit): a piece of the look that
+        // came or went with it is not one the game shows and drops on its own. Report 12-20 (LMB): Raymond's hair on
+        // Jason went with two clothing changes and stayed off until the next load.
+        const bool turned = o.turn.step(others_of(cur)) && g_cfg.look_redress;
         if (!back && real_settled) {
             std::vector<uint32_t> came;
             for (const auto& i : cur)
                 if (look_piece(i.h) && !contains(o.settled, i.h) && !flaky(i.h))
                     came.push_back(i.h);
-            if (!came.empty() && came.size() <= 3)
+            if (turned && !came.empty()) {
+                // part of his picture from now on: a later pass (while a retry waits) must not take them for pieces
+                // the game shows on its own - marked so, they would not be put back when the next re-dress takes them
+                for (const auto& i : cur)
+                    if (std::find(came.begin(), came.end(), i.h) != came.end())
+                        o.settled.push_back(i);
+                if (o.redress_said++ < 4)
+                    logf("whole look: %zu pieces of the look came back with a re-dress (his other pieces changed) - not marked as the game's own (GUESS, look_redress=1)", came.size());
+            } else if (!came.empty() && came.size() <= 3)
                 for (uint32_t h : came) {
                     o.flaky.push_back(h);
                     logf("whole look: piece %08x of the look came on by itself - the game shows and drops it on its own: not counted until the next load", h);
                 }
         }
-        // A piece of the look gone by itself: counted once each time it goes; a second time makes it flaky too.
-        if (!back)
-            for (uint32_t h : o.shown) {
-                const bool off = !flaky(h) && contains(want0, h) && !contains(cur, h);
-                const auto it = std::find(o.drop_seen.begin(), o.drop_seen.end(), h);
-                if (off && it == o.drop_seen.end()) {
-                    o.drop_seen.push_back(h);
-                    if (++o.drops[h] >= 2) {
-                        o.flaky.push_back(h);
-                        logf("whole look: piece %08x of the look went off by itself a second time - not counted until the next load", h);
-                    }
-                } else if (!off && it != o.drop_seen.end())
-                    o.drop_seen.erase(it);
-            }
+        // A piece of the look gone by itself: counted once each time it goes; a second time makes it flaky too. One that
+        // went with a re-dress is not counted (GUESS LMB-H) - the look goes on again for it below, as for any piece gone.
+        if (!back) {
+            int spared = 0;
+            for (uint32_t h : redress::count_drops(o.shown, o.flaky, o.drops, o.drop_seen, turned,
+                                                   [&](uint32_t x) { return contains(want0, x) && !contains(cur, x); }, &spared))
+                logf("whole look: piece %08x of the look went off by itself a second time - not counted until the next load", h);
+            if (spared && o.redress_said++ < 4)
+                logf("whole look: %d pieces of the look went off with a re-dress (his other pieces changed) - put back, not counted as the game's own drop (GUESS, look_redress=1)", spared);
+        }
         // The look's own pieces that showed on him: one of them gone is the look gone too. Only those the look still
         // asks for (his wardrobe set may have taken a place, as hair does).
         size_t gone = back;

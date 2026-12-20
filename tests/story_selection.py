@@ -24,6 +24,9 @@ def function(text, start):
 
 
 fixture = (root / 'tests/story_visibility.cpp').read_text().split('int main()')[0]
+# 0.41.2 (core/redress.hpp): the whole look's re-dress rule and the gate's own_target switch. Older trees have neither.
+redress = ('#include "core/redress.hpp"\nstd::atomic<bool> g_gt_own_target{true};\n'
+           if (src / 'core/redress.hpp').exists() else '')
 state = section(fixture, 'struct { bool enabled=', 'struct BodySwap')
 fixture = fixture.replace(state, r"""
 #include <cstring>
@@ -33,7 +36,7 @@ fixture = fixture.replace(state, r"""
 struct SpawnTask {};
 struct IdOut {};
 constexpr uint32_t INVALID_MODEL_ID=0, OL_JASON=PERSCHAR_JASON;
-""" + section(plugin, 'struct Config {', 'bool src_default()') +
+""" + redress + section(plugin, 'struct Config {', 'bool src_default()') +
     section(other, 'struct OlState {', 'void ol_word_drop('))
 fixture = fixture.replace(section(fixture, 'void ol_ask(', 'bool hv_on('), '')
 fixture = fixture.replace(section(fixture, 'int cc_look_now()', 'bool story_collection_ok('), '')

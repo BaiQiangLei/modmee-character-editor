@@ -29,7 +29,7 @@ bool apply_request(vise::NativeHandle ped, std::pair<uint64_t, uint64_t> id)
     g_wc.outfit.fetch_add(1, std::memory_order_relaxed);
     g_apply_notes[g_apply_note_n++ & 15] = ApplyNote{ped, g_now};
     tw_before_apply(ped);
-    GtOwn own;
+    GtOwn own(ped);
     vise::NativeCall nc{};
     nc.push_handle(ped);
     nc.push_u64(id.first);

@@ -6,11 +6,25 @@
 //  a. the running program's folder (the game's exe when it runs on its own);
 //  b. the folders of the loaded modules (and up to two folders above each: a mod's DLL in <game>\mods);
 //  c. the current folder;
-//  d. what Vodka says: LARP_GAME_DIR, which the Vodka launcher sets for vodka.exe (skuza-oss/vodka v0.8.1,
-//     launcher/src-tauri/src/process/environment.rs), and VICTORY_GAME_DIR (crates/larp-ultrawide); then, as a GUESS
-//     used only as a fallback, "paths.gameDir" in the launcher's launcher-config.json beside vodka.exe or one folder
-//     above it (a portable install; launcher/src-tauri/src/config.rs, Paths in camelCase);
-//  e. game_dir= in modmee.ini (F5 -> Custom clothing -> Game files -> Choose the game folder).
+//  d. game_dir= in modmee.ini (F5 -> Custom clothing -> Game files -> Choose the game folder): the player's own choice,
+//     before anything Vodka reports (0.41.2; until 0.41.1 it came after Vodka's places, so a chosen folder could not
+//     override another folder Vodka reported, and choosing it said "modmee.ini could not be written");
+//  e. what Vodka says (skuza-oss/vodka v0.8.1; checked in its source, not yet seen on a player's PC):
+//     LARP_GAME_DIR, which the Vodka launcher sets for vodka.exe (launcher/src-tauri/src/process/environment.rs; on
+//     Linux linux/run.sh sets it as a Z:\ path), and VICTORY_GAME_DIR (crates/larp-ultrawide: only with ultrawide on
+//     or a resolution the game does not list, apps/larp/src/mods.rs);
+//     then the game's exe in vodka.exe's own command line, `vodka.exe run <game>\game_scarlett_master.exe --execute
+//     ... -- <the title's arguments>` (apps/larp/src/main.rs Run; the launcher's play() in
+//     launcher/src-tauri/src/platform/windows/launch.rs; README "vodka.exe run"), which a vodka.exe started without the
+//     launcher also has; then "paths.gameDir" in launcher-config.json beside vodka.exe or one folder above it (a
+//     portable install: launcher/src-tauri/src/main.rs portable_directory, platform/windows/paths.rs base_dir;
+//     launcher/src-tauri/src/config.rs, Paths in camelCase);
+//  f. "paths.gameDir" in the launcher-config.json of a launcher that is not portable (the default for Vodka's zip):
+//     %APPDATA%\app.skuza.vodka (Tauri's app_config_dir, {FOLDERID_RoamingAppData}\<identifier>;
+//     launcher/src-tauri/tauri.conf.json "identifier"). Every copy of Vodka this Windows user runs without the
+//     portable marker shares that file.
+// a-c are the game that runs now: a folder chosen in F5 that differs from one of them holding packs.rpf is not used
+// (ahead_of_choice: F5 says which folder the game runs from instead of saving the choice).
 #pragma once
 #include "gs_reference.hpp"
 #ifdef _WIN32
@@ -20,6 +34,7 @@
 namespace mgs::gamefiles {
 
 inline constexpr const char* GAME_EXE = "game_scarlett_master.exe";
+inline constexpr const wchar_t* VODKA_APP_ID = L"app.skuza.vodka";  // launcher/src-tauri/tauri.conf.json "identifier"
 inline constexpr int VICERPF_MIN[3] = {0, 2, 1};  // the first release whose `ls --json` rows carry "virtual"
 inline constexpr const char* VICERPF_URL = "github.com/0x000NULL/vicerpf";
 
@@ -29,7 +44,8 @@ inline bool is_game_dir(const fs::path& d)
     return !d.empty() && d.is_absolute() && fs::is_regular_file(d / "packs.rpf", ec) && !is_link(d / "packs.rpf");
 }
 
-// GUESS (not seen on a player's PC): Vodka's launcher-config.json, {"paths": {"gameDir": "..."}}; a UTF-8 BOM is allowed.
+// Vodka's launcher-config.json: {"paths": {"gameDir": "...", ...}, ...}, pretty JSON; the launcher itself allows a UTF-8
+// BOM (launcher/src-tauri/src/config.rs: Paths camelCase, Config::read_saved trims U+FEFF, Config::save).
 inline std::string vodka_launcher_game_dir(std::string text)
 {
     if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF)
@@ -42,18 +58,103 @@ inline std::string vodka_launcher_game_dir(std::string text)
     }
 }
 
+// A Windows command line split into its arguments by the C runtime's rules, the ones Rust's std::process::Command
+// (the Vodka launcher) and Wine (linux/run.sh) quote for: the program's name runs to the first space or tab outside
+// quotes, without escapes; after it spaces and tabs part the arguments, a quote starts or ends quoting, 2n backslashes
+// before a quote give n backslashes and the quote counts, 2n+1 give n and a literal quote, other backslashes stay,
+// and "" inside quotes gives one literal quote (learn.microsoft.com/cpp/c-language/parsing-c-command-line-arguments).
+inline std::vector<std::string> command_line_args(const std::string& line)
+{
+    std::vector<std::string> out;
+    const size_t n = line.size();
+    size_t i = 0;
+    std::string a;
+    bool quoted = false;
+    for (; i < n && (quoted || (line[i] != ' ' && line[i] != '\t')); ++i)
+        if (line[i] == '"')
+            quoted = !quoted;
+        else
+            a += line[i];
+    out.push_back(a);
+    for (;;) {
+        while (i < n && (line[i] == ' ' || line[i] == '\t'))
+            ++i;
+        if (i >= n)
+            break;
+        a.clear(), quoted = false;
+        for (;;) {
+            size_t slashes = 0;
+            for (; i < n && line[i] == '\\'; ++i)
+                ++slashes;
+            bool copy = true;
+            if (i < n && line[i] == '"') {
+                if (slashes % 2 == 0) {
+                    if (quoted && i + 1 < n && line[i + 1] == '"')
+                        ++i;  // "" inside quotes: one literal quote
+                    else
+                        copy = false, quoted = !quoted;
+                }
+                slashes /= 2;
+            }
+            a.append(slashes, '\\');
+            if (i >= n || (!quoted && (line[i] == ' ' || line[i] == '\t')))
+                break;
+            if (copy)
+                a += line[i];
+            ++i;
+        }
+        out.push_back(a);
+    }
+    return out;
+}
+// The folder of the game's exe in Vodka's command line (`vodka.exe run <game>\game_scarlett_master.exe ...`), as
+// written there (it may be relative to the folder vodka.exe started in); "" when there is none. Arguments after a bare
+// "--" are the title's own (Run's title_args, `#[arg(last = true)]`) and are not looked at.
+inline std::string run_game_dir(const std::vector<std::string>& args)
+{
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        if (a == "--")
+            break;
+        const size_t cut = a.find_last_of("/\\");
+        if (cut == std::string::npos || lower(a.substr(cut + 1)) != GAME_EXE)
+            continue;
+        std::string dir = a.substr(0, cut);
+        if (dir.empty() || (dir.size() == 2 && dir[1] == ':'))
+            dir += a[cut];  // (a drive's or the system's root keeps its separator)
+        return dir;
+    }
+    return {};
+}
+
 struct Inputs {
     fs::path exe_dir;
     std::vector<fs::path> modules;          // folders of the loaded modules
     fs::path cwd;
     std::vector<fs::path> vodka_env;        // LARP_GAME_DIR, VICTORY_GAME_DIR (set ones only)
-    std::vector<fs::path> launcher_configs; // launcher-config.json files that exist (GUESS, fallback)
+    std::string command_line;               // this program's command line (UTF-8): vodka.exe run <game>\<exe> ...
+    std::vector<fs::path> launcher_configs; // launcher-config.json beside vodka.exe or one folder above (portable)
     fs::path ini_game_dir;                  // modmee.ini game_dir=
+    std::vector<fs::path> user_launcher_configs;  // %APPDATA%\app.skuza.vodka\launcher-config.json (not portable)
 };
 struct Place {
     fs::path dir;
     std::string from;
 };
+
+// A folder as places() keeps it: lexically normal, no trailing separator.
+inline fs::path tidy_dir(fs::path d)
+{
+    d = d.lexically_normal();
+    if (!d.empty() && !d.has_filename() && d.has_parent_path() && d != d.root_path())
+        d = d.parent_path();  // (no trailing separator)
+    return d;
+}
+// The same folder however it is written (case, a trailing separator, "." and "..": Windows folders).
+inline bool same_dir(const fs::path& a, const fs::path& b)
+{
+    return lower(u8(tidy_dir(a))) == lower(u8(tidy_dir(b)));
+}
 
 // Every place to look, in order, without repeats.
 inline std::vector<Place> places(const Inputs& in)
@@ -62,11 +163,9 @@ inline std::vector<Place> places(const Inputs& in)
     auto add = [&](fs::path d, const char* from) {
         if (d.empty())
             return;
-        d = d.lexically_normal();
-        if (!d.empty() && !d.has_filename() && d.has_parent_path() && d != d.root_path())
-            d = d.parent_path();  // (no trailing separator)
+        d = tidy_dir(d);
         for (const auto& p : out)
-            if (lower(u8(p.dir)) == lower(u8(d)))
+            if (same_dir(p.dir, d))
                 return;
         out.push_back({d, from});
     };
@@ -80,20 +179,30 @@ inline std::vector<Place> places(const Inputs& in)
         }
     }
     add(in.cwd, "the current folder");
+    add(in.ini_game_dir, "modmee.ini game_dir");  // (0.41.2: before Vodka's places; until 0.41.1 after them)
     for (const auto& e : in.vodka_env)
         add(e, "Vodka's game folder");
-    for (const auto& c : in.launcher_configs) {
-        std::string text;
-        try {
-            text = read_text(c, 1 << 20);
-        } catch (const Error&) {
-            continue;
-        }
-        const std::string g = vodka_launcher_game_dir(text);
-        if (!g.empty())
-            add(from_u8(g), "Vodka's launcher settings");
+    if (const std::string r = run_game_dir(command_line_args(in.command_line)); !r.empty()) {
+        fs::path d = from_u8(r);
+        if (!d.is_absolute() && !in.cwd.empty())
+            d = in.cwd / d;  // (vodka.exe read it from its current folder)
+        add(d, "Vodka's run command");
     }
-    add(in.ini_game_dir, "modmee.ini game_dir");
+    auto settings = [&](const std::vector<fs::path>& files, const char* from) {
+        for (const auto& c : files) {
+            std::string text;
+            try {
+                text = read_text(c, 1 << 20);
+            } catch (const Error&) {
+                continue;
+            }
+            const std::string g = vodka_launcher_game_dir(text);
+            if (!g.empty())
+                add(from_u8(g), from);
+        }
+    };
+    settings(in.launcher_configs, "Vodka's launcher settings");
+    settings(in.user_launcher_configs, "Vodka's launcher settings in AppData");
     return out;
 }
 
@@ -103,6 +212,22 @@ inline Place find(const Inputs& in, const std::function<bool(const fs::path&)>& 
     for (const auto& p : places(in))
         if (ok(p.dir))
             return p;
+    return {};
+}
+
+// A folder the player chose (it holds packs.rpf) against the game that runs now: the first place before modmee.ini
+// game_dir (the program's folder, a loaded module's, the current folder) that holds packs.rpf and is another folder;
+// {} when the choice is the one used. Until 0.41.1 the choice was saved anyway and F5 said "modmee.ini could not be
+// written".
+inline Place ahead_of_choice(Inputs in, const fs::path& chosen, const std::function<bool(const fs::path&)>& ok = is_game_dir)
+{
+    in.ini_game_dir = chosen;
+    for (const auto& p : places(in)) {
+        if (p.from == "modmee.ini game_dir" || same_dir(p.dir, chosen))
+            return {};
+        if (ok(p.dir))
+            return p;
+    }
     return {};
 }
 
@@ -199,19 +324,29 @@ inline std::string mask_home(std::string text, const std::string& home)
     }
     return text;
 }
-// What vicerpf said last: its "error:" line, else its last two lines; one line, at most `max` characters.
+// What vicerpf said last: its "error:" line, else its last two lines; one line, at most `max` characters. An extract
+// whose entry could not be read ends with "error: N entries failed" (vicerpf 0.7.0 src/main.rs Extract, l.1003): the
+// reason is the entry's own line before it, "<archive>/<name>: <why>" (Ctx::extract_one, l.1472), so it is kept first.
 inline std::string said(const std::string& out, size_t max = 300)
 {
     std::vector<std::string> lines;
-    std::string error;
+    std::string error, before, reason;
+    const auto tally = [](const std::string& t) {  // "0 extracted, 1 failed"
+        return t.find(" extracted, ") != std::string::npos && t.size() > 7 && t.compare(t.size() - 7, 7, " failed") == 0;
+    };
     for (const auto& l : split(out, '\n')) {
         const std::string t = trim(l);
         if (t.empty() || t[0] == '{')
             continue;
         lines.push_back(t);
         if (lower(t).rfind("error:", 0) == 0)
-            error = t;
+            error = t, reason = before;
+        else if (!tally(t))
+            before = t;
     }
+    const std::string le = lower(error);
+    if (!reason.empty() && le.size() > 14 && le.compare(le.size() - 14, 14, "entries failed") == 0)
+        error = reason + " / " + error;
     std::string s = error;
     if (s.empty())
         for (size_t i = lines.size() > 2 ? lines.size() - 2 : 0; i < lines.size(); ++i)
@@ -328,10 +463,15 @@ inline Inputs windows_inputs(const fs::path& ini_file)
     for (const wchar_t* v : {L"LARP_GAME_DIR", L"VICTORY_GAME_DIR"})
         if (auto d = env_dir(v); !d.empty())
             in.vodka_env.push_back(d);
+    // this process's own command line (Vodka does not change it; the title gets its arguments from Vodka's __p___argv)
+    if (const wchar_t* c = GetCommandLineW(); c && *c)
+        in.command_line = u8(fs::path(std::wstring(c)));
     if (!main_exe.empty())
         for (const fs::path& d : {in.exe_dir, in.exe_dir.parent_path()})
             if (fs::is_regular_file(d / L"launcher-config.json", ec))
                 in.launcher_configs.push_back(d / L"launcher-config.json");
+    if (const fs::path a = env_dir(L"APPDATA"); !a.empty() && fs::is_regular_file(a / VODKA_APP_ID / L"launcher-config.json", ec))
+        in.user_launcher_configs.push_back(a / VODKA_APP_ID / L"launcher-config.json");
     try {
         if (fs::is_regular_file(ini_file, ec)) {
             const std::string v = ref::ini_value(read_text(ini_file, 1 << 20), "game_dir");

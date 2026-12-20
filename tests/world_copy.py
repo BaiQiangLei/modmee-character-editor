@@ -29,6 +29,7 @@ code = fixture[:fixture.index("namespace vise {")] + r'''
 #include <unordered_set>
 #include "people_tags.inc"
 #include "core/snapshot.hpp"
+#include "core/redress.hpp"  // CompanionChoice (GUESS LMB-J companion_hair)
 #ifndef HOLLOW_LEVEL
 #define HOLLOW_LEVEL 1  // hollow_fix default for the harness's other users (world_authority.py)
 #endif
@@ -45,7 +46,7 @@ using H=vise::NativeHandle;
 using namespace story_body;
 double g_now;
 uint32_t g_load_over_gen=1, g_ol_file_generation=0;
-struct { bool custom_looks=true, enabled=true, body_meshes=true, stand=false; uint64_t src_model=123; std::set<uint32_t> remove; } g_cfg;
+struct { bool custom_looks=true, enabled=true, body_meshes=true, stand=false, companion_hair=true; uint64_t src_model=123; std::set<uint32_t> remove; } g_cfg;
 struct { uint32_t who=0; List items; } g_ol;
 struct { bool on=false, open=false; uintptr_t ptr=0; } g_cc,g_pe,g_subj;
 enum class Stage { Ready };
@@ -98,7 +99,8 @@ uint32_t g_companion_revision=0,g_character_revision[2]{};
 uint64_t g_companion_serial=0;
 struct Mirror { uint64_t serial=1; int document=0; std::vector<float> values; } mirror;
 const Mirror& cc_mirror(uint32_t who){assert(who==PERSCHAR_LUCIA || who==PERSCHAR_JASON);return mirror;}
-struct {int body=0;struct {std::vector<int> kinds;}picks; void read(int document){assert(!document);}} g_companion_style;
+struct {int body=0;struct {std::vector<int> kinds; bool has(int k) const {return std::count(kinds.begin(),kinds.end(),k)!=0;}}picks; void read(int document){assert(!document);}} g_companion_style;
+namespace story_style { constexpr int cut=31; }
 std::map<int,int> g_companion_actors;
 ''' + section(gate, 'bool companion_tick(', '    const int resident = choice.native') + r'''
     return true; // the dedicated companion path owns this actor

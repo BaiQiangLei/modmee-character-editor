@@ -9,9 +9,19 @@
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-8df3d6?style=for-the-badge&labelColor=0b0c0e"></a>
 </p>
 
-## 0.41.1 · Find a look or make your own
+## 0.41.2 · Find a look or make your own
 
-**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.41.1/ModmeeCharacterEditor-0.41.1-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.41.1) · [Install or upgrade](#install)
+**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.41.2/ModmeeCharacterEditor-0.41.2-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.41.2) · [Install or upgrade](#install)
+
+**Fixed in 0.41.2**
+
+- **Swapped characters keep their look.** With Jason or Lucia in another person's look, the one you are not playing could go back to their own look when clothes changed, until you switched to them. Modmee now notices when the game re-dresses them while it dresses the one you play, and puts the look back. `own_target=0` in `modmee.ini` restores the 0.41.1 behaviour.
+- **Jason keeps the look's hair.** When clothes changed on Jason in a whole look, for example a hat or glasses from the item wheel or a story outfit, the look's hair could come off and stay off from the second change on. It now goes back on. `look_redress=0` restores the 0.41.1 behaviour.
+- **The other character keeps the look's hair.** After a swap, the main character you are not playing could show the look's face and clothes with their own short stock haircut. When the look has its own hair, Modmee now checks the hair as well and puts the look back. A haircut you chose on F5's Hair page still wins. `companion_hair=0` restores the 0.41.1 behaviour.
+- **Wear in Custom clothing.** A garment you chose **Wear** for on Jason was dropped when F5 closed. It now goes on Jason as it does on Lucia. A **Wear** chosen more than 30 seconds before closing F5 is no longer dropped, and two garments worn in one visit both go on. If closing F5 also puts a changed outfit or a look on, the garment waits for that first, at most 10 seconds. `wear_waits=0` restores the 0.41.1 behaviour for that wait. Every result of **Wear** is shown the next time F5 opens and written to `modmee.log`, and Modmee looks again 5 seconds later and says if the game took the garment off. A **Wear** that waits for a loading screen, a save, a cutscene or an imported character now says why. Region colours now go on the worn garment.
+- **Saving in Custom clothing.** Right after a save the page offers **Wear now**. With Clothing fit Classic or Solo, each saved garment offers **Switch to Layered and wear**, which switches to Layered and wears it in one press. Saving again after **Edit the fit** replaces that garment instead of adding a second one, unless it is worn. **Put back the last deleted** brings the old one back.
+- **Game files.** Modmee also finds the game folder from Vodka's run command and from the Vodka launcher's settings in `%APPDATA%`. A folder you pick with **Choose the game folder** now comes before the folder Vodka reports. When vicerpf cannot extract a file, the message ends with vicerpf's own reason.
+- These fixes were made from the code, players' reports and a video, and have not been tried in the game yet. If something still happens, attach `modmee.log` to an issue.
 
 **Fixed in 0.41.1**
 
@@ -1045,6 +1055,10 @@ always agree.
 | `body_swap` | 1: a whole look of the other sex plays on that person's own body (see Whole looks; new in 0.25.0). 0, the default, keeps it on your character's own body. |
 | `hair_hit` | 1 (the default; new in 0.30.0): the shapes the game's hair collides with grow with the played character's size, so long hair stays on the shoulders and back of a tall character. 0 leaves the game's own hair collision. On another game version it checks the game's code first and stays off when it differs (one log line: `hair hit: off - ...`). |
 | `hollow_fix` | 1 (the default; new in 0.41.0): when a story or mission outfit leaves Jason or Lucia without a face, head or body, Modmee adds only the missing parts after the game's garments. 0 switches that off. |
+| `own_target` | 1 (the default; new in 0.41.2): while Modmee dresses one character, a change of clothes the game makes on the other main character is still seen, so the look you picked for that character goes back on. 0 gives 0.41.1's behaviour. Experimental: made from the code and a player's video, not yet tried in the game. |
+| `look_redress` | 1 (the default; new in 0.41.2): when Jason's clothes change while he wears a whole look, a piece of the look that came off with them, such as the hair, goes back on. 0 gives 0.41.1's behaviour, where a piece that went off twice stayed off until the next load. Experimental: not yet tried in the game. |
+| `companion_hair` | 1 (the default; new in 0.41.2): in a swap, when the look you picked has its own hair, the main character you are not playing keeps that hair after the game re-dresses them, instead of showing their own stock haircut with the look's face. A haircut you chose for them on F5's Hair page still wins. 0 gives 0.41.1's behaviour. Experimental: made from the code and a player's video, not yet tried in the game. |
+| `wear_waits` | 1 (the default; new in 0.41.2): a garment you chose Wear for in Custom clothing goes on when F5 closes. If closing F5 also puts a changed outfit or a look on the character, the garment now waits for that first (at most 10 seconds), so the outfit going on does not take it off again. 0 gives 0.41.1's behaviour, where the garment was put on at once. Experimental: made from the code, not yet tried in the game. |
 | `phone_cam` | 0 (the default; new in 0.41.0). 1: while the phone is out on a body taller than the character's own, the camera moves with the body so the phone stays in view. 2: the hips come down while the phone is out. 3: the camera rises with the hips only. |
 | `ui3` | 1 (the default; new in 0.41.0): the grouped F5 layout. 0 restores the previous layout. |
 | `remove_now` | 0 (the default). Experimental, new in 0.41.0: 1 lets **Remove** free a loaded imported character's slot at once. Works only for characters imported with 0.41.0. Untested in the game. |

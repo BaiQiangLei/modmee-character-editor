@@ -35,7 +35,7 @@ struct {bool in;} owner;
 std::map<uint64_t,decltype(owner)> g_wd_owner;
 int wd_hold_set(const WearSet&){return 2;}
 #include "story_style.inc"
-#include "core/delivery.hpp"
+""" + ('#include "core/redress.hpp"\nstd::atomic<bool> g_gt_own_target{true};\n' if (src/'core/redress.hpp').exists() else '') + r"""#include "core/delivery.hpp"
 #include "core/settle.hpp"
 #include "core/appearance.hpp"
 #include "appearance_slots.hpp"
@@ -69,7 +69,8 @@ bool gt_preview_piece(Item i){return i==clothes;}
 Row companion_clothes(const Row& r){return contains(r,clothes.h)?Row{clothes}:Row{};}
 struct CopyAppearance {static bool keeps(Row,Row){return true;}};
 struct {Row bad; Row garments(Row){return {};} Row restore(Row,Row){return {};} bool from_switch=false;} entry;
-struct {Row source{donor};bool valid(const Row& row){return contains(row,donor.h);} uint64_t model=4;bool native=false;} choice;
+struct {Row source{donor};bool valid(const Row& row){return contains(row,donor.h);} uint64_t model=4;bool native=false;
+    bool complete(const Row& row){return valid(row);} Row style_native(const Row& row){return row;}} choice;
 namespace vise {struct NativeHandle {unsigned lo,hi;};}
 bool companion_available(uint32_t,int){return true;}
 """ + section('dressgate.inc','struct RefusedPiece {','bool companion_available(') + section(

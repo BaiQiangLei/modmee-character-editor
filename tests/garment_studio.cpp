@@ -4,6 +4,7 @@
 //   preview FIT.mgf OUT.png      the F5 preview picture of a fitted garment
 //   replay HELPER PLUGINS FIXTURES GAME   F5 -> Clothes -> Custom clothing, with the real converter
 #include "garment_studio/gs_ui.hpp"
+#include "garment_studio/gs_wear.hpp"
 #include <cassert>
 #include <chrono>
 #include <csignal>
@@ -255,6 +256,11 @@ static int unit()
         CHECK(gf::parse_version("vicerpf 1.0.0-beta", v) == false && !gf::parse_version("error: unknown flag", v));
         CHECK(gf::said("{\"a\":1}\nreading\nerror: opening packs.rpf: denied (os error 5)\nCaused by: x\n") == "error: opening packs.rpf: denied (os error 5)");
         CHECK(gf::said("one\ntwo\nthree\n") == "two / three" && gf::said(std::string(400, 'x')).size() == 300);
+        // an extract that failed (0.41.2): vicerpf 0.7.0 prints the entry's reason, the tally, then "error: 1 entries failed"
+        CHECK(gf::said("packs.rpf/a.rpf/b.zdd: no key 0x10000001 in the executable\n0 extracted, 1 failed\nerror: 1 entries failed\n") ==
+              "packs.rpf/a.rpf/b.zdd: no key 0x10000001 in the executable / error: 1 entries failed");
+        CHECK(gf::said("0 extracted, 1 failed\nerror: 1 entries failed\n") == "error: 1 entries failed");
+        CHECK(gf::said("reading\nerror: x.rpf: no archive file in this path\n") == "error: x.rpf: no archive file in this path");
         CHECK(gf::locked("error: ... (os error 32)") && gf::locked("being used by another process") && !gf::locked("error: no keys"));
         CHECK(gf::mask_home("C:\\Users\\Pat\\vicerpf.exe failed", "c:\\users\\pat") == "%USERPROFILE%\\vicerpf.exe failed");
         CHECK(gf::mask_home("short", "C:\\") == "short");
@@ -275,6 +281,254 @@ static int unit()
         fs::remove_all(x);
     }
     puts("PASS game folder: Vodka's places in order without repeats, the chooser (and <game>\\mods), vicerpf's argument form, version, errors, rows by name or hash");
+    // the game folder from vodka.exe's own command line (0.41.2): `vodka.exe run <game>\game_scarlett_master.exe ...`
+    {
+        namespace gf = gamefiles;
+        using V = std::vector<std::string>;
+        // the C runtime's rules: the table in learn.microsoft.com/cpp/c-language/parsing-c-command-line-arguments
+        CHECK((gf::command_line_args(R"x(p "a b c" d e)x") == V{"p", "a b c", "d", "e"}));
+        CHECK((gf::command_line_args(R"x(p "ab\"c" "\\" d)x") == V{"p", "ab\"c", "\\", "d"}));
+        CHECK((gf::command_line_args(R"x(p a\\\b d"e f"g h)x") == V{"p", R"x(a\\\b)x", "de fg", "h"}));
+        CHECK((gf::command_line_args(R"x(p a\\\"b c d)x") == V{"p", R"x(a\"b)x", "c", "d"}));
+        CHECK((gf::command_line_args(R"x(p a\\\\"b c" d e)x") == V{"p", R"x(a\\b c)x", "d", "e"}));
+        CHECK((gf::command_line_args(R"x(p a"b"" c d)x") == V{"p", R"x(ab" c d)x"}));
+        // the program's name: quotes allowed, no escapes; an empty argument; tabs; a quote left open
+        CHECK((gf::command_line_args(R"x("C:\Program Files\V\vodka.exe" "" x "y z)x") == V{R"x(C:\Program Files\V\vodka.exe)x", "", "x", "y z"}));
+        CHECK((gf::command_line_args("p\ta\t\tb ") == V{"p", "a", "b"}) && (gf::command_line_args("") == V{""}));
+        // Vodka's own forms (skuza-oss/vodka v0.8.1). The launcher: Rust's Command always quotes the program and quotes an
+        // argument with a space; play() = run <gameDir>\game_scarlett_master.exe --execute, then --console, the budgets,
+        // "--" and -skipToIIS (launcher/src-tauri/src/platform/windows/launch.rs, process/environment.rs).
+        const auto dir = [](const std::string& line) { return gf::run_game_dir(gf::command_line_args(line)); };
+        CHECK(dir(R"x("C:\Games\vodka-win64\vodka.exe" run "D:\Games\GTA VI\game_scarlett_master.exe" --execute --console series-s --stream-budget 4096 -- -skipToIIS)x") ==
+              R"x(D:\Games\GTA VI)x");
+        CHECK(dir(R"x("C:\Vodka\vodka.exe" run D:\Dumps\GTA6\game_scarlett_master.exe --execute --console series-x --)x") == R"x(D:\Dumps\GTA6)x");
+        // README: .\vodka.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
+        CHECK(dir(R"x("C:\Games\vodka-win64\vodka.exe" run "F:\Games\Xbox Series Title\game_scarlett_master.exe" --execute --console series-s)x") ==
+              R"x(F:\Games\Xbox Series Title)x");
+        // Linux: linux/run.sh runs vodka.exe under Wine with Z:\ paths (wine_path), the same "run <exe> ... --" form
+        CHECK(dir(R"x(Z:\opt\vodka-win64\vodka.exe run "Z:\srv\games\GTA VI\game_scarlett_master.exe" --execute --console series-s -- -skipToIIS)x") ==
+              R"x(Z:\srv\games\GTA VI)x");
+        CHECK(dir(R"x("C:\V\vodka.exe" run "E:\GTA VI\GAME_SCARLETT_MASTER.EXE" --execute)x") == R"x(E:\GTA VI)x");  // (any case)
+        CHECK(dir(R"x("C:\V\vodka.exe" run D:\game_scarlett_master.exe)x") == R"x(D:\)x");
+        CHECK(dir(R"x("C:\V\vodka.exe" run "..\GTA VI\game_scarlett_master.exe" --execute)x") == R"x(..\GTA VI)x");
+        // not the game: no exe, another exe, or the title's own arguments after "--"
+        CHECK(dir(R"x("C:\V\vodka.exe" config)x").empty() && dir(R"x(D:\G\game_scarlett_master.exe -skipToIIS)x").empty());
+        CHECK(dir(R"x("C:\V\vodka.exe" run D:\A\other.exe --execute -- D:\B\game_scarlett_master.exe)x").empty());
+        // where it goes: after LARP_GAME_DIR / VICTORY_GAME_DIR (unchanged when the launcher set them), before the rest
+        const fs::path root = fs::temp_directory_path() / ("mgs-runline-" + std::to_string(getpid()));
+        fs::remove_all(root);
+        const fs::path vodka = root / "vodka-win64", game = root / "GTA VI", other = root / "other";
+        fs::create_directories(vodka / "plugins");
+        fs::create_directories(game);
+        fs::create_directories(other);
+        put_text(game / "packs.rpf", std::string("x"));
+        put_text(other / "packs.rpf", std::string("y"));
+        const std::string vexe = "\"" + u8(vodka / "vodka.exe") + "\"";
+        gf::Inputs in;
+        in.exe_dir = vodka;
+        in.modules = {vodka, vodka / "plugins"};
+        in.cwd = vodka;
+        CHECK(gf::find(in).dir.empty());  // (0.41.1 without the launcher: nothing)
+        in.command_line = vexe + " run \"" + u8(game / "game_scarlett_master.exe") + "\" --execute --console series-s -- -skipToIIS";
+        auto f = gf::find(in);
+        CHECK(f.dir == game && f.from == "Vodka's run command");
+        in.vodka_env = {other};  // LARP_GAME_DIR first, as in 0.41.1
+        f = gf::find(in);
+        CHECK(f.dir == other && f.from == "Vodka's game folder");
+        in.vodka_env.clear();
+        in.ini_game_dir = other;  // the player's choice comes before the run command (0.41.2; until 0.41.1 after it)
+        f = gf::find(in);
+        CHECK(f.dir == other && f.from == "modmee.ini game_dir");
+        in.ini_game_dir.clear();
+        in.command_line = vexe + " run \"../GTA VI/game_scarlett_master.exe\" --execute";  // relative: from vodka.exe's folder
+        f = gf::find(in);
+        CHECK(f.dir == game && f.from == "Vodka's run command");
+        in.command_line = vexe + " run \"" + u8(other / "x.exe") + "\" --execute -- \"" + u8(game / "game_scarlett_master.exe") + "\"";
+        CHECK(gf::find(in).dir.empty());
+        fs::remove_all(root);
+    }
+    puts("PASS game folder from vodka.exe's command line (run <game>\\game_scarlett_master.exe): C runtime splitting, the launcher's, README's "
+         "and Wine's forms, the title's own arguments ignored, after LARP_GAME_DIR");
+    // Vodka's launcher settings when it is not portable (0.41.2): %APPDATA%\app.skuza.vodka\launcher-config.json
+    {
+        namespace gf = gamefiles;
+        // what Config::save writes: serde_json pretty (two spaces), Paths and LaunchOptions in camelCase, a newline at the
+        // end; Windows editors may add a BOM (launcher/src-tauri/src/config.rs)
+        const auto config = [](const std::string& game_dir_json) {
+            return std::string("\xEF\xBB\xBF{\n"
+                               "  \"paths\": {\n"
+                               "    \"gameDir\": \"") + game_dir_json + "\",\n"
+                   "    \"larpExe\": \"C:\\\\Games\\\\vodka-win64\\\\vodka.exe\",\n"
+                   "    \"dataDir\": \"\",\n"
+                   "    \"cacheDir\": \"\",\n"
+                   "    \"bindings\": \"\",\n"
+                   "    \"shaderReplace\": \"C:\\\\Games\\\\vodka-win64\\\\shader-replace\",\n"
+                   "    \"modsDir\": \"\"\n"
+                   "  },\n"
+                   "  \"launch\": {\n"
+                   "    \"console\": \"series-s\",\n"
+                   "    \"skipIntro\": true,\n"
+                   "    \"streamBudget\": null,\n"
+                   "    \"mipBias\": null,\n"
+                   "    \"subrenderWorkers\": 0,\n"
+                   "    \"mfgUnlocker\": \"\"\n"
+                   "  },\n"
+                   "  \"activeProfile\": \"Default\",\n"
+                   "  \"profiles\": {},\n"
+                   "  \"theme\": {\n"
+                   "    \"preset\": \"ember\",\n"
+                   "    \"colors\": {}\n"
+                   "  },\n"
+                   "  \"language\": \"auto\",\n"
+                   "  \"rememberWindowState\": true\n"
+                   "}\n";
+        };
+        CHECK(gf::vodka_launcher_game_dir(config("D:\\\\Games\\\\GTA VI")) == "D:\\Games\\GTA VI");
+        CHECK(gf::vodka_launcher_game_dir(config("")).empty());  // (a launcher not set up yet)
+        const fs::path root = fs::temp_directory_path() / ("mgs-appdata-" + std::to_string(getpid()));
+        fs::remove_all(root);
+        const fs::path vodka = root / "vodka-win64", game = root / "GTA VI", chosen = root / "chosen";
+        const fs::path settings = root / "AppData" / "Roaming" / "app.skuza.vodka" / "launcher-config.json";
+        fs::create_directories(vodka);
+        fs::create_directories(game);
+        fs::create_directories(chosen);
+        fs::create_directories(settings.parent_path());
+        put_text(game / "packs.rpf", std::string("x"));
+        put_text(chosen / "packs.rpf", std::string("y"));
+        put_text(settings, config(u8(game)));
+        gf::Inputs in;
+        in.exe_dir = vodka;
+        in.cwd = vodka;
+        in.user_launcher_configs = {settings};
+        auto f = gf::find(in);
+        CHECK(f.dir == game && f.from == "Vodka's launcher settings in AppData");
+        in.ini_game_dir = chosen;  // the player's own choice comes first
+        f = gf::find(in);
+        CHECK(f.dir == chosen && f.from == "modmee.ini game_dir");
+        const auto ps = gf::places(in);
+        CHECK(ps.size() == 3 && ps[1].dir == chosen && ps[2].dir == game);
+        in.ini_game_dir.clear();
+        put_text(settings, config(""));
+        CHECK(gf::find(in).dir.empty());
+        fs::remove_all(root);
+    }
+    puts("PASS game folder from Vodka's launcher settings in %APPDATA%\\app.skuza.vodka (the zip's default, not portable): "
+         "the file as the launcher writes it, after modmee.ini game_dir");
+    // 0.41.2: Choose the game folder (modmee.ini game_dir) wins over every folder Vodka reports, when it holds packs.rpf;
+    // a folder of the game that runs now (its program's, a loaded module's, the current folder) still comes first, and
+    // F5 then says so instead of "modmee.ini could not be written"
+    {
+        namespace gf = gamefiles;
+        const fs::path root = fs::temp_directory_path() / ("mgs-gamedir-" + std::to_string(getpid()));
+        fs::remove_all(root);
+        const fs::path vodka = root / "vodka", game = root / "Games" / "GTA VI", chosen = root / "Copy" / "GTA VI", empty = root / "empty",
+                       cwd = root / "cwd";
+        for (const auto& d : {vodka, game, chosen, empty, cwd})
+            fs::create_directories(d);
+        put_text(game / "packs.rpf", std::string("x"));
+        put_text(chosen / "packs.rpf", std::string("y"));
+        put_text(vodka / "launcher-config.json", "{\"paths\":{\"gameDir\":\"" + u8(game) + "\"}}");
+        gf::Inputs in;
+        in.exe_dir = vodka, in.modules = {vodka}, in.cwd = cwd;
+        in.vodka_env = {game};
+        in.command_line = "\"" + u8(vodka / "vodka.exe") + "\" run \"" + u8(game / "game_scarlett_master.exe") + "\" --execute";
+        in.launcher_configs = {vodka / "launcher-config.json"};
+        in.user_launcher_configs = {vodka / "launcher-config.json"};
+        CHECK(gf::find(in).dir == game && gf::find(in).from == "Vodka's game folder");
+        in.ini_game_dir = chosen;  // every Vodka place says game: the choice wins
+        auto f = gf::find(in);
+        CHECK(f.dir == chosen && f.from == "modmee.ini game_dir");
+        const auto ps = gf::places(in);
+        size_t at_ini = ps.size(), at_vodka = ps.size();
+        for (size_t i = 0; i < ps.size(); ++i)
+            (ps[i].from == "modmee.ini game_dir" ? at_ini : ps[i].from == "Vodka's game folder" ? at_vodka : i) = i;
+        CHECK(at_ini < at_vodka && at_vodka < ps.size() && ps[at_ini - 1].from == "the current folder");
+        CHECK(gf::ahead_of_choice(in, chosen).dir.empty());  // nothing of the running game in the way: saved and used
+        in.ini_game_dir = empty;  // a chosen folder without packs.rpf (moved since): Vodka's folder as before
+        f = gf::find(in);
+        CHECK(f.dir == game && f.from == "Vodka's game folder");
+        in.ini_game_dir = chosen / "";  // written with a trailing separator: the same folder
+        CHECK(gf::find(in).dir == chosen && gf::same_dir(gf::find(in).dir, chosen / "") && gf::same_dir(chosen / ".." / "GTA VI", chosen));
+        CHECK(!gf::same_dir(game, chosen));
+        // the plain game runs from its own folder: a choice of another copy is not saved, and the reason names that folder
+        in.exe_dir = game, in.ini_game_dir.clear();
+        const auto first = gf::ahead_of_choice(in, chosen);
+        CHECK(first.dir == game && first.from == "the program's folder");
+        CHECK(gf::ahead_of_choice(in, game).dir.empty() && gf::ahead_of_choice(in, game / "").dir.empty());  // (that folder itself)
+        in.exe_dir = vodka, in.cwd = game;  // the current folder counts the same way
+        CHECK(gf::ahead_of_choice(in, chosen).from == "the current folder");
+        fs::remove_all(root);
+    }
+    puts("PASS Choose the game folder wins over every folder Vodka reports; the running game's own folder still first, and "
+         "F5 names it instead of \"modmee.ini could not be written\"");
+
+    // 0.41.2 (a player's Wear did nothing visible): every outcome is kept for the next F5 open, not only the last
+    {
+        mgs::wear::Notes n;
+        CHECK(n.empty() && !n.bad() && n.text().empty());
+        n.add("Not worn: Clothing fit is not Layered. Choose Layered on the Clothes page, then Wear again.", true);
+        n.add("Taken off.", false);
+        CHECK(n.text() == "Not worn: Clothing fit is not Layered. Choose Layered on the Clothes page, then Wear again. Taken off." && n.bad());
+        n.add("Taken off.", false);  // the same note once, at its newest place
+        CHECK(n.v.size() == 2);
+        n.add("Wearing 'cubanchain (import)' on Jason.", false);
+        n.add("Not worn: the lead changed before F5 closed.", true);
+        CHECK(n.v.size() == 3 && n.v.front().text == "Taken off." && n.bad());  // the newest three
+        n.seen = true;
+        n.add("", true);  // nothing to say: nothing added
+        CHECK(n.v.size() == 3 && n.seen);
+        n.clear();
+        CHECK(n.empty() && !n.seen);
+        n.add("Wearing 'x' on Lucia.", false);
+        CHECK(!n.bad());
+        const std::vector<uint32_t> worn{0x11u, 0x22u};
+        CHECK(mgs::wear::after_put(worn, 0x22u, "cubanchain (import)", "Jason").empty());
+        CHECK(mgs::wear::after_put(worn, 0x33u, "cubanchain (import)", "Jason") ==
+              "Not worn: 'cubanchain (import)' went on Jason, but the game took it off again within seconds. See modmee.log.");
+        CHECK(!mgs::wear::after_put({}, 0x33u, "c", "Lucia").empty());
+    }
+    puts("PASS Wear outcomes: every one kept for the next F5 open (newest three, each once, failures marked), the look after a put-on");
+
+    // 0.41.2: a Wear held while the studio's tick cannot run (a cutscene, a save …) says so once per reason, not silently
+    {
+        mgs::wear::Wait w;
+        CHECK(w.note(0, false, "a cutscene is playing").empty());  // nothing waits
+        CHECK(w.note(1, true, "a cutscene is playing").empty());   // F5 open: the Wear is asked for, not held yet
+        CHECK(w.note(1, false, "a cutscene is playing") == "Waiting to put on your garment while a cutscene is playing; it goes on when that ends.");
+        CHECK(w.note(1, false, "a cutscene is playing").empty());  // once per reason
+        CHECK(w.note(2, false, "the game is saving") == "Waiting to put on your garments while the game is saving; it goes on when that ends.");
+        w.ran();  // the tick ran: the next hold is noted again
+        CHECK(!w.note(1, false, "the game is saving").empty());
+        CHECK(w.note(1, true, "the game is saving").empty() && w.why.empty());  // F5 opened: noted again after it closes
+        CHECK(!w.note(1, false, "the game is saving").empty());
+    }
+    puts("PASS a Wear held by a cutscene, a save or a load says why at the next F5 open (once per reason)");
+
+    // 0.41.2: a Wear's 30 s for a transition at the close count from the close, not from the press (made while F5 is open)
+    {
+        CHECK(mgs::wear::may_wait(100.0, 145.0, 145.0));   // pressed 45 s before the close: the close's first pass may wait
+        CHECK(mgs::wear::may_wait(100.0, 145.0, 174.9));
+        CHECK(!mgs::wear::may_wait(100.0, 145.0, 175.0));  // 30 s after the close: given up (a note says why)
+        CHECK(mgs::wear::may_wait(100.0, 90.0, 129.0) && !mgs::wear::may_wait(100.0, 90.0, 130.0));  // (pressed after: from the press)
+        CHECK(!(145.0 - 100.0 < 30));                      // the 0.41.1 test at that first pass: dropped at once
+    }
+    puts("PASS a Wear pressed long before F5 closes still waits out the close's few seconds (30 s from the close)");
+
+    // 0.41.2: a Wear waits for a put-on asked before it, at most 10 s from its first wait, one log line per reason
+    {
+        using H = mgs::wear::Hold;
+        H h;
+        bool fresh = true;
+        CHECK(h.step("", 5.0, 10.0, fresh) == H::Go && !fresh && !h.on);  // nothing on its way: at once, as before
+        CHECK(h.step("the changed set is still going on", 6.0, 10.0, fresh) == H::Wait && fresh && h.on && h.since == 6.0);
+        CHECK(h.step("the changed set is still going on", 6.5, 10.0, fresh) == H::Wait && !fresh);  // (written once)
+        CHECK(h.step("his look machine is still at work", 7.0, 10.0, fresh) == H::Wait && fresh);   // a new reason: once more
+        CHECK(h.step("", 7.5, 10.0, fresh) == H::Go && h.on && h.since == 6.0);  // through: it goes, having waited 1.5 s
+        H c;
+        CHECK(c.step("x", 1.0, 10.0, fresh) == H::Wait && c.step("x", 10.9, 10.0, fresh) == H::Wait);
+        CHECK(c.step("x", 11.0, 10.0, fresh) == H::Capped && !fresh);  // still busy after 10 s: it goes on anyway
+    }
+    puts("PASS a Wear waits for a put-on still on its way (at most 10 s; a log line per reason)");
     return 0;
 }
 
@@ -506,11 +760,16 @@ static int replay(const char* helper, const char* plugins, const char* fixtures,
     press(s, r, find_row(r, ui::KindChip), 0);
     CHECK(s.plan.kind == Kind::Top);
     puts("PASS mesh toggles and garment kind chips");
-    // fit
+    // 0.41.2 (a player: "where do i press to try on"): the long pages say at the top where their action is
     r = rows_of(s);
+    CHECK(find_row(r, 0, "then press \"Fit to Lucia\" at the bottom of this page") >= 0 && find_row(r, 0, "at the bottom") < find_row(r, ui::Fit));
+    // fit
     press(s, r, find_row(r, ui::Fit));
     settle(s, h);
     CHECK(s.page == ui::Page::Adjust && s.fitted && s.exact);
+    r = rows_of(s);
+    CHECK(find_row(r, 0, "then press \"Save as\" at the bottom of this page") >= 0 && find_row(r, 0, "at the bottom") < find_row(r, ui::Save));
+    puts("PASS the Meshes and fit pages name their action at the bottom (Fit to, Save as) in their first rows");
     CHECK(s.fit.colours.size() >= 3 && s.fit.posed && !s.fit.real_body);
     printf("PASS fitted on the approximate body by its bones: %zu points, %zu triangles, %zu regions\n", s.fit.pos.size(), s.fit.triangles(),
            s.fit.colours.size());
@@ -616,7 +875,8 @@ static int replay(const char* helper, const char* plugins, const char* fixtures,
     s.expanded = 0;
     r = rows_of(s);
     CHECK(find_row(r, ui::UseLayered) >= 0);
-    press(s, r, find_row(r, ui::Wear));
+    CHECK(find_row(r, ui::Wear) < 0 && find_row(r, ui::LayeredWear) >= 0);  // 0.41.2: the entry offers the one press instead
+    s.press(ui::Wear, 0);  // (a Wear from elsewhere: still refused)
     CHECK(s.run == ui::Run::None && h.equips.empty() && s.note.find("Layered") != std::string::npos && h.layered_asks == 0 && h.starts > 0);
     r = rows_of(s);
     press(s, r, find_row(r, ui::UseLayered));
@@ -624,18 +884,68 @@ static int replay(const char* helper, const char* plugins, const char* fixtures,
     r = rows_of(s);
     CHECK(find_row(r, ui::UseLayered) < 0);
     puts("PASS Clothing fit Classic: Wear says Layered is needed and changes nothing; Use Layered fit switches it");
-    // Wear now builds the kit first, then asks for F5 to close
+    // Wear now builds the kit first, then asks for F5 to close. 0.41.2 (a player browsing in Solo): Switch to Layered and
+    // wear does both in one press
+    h.mode = 2;
     s.page = ui::Page::Home;
     r = rows_of(s);
     s.expanded = 0;
     r = rows_of(s);
-    press(s, r, find_row(r, ui::Wear));
-    CHECK(s.run == ui::Run::Build);
+    CHECK(find_row(r, ui::Wear) < 0);
+    press(s, r, find_row(r, ui::LayeredWear));
+    CHECK(h.mode == 1 && h.layered_asks == 2 && s.run == ui::Run::Build);
     settle(s, h);
     CHECK(h.equips.size() == 1);
     r = rows_of(s);
     CHECK(s.saved.size() == 1 && s.saved[0].has_kit());
     puts("PASS Wear built the kit and queued it for Lucia only");
+    // 0.41.2: right after a save Home offers Wear now for it (here: its kit built, the mock no longer wears it), in Solo
+    // as Switch to Layered and wear now; any other press drops the offer
+    h.equips.clear();
+    h.mode = 2;
+    s.wear_now = s.saved[0].id;
+    s.page = ui::Page::Home;
+    r = rows_of(s);
+    {
+        const int wn = find_row(r, ui::WearNow);
+        CHECK(wn >= 0 && r[size_t(wn)].text == "Switch to Layered and wear now" && wn < find_row(r, ui::Saved));
+        press(s, r, wn);
+    }
+    CHECK(h.mode == 1 && h.layered_asks == 3 && h.equips.size() == 1 && s.wear_now.empty() && s.note.find("Close F5") == 0);
+    r = rows_of(s);
+    CHECK(find_row(r, ui::WearNow) < 0);
+    s.wear_now = s.saved[0].id;
+    s.press(ui::Saved, 0);
+    CHECK(s.wear_now.empty());
+    s.expanded = -1;
+    puts("PASS Wear now right after a save and Switch to Layered and wear: one press each");
+    // 0.41.2 (a player's second "cubanchain" row): Save after Edit the fit replaces that garment, a changed fit included
+    {
+        h.equips.clear();  // (not worn: a worn one stays until it is taken off)
+        const std::string old_id = s.saved[0].id;
+        s.page = ui::Page::Home;
+        r = rows_of(s);
+        s.expanded = 0;
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::Edit));
+        CHECK(s.page == ui::Page::Adjust);
+        s.slide(0, true, 0.3f, 0, false);  // another size: another shape, another id
+        h.t += 2;
+        s.tick();
+        settle(s, h);
+        CHECK(s.exact);
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::Save));
+        settle(s, h);
+        r = rows_of(s);
+        CHECK(s.page == ui::Page::Home && s.saved.size() == 1 && s.saved[0].id != old_id && s.saved[0].has_kit());
+        s.expanded = 0;  // worn again (Delete below takes it off first)
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::Wear));
+        CHECK(h.equips.size() == 1 && h.equips[0] == s.saved[0].id);
+        s.expanded = -1;
+    }
+    puts("PASS Save after Edit the fit replaces that garment: one row of that name, the old one in the trash");
     // Jason in the editor: Lucia's garment is not offered to him, a running job of Lucia's is dropped
     h.lead_ = 1;
     s.tick();

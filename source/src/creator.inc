@@ -5801,6 +5801,26 @@ struct CompanionChoice {
         if (!model || source.empty()) return false;
         return story_body::selected(story_body::inspect(items),items,source,g_cfg.body_meshes,who);
     }
+    // GUESS LMB-J (0.41.2, ini companion_hair=1, core/redress.hpp 3): the one not played keeps the hair of a look that
+    // has its own. After a swap the game re-dressed them with the look's head and their own stock cut; valid() reads
+    // head and body only, so that passed as "the look is on", and the stock cut, offered to story_style as their
+    // native cut, replaced the look's hair when the look was put together again. keep_hair is set by companion_tick:
+    // the switch is on and no salon cut is saved for them (a saved or cleared cut decides the hair, as in 0.41.1).
+    bool keep_hair=false;
+    static bool hair_piece(const Item& i) { return story_body::place(i.h)==story_body::hair || wd_kind_of(i.h)==31; }
+    bool stock_hair(const Item& i) const {
+        return who==PERSCHAR_JASON ? i.h==0x6324c736u : who==PERSCHAR_LUCIA && (i.h==0x02b84ee7u || i.h==0xc3705dc9u);
+    }
+    // The look has a hair of its own and the only hair shown is the character's stock cut.
+    bool stock_only(const std::vector<Item>& items) const {
+        return keep_hair && !native && model &&
+               redress::stock_hair_shown(source,items,hair_piece,[this](const Item& i) { return stock_hair(i); });
+    }
+    bool complete(const std::vector<Item>& items) const { return valid(items) && !stock_only(items); }
+    // The shown row as story_style's native one: without that stock cut, so it cannot replace the look's hair.
+    std::vector<Item> style_native(const std::vector<Item>& items) const {
+        return stock_only(items) ? redress::without(items,[this](const Item& i) { return stock_hair(i); }) : items;
+    }
 };
 CompanionChoice read_companion(uint32_t who)
 {
