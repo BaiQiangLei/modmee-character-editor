@@ -65,6 +65,7 @@ Applied	已应用
 Apply body	应用身体
 Apply to the irises	应用到虹膜
 Arm	手臂
+Arm length	臂长
 Arm sleeve, left	袖套，左
 Arm sleeve, right	袖套，右
 Armor	护甲
@@ -78,6 +79,7 @@ Auto	自动
 Auto-rig unskinned	自动绑定未蒙皮部分
 BACK	返回
 BAG	包
+BAGS	包袋
 BASE	基础
 BEFORE	之前
 BLACK	黑色
@@ -86,9 +88,11 @@ BODY DOTS: OFF	身体控制点：关
 BODY DOTS: ON	身体控制点：开
 BODY PRESETS	身体预设
 BODY TO HEAD	身体配合头部
+BODYSUITS	连体衣
 BONE PROPORTIONS	骨骼比例
 BOTH SEXES	男女皆可
 BOTTOMS	下装
+BRAS	文胸
 BUILD (THE BODY AND THE CLOTHES TOGETHER)	体型（身体与衣服一起）
 Back	返回
 Back fat	背部脂肪
@@ -145,9 +149,11 @@ Body to head	身体配合头部
 Bodysuit	连体衣
 Both leads	两位主角
 Both sexes	男女皆可
+Bounce off first (it keeps the body moving); about 8 min, stand still	请先关闭「弹跳」（它会让身体保持活动）；约 8 分钟，保持静止
 Bra	文胸
 Bracelet	手镯
 Breast	胸部
+Breast bounce	胸部弹跳
 Breast height	胸部高度
 Breast roundness	胸部圆润度
 Breast size	胸部大小
@@ -168,6 +174,7 @@ Browse, capture or import	浏览、捕捉或导入
 Build (the body and the clothes together)	体型（身体与衣服一起）
 Build its kit now	立即构建其套件
 Builds its kit first	先构建其套件
+Bust of the clothes	服装胸围
 Butt	臀部
 Butt fat	臀部脂肪
 Butt fat: less	臀部脂肪：更少
@@ -204,6 +211,7 @@ COPY CLOTHES	复制服装
 COPY FACE	复制脸部
 COPY FACE - PREVIEW	复制面部 - 预览
 COSMETICS	妆容
+COVERALLS	连体工装
 CREDITS	鸣谢
 CUSTOM	自定义
 CUSTOM CHARACTER	自定义角色
@@ -295,6 +303,11 @@ Close F5 and stay still through both views. F5 returns to Lucia.	关闭 F5 并�
 Close F5 to put it on	关闭 F5 即可穿上
 Close colour estimate	关闭颜色估算
 Clothes	衣服
+Clothes at the chest	胸部服装
+Clothes at the hips	臀部服装
+Clothes at the legs	腿部服装
+Clothes at the shoulders and neck	肩部和颈部服装
+Clothes at the waist	腰部服装
 Clothes fit	衣服贴合度
 Clothing	服装
 Clothing filter	服装筛选
@@ -359,6 +372,7 @@ DOTS OFF	控制点关
 DOTS ON	控制点开
 DOWN	下
 DRESS	连衣裙
+DRESSES	连衣裙
 Damaged or unsupported NPC. Check version and adult eligibility.	NPC 已损坏或不受支持。请检查版本和成年人资格。
 Dark brown	深棕色
 Default	默认
@@ -525,6 +539,7 @@ HEAD TO BODY	头部配合身体
 HIDE	隐藏
 HOLD	保持
 HOLD: BEFORE	按住：修改前
+HOODIES	连帽衫
 HUMANOID	人形
 Hair	头发
 Hair and beard	头发与胡须
@@ -609,6 +624,7 @@ Item not confirmed on this outfit. Select it again to retry.	无法确认此单�
 Its bones are recognised: it follows the body's joints.	已识别其骨骼：它会跟随身体的关节。
 Its decoded files are checked	其解码文件会被检查
 JACKET	夹克
+JACKETS	夹克
 Jacket	夹克
 Jason	Jason
 Jason   /   Review	Jason   /   查看
@@ -860,6 +876,7 @@ Nose width	鼻子宽度
 Not checked yet.	尚未检查。
 Not clear what these move	不清楚这些会改变什么
 Nothing fits the search. Clear the search box to see them all.	没有符合搜索的内容。清空搜索框可查看全部。
+Nothing here moves a visible part of this body. Show all controls lists the rest; Measure names them anew.	这里的控制都不会改变此身体的可见部位。「显示所有控制」会列出其余控制；「测量」会重新命名它们。
 Nothing on this page fits the search. Clear the search box to see them all.	此页没有符合搜索的内容。清空搜索框可查看全部。
 Nothing saved yet. What is on now is kept anyway: it comes back after every load and restart.	还没有保存任何内容。当前的样子无论如何都会保留：每次读档和重启后都会恢复。
 Nothing to choose here.	此处没有可选择的内容。
@@ -977,6 +994,7 @@ Preview on the game's body	在游戏体型上预览
 Preview only	仅预览
 Preview only. Checking equipped pieces and body controls.	仅预览。正在检查已穿戴的单品和身体控制。
 Preview only. Closing discards this colour.	仅预览。关闭后会丢弃此颜色。
+Preview original body	预览原始身体
 Preview ready. Apply to keep it or Cancel to go back.	预览就绪。选择「应用」保留，或「取消」返回。
 Preview unavailable. Try again in free roam.	无法预览。请在自由活动时再试。
 Preview unavailable. You are editing Jason directly.	无法预览。你正在直接编辑 Jason。
@@ -1024,6 +1042,7 @@ Read everyone once	读取所有人一次
 Read from the file's materials and textures, gathered into regions. The game paints each region one colour: prints and fine detail do not transfer.	从文件的材质和贴图读取颜色，并汇总为若干区域。游戏为每个区域涂一种颜色：印花和细节不会保留。
 Read them with my vicerpf.exe	用我的 vicerpf.exe 读取
 Reading	读取中
+Reading everyone takes some minutes; you can keep playing. Nothing is put on anyone. After that every look goes on in about a second.	读取所有人需要几分钟；你可以继续游戏。不会给任何人换装。之后每个外观约一秒即可完成穿戴。
 Reading the game's wardrobe...	正在读取游戏衣柜...
 Reading the wardrobe. Try importing again in a moment.	正在读取衣柜。请稍后再试导入。
 Ready	就绪
@@ -1043,6 +1062,7 @@ Remove	移除
 Rename	重命名
 Repair	修复
 Repair needs the played story character. Finish the current change and switch Naked off.	修复需要当前操控的剧情角色。请完成当前修改并关闭裸体。
+Requires copy_any_sex=1	需要 copy_any_sex=1
 Research by KLVS and Z-ROX	研究：KLVS 与 Z-ROX
 Reset	重置
 Reset everything to the base look	全部重置为基础外观
@@ -1090,10 +1110,12 @@ SHAPE OF THE CLOTHES	衣服的形状
 SHARE	共享
 SHARED CHARACTERS	共享的角色
 SHARED IRIS RGB	共享虹膜 RGB
+SHIRTS	衬衫
 SHOES	鞋子
 SHOW	显示
 SKETCHFAB DOWNLOADS	SKETCHFAB 下载
 SKIN SURFACE	皮肤表面
+SKIRTS	裙子
 SOLO	单件
 SOMETHING IN THE WAY at every height - the least crowded taken	每个高度都有遮挡 - 已选最不拥挤的
 SOUTH ASIAN	南亚裔
@@ -1110,6 +1132,7 @@ SURPRISE ME	随机来一个
 SURPRISE ME LOCKS	随机角色锁定
 SURPRISE ME: A RANDOM CHARACTER	惊喜一下：随机角色
 SWAY	摇摆
+SWEATSHIRTS	卫衣
 SWITCH	切换
 Save	保存
 Save current character	保存当前角色
@@ -1158,6 +1181,7 @@ Shoes	鞋子
 Shorts	短裤
 Shoulder	肩膀
 Shoulder blade	肩胛骨
+Shoulder width (each side)	肩宽（每侧）
 Shoulder, left	肩膀，左
 Shoulder, right	肩膀，右
 Shoulders & arms	肩膀与手臂
@@ -1241,6 +1265,7 @@ TILT	侧头
 TIPS	发梢
 TOOLS	工具
 TOP	上衣
+TOPS	上装
 TRY ON	试穿
 TRYING ON	试穿中
 Take his own look back first, then read everyone.	请先恢复他自己的外观，再读取所有人。
@@ -1424,6 +1449,7 @@ Use the played character on their own rig with body meshes enabled.	请使用当
 Use this folder	使用此文件夹
 Using the original look. Select a person below to copy a look.	正在使用原始外观。在下方选择一个人来复制外观。
 VEST	背心
+VESTS	背心
 VIEW	视角
 VROID HUB   /   FULL AVATAR	VROID HUB   /   完整形象
 VROID HUB ACCOUNT	VROID HUB 账户
@@ -1489,10 +1515,22 @@ You can keep playing. Nothing is worn until you choose Wear.	你可以继续游�
 Young adult	青年
 Your character's clothes off until you switch this off (to adjust the body).	角色的衣服会一直脱下，直到你关闭此项（用于调整身体）。
 Your current character stays active. Use Play as after a normal restart.	你当前的角色保持激活。正常重启后使用「以此游玩」。
+a random outfit	随机套装
+as made	原始状态
 e.g. the character importer's rig folder	例如角色导入器的骨架文件夹
+everything back	全部恢复
 face, body, hair, clothes...	脸、身体、发型、衣服...
+for faster looks	之后换装更快
 hold	按住
+look, face, body, clothes	外观、脸、身体、服装
+names them anew: about 8 min, stand still	重新命名它们：约 8 分钟，保持静止
+none yet	暂无
+on now	当前使用
+own look first	先恢复自己的外观
 press again	再按一次
 press twice	按两次
+random hair	随机发型
+restore their appearance and keep their current clothes	恢复其外观并保留当前服装
+save it if you like it	喜欢就保存它
 type a new name	输入新名称
 worldsmith by worldsmithh	worldsmith（作者：worldsmithh）
