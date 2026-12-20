@@ -49,7 +49,7 @@ constexpr bool stack(int k) { return (bit(k)&stacks)!=0; }
 constexpr bool separateLayers(int a,int b) {
     const int x=a<b?a:b, y=a<b?b:a;
     return (x>=0 && x<=3 && y==6) ||
-           ((x==4 || x==5) && y>=7 && y<=9) ||
+           ((x==4 || x==5 || x==6) && y>=7 && y<=9) ||
            ((x==7 || x==9) && y>=10 && y<=14) ||
            (x>=10 && x<=12 && (y==13 || y==14)) ||
            (x==10 && y==11);

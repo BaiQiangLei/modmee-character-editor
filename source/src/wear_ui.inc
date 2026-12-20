@@ -1981,8 +1981,7 @@ bool wd_repair_layers(modmee::wardrobe::LayerRepair& job, vise::NativeHandle h, 
         auto* y=wd_find(b.h);
         if(!x || !y)return false;
         if(x->cat==38 && y->cat==38)return true;
-        return x->cat!=y->cat && modmee::wardrobe::clothing(x->cat) && modmee::wardrobe::clothing(y->cat) &&
-               wd_share_place(wd_places(a.h),wd_places(b.h));
+        return x->cat!=y->cat && modmee::wardrobe::clothing(x->cat) && modmee::wardrobe::clothing(y->cat);
     },[&](Item i,bool start){return layer1021::equip(h,actor,i,start);});
 }
 WdPut g_wd_copy;
@@ -2126,6 +2125,10 @@ bool g_wd_request_first_look = false;
 uint32_t g_wd_copy_gen = 0;
 double g_wd_copy_next = 0;
 std::vector<Item> g_wd_copy_last;  // a person's copy: what was last put on it
+inline bool wd_never_skip(int k)
+{
+    return wd_cloth(k) || k == 31 || k == 32;  // never blacklist clothing, hairstyle (31), or hair colour (32)
+}
 int g_wd_copy_tries = 0;           // the same pieces put on again because the copy does not show them all
 WdSkip g_wd_copy_skip;             // pieces of the set the copy does not show: no longer missing, until the next change
 uint32_t g_wd_copy_skip_gen = 0, g_wd_copy_skip_who = 0;  // the set and the character the left-out pieces were noted for
@@ -4136,8 +4139,14 @@ void wd_keep_tick()
         double kick;
     };
     static Visit resume{};
+    // Keep the close-time verification and individual layer repair alive even after
+    // the game echoes our own bulk write back through dress gate (which sets game_layers).
+    const bool close_verifying = !g_cc.open && !g_subj.on && !g_game_cut &&
+        !g_wd_yield.holds(real_player_ptr(), g_who_played, g_load_over_gen) &&
+        g_wd_exact.current(g_who_played) && (g_wd_exact.verify_at != 0 || g_wd_exact.again);
     // A new complete game outfit cancels a delayed editor request as well.
     const bool preserve=!g_cc.open && !g_subj.on && !game_style_due(g_who_played) &&
+        !close_verifying &&
         (game_layers(g_who_played) || g_wd_yield.holds(real_player_ptr(),g_who_played,g_load_over_gen));
     // Defer even an already queued fit while the game owns the bed or shower outfit.
     garment::tick(preserve && !g_wd_kind_slots.empty() && !shower_active(g_who_played));
@@ -4404,8 +4413,10 @@ void wd_keep_tick()
             logf("layers: player confirmed=%d individual=%zu expected=%zu actual=%zu",
                  wd_exact_same(cur,e.items),e.repair.sent.size(),e.items.size(),cur.size());
             e.verify_at=0;
+            if (!wd_exact_same(cur, e.items) && e.puts < 3)
+                e.again = true;
         }
-        const bool due = e.puts == 0 || (e.again && e.puts == 1);
+        const bool due = e.puts == 0 || (e.again && e.puts < 3);
         if (!due) {
             g_wd_keep_done_at = g_now;
             return;  // on her (or asked for): nothing else goes on her while it is fresh
@@ -4418,7 +4429,7 @@ void wd_keep_tick()
             return;
         }
         std::string why;
-        if (!e.before.empty() && !wd_exact_same(cur, e.before)) {
+        if (e.puts == 0 && !e.before.empty() && !wd_exact_same(cur, e.before)) {
             e = {};
             finish_outfit(g_who_played);
             return;
@@ -4431,6 +4442,7 @@ void wd_keep_tick()
             return;
         }
         ++e.puts;
+        e.again = false;
         asked_exact = true;
         asked = e.items, asked_on = me;
         g_layer_trace.record("close-request",g_who_played,me,g_load_over_gen,g_wd_gen,g_story_dresses.load(),

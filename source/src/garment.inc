@@ -11,11 +11,11 @@ bool jewellery(int k){return k>=22 && k<=25;}
 bool same_outfit(const std::vector<Item>& a,const std::vector<Item>& b)
 {
     if(wd_exact_same(a,b))return true;
-    auto without_gems=[](std::vector<Item> items){
-        std::erase_if(items,[](const Item& i){return jewellery(wd_kind_of(i.h));});
+    auto only_cloth=[](std::vector<Item> items){
+        std::erase_if(items,[](const Item& i){return !wd_cloth(wd_kind_of(i.h));});
         return items;
     };
-    return wd_exact_same(without_gems(a),without_gems(b));
+    return wd_exact_same(only_cloth(a),only_cloth(b));
 }
 WearSet missing(const WearSet& saved,const std::vector<Item>& live,int sex)
 {
@@ -85,7 +85,7 @@ struct Repair {
     std::pair<uint64_t,uint64_t> request{};
     std::vector<Item> initial,wanted;
     double next=0;
-    bool asking=false,checking=false,settled=false,fitted=false,privateStyle=false;
+    bool asking=false,checking=false,settled=false,fitted=false,privateStyle=false,accessories=false,reverting=false;
     unsigned stock_checks=0;
     bool stock_retried=false;
 } state;
@@ -181,6 +181,40 @@ void tick(bool preserve)
         const bool exact=orig_sorted(current)==orig_sorted(r.wanted);
         logf("garment: readback %08x exact items and states %d count %zu",selected.h,int(exact),current.size());
         r.checking=false;
+        if(r.accessories && !r.reverting){
+            uint32_t stripped=0;
+            for(const auto& item:r.initial){
+                if(wd_cloth(wd_kind_of(item.h)) && !contains(current,item.h)){
+                    stripped=item.h;
+                    break;
+                }
+            }
+            if(stripped){
+                logf("garment: jewellery restore stripped clothing %08x - reverting and omitting conflicting jewellery",stripped);
+                auto& close=g_game_layers.close;
+                close.revision=g_wd_gen;
+                close.outfit=r.initial;
+                for(const auto& x:r.wanted){
+                    if(jewellery(wd_kind_of(x.h)) && !contains(r.initial,x.h)){
+                        if(std::find(close.omitted.begin(),close.omitted.end(),x)==close.omitted.end())
+                            close.omitted.push_back(x);
+                    }
+                }
+                std::string why;
+                auto revert_to=r.initial;
+                r.initial=std::move(current);
+                r.wanted=std::move(revert_to);
+                r.accessories=false;
+                r.reverting=true;
+                r.settled=false;
+                r.asking=g_wd_keep.ask(r.wanted,&why);
+                if(r.asking){r.next=0; r.collection=g_wd_keep.coll; r.request=g_wd_keep.req;}
+                else {r.settled=true; r.next=g_now+2;}
+                logf("garment: revert request for %zu pieces, queued=%d %s",r.wanted.size(),int(r.asking),why.c_str());
+                return;
+            }
+        }
+        r.reverting=false;
         r.settled=true;
         // Four normal two-second observations. Never watch an absent cut,
         // a changed outfit, an unconfirmed write or an automatic fit.
@@ -263,6 +297,7 @@ void tick(bool preserve)
     r.actor=real_player_ptr();r.who=who;r.load=g_load_over_gen;r.revision=g_wd_gen;
     r.epoch=g_outfit_epoch.load();r.dresses=g_story_dresses.load();
     r.initial=std::move(current);r.wanted=std::move(want);r.fitted=fitted;r.privateStyle=recovered;
+    r.accessories=accessories;r.reverting=false;
     std::string why;
     r.asking=g_wd_keep.ask(r.wanted,&why);
     if(r.asking){r.next=0; r.collection=g_wd_keep.coll; r.request=g_wd_keep.req;}
