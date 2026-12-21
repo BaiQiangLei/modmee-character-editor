@@ -1063,9 +1063,12 @@ always agree.
 
 The editor draws English unless a language pack is next to the plugin. A pack is
 `plugins/modmee_language.<code>.tsv`: one `English<tab>translated` row per line, UTF-8, with an
-optional `#name: ...` line giving the name the editor shows for it. Simplified Chinese
-(`modmee_language.zh-CN.tsv`) ships with the mod; `plugins/modmee_language.example.tsv` is the full
-list of labels to start a new one from.
+optional `#name: ...` line giving the name the editor shows for it. The mod ships with Simplified Chinese
+(`modmee_language.zh-CN.tsv`) and Korean (`modmee_language.ko-KR.tsv`). To start another language,
+copy `plugins/modmee_language.example.tsv` and check the current menus for additional labels.
+A pack can contain up to 8,192 entries in a 1 MiB file. For wardrobe counts, use
+`{count} PIECE   /   RECENT` and `{count} PIECES   /   RECENT`, or the matching favorites headings.
+Include `{count}` in the translation. Exact labels take priority.
 
 Pick a pack in the editor with **F5 → Settings → Language** — it changes the text straight away and
 writes `language` to the ini. **Look for language packs again** on the same page re-reads the folder,

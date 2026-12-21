@@ -18,7 +18,7 @@ EXE = "Install Modmee.exe"
 MANIFEST = "payload/files.sha256"
 EDITOR = ("modmee_controls_default.txt", "modmee_controls_default_072b3ff4.txt",
           "modmee_people.txt", "modmee_language.example.tsv", "modmee_language.zh-CN.tsv",
-          "modmee_src_shape.txt")
+          "modmee_language.ko-KR.tsv", "modmee_src_shape.txt")
 
 
 def digest(data):
