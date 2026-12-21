@@ -733,6 +733,29 @@ std::string su_keep_tail(SuFont f, const std::string& t, float room)
     return out;
 }
 bool su_help_ready() { return g_su.dw && g_su.fmt[SF_HELPW]; }
+// Keep imported names intact when composing the Models help lines. Exact translations win.
+std::string su_help_text(const std::string& t)
+{
+    const auto& lang = g_ui_language;
+    if (lang.labels.empty() || lang.labels.count(t)) return lang.display(t);
+    const std::string slots = "/8 imported character slots used";
+    if (!t.empty() && t[0] >= '0' && t[0] <= '8' && t.compare(1, slots.size(), slots) == 0) {
+        const auto end = t.ends_with(" Remove one to import another character.") ||
+                         t.ends_with(" Import as character lets you choose one to replace.") ? t.rfind(". ") : std::string::npos;
+        const auto prefix = t.substr(0, 1 + slots.size());
+        const auto rest = t.substr(prefix.size(), end == std::string::npos ? end : end - prefix.size());
+        return lang.display(prefix) + rest + (end == std::string::npos ? "" : ". " + lang.display(t.substr(end + 2)));
+    }
+    const auto sep = t.rfind("   /   ");
+    if (sep != std::string::npos) return t.substr(0, sep + 7) + lang.display(t.substr(sep + 7));
+    const std::string removed = " removed. Restart the game to free slot ";
+    const auto at = t.rfind(removed);
+    if (at != std::string::npos && at + removed.size() + 2 == t.size() && t.back() == '.') {
+        const auto suffix = t.substr(at + 1);
+        return t.substr(0, at + 1) + lang.display(suffix);
+    }
+    return t;
+}
 // a line of help, wrapped to the list's width: its height (remembered per text and width)
 int su_help_h(const std::string& t)
 {
@@ -748,7 +771,7 @@ int su_help_h(const std::string& t)
         memo.clear(), memo_s = g_ccw.s, memo_w = width;
     if (const auto it = memo.find(t); it != memo.end())
         return it->second;
-    const std::wstring ws = cc_w(t);
+    const std::wstring ws = cc_w(su_help_text(t), false);
     IDWriteTextLayout* tl = nullptr;
     int h = one;
     if (SUCCEEDED(g_su.dw->CreateTextLayout(ws.c_str(), static_cast<UINT32>(ws.size()), g_su.fmt[SF_HELPW], static_cast<float>(width), 2000.f, &tl))) {
@@ -2501,7 +2524,24 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                 d.rect(LX0, y, LW, rh, su_a(SU_INK, 0.55f));
             }
         } else if (r.kind == 2) {  // a heading
-            d.text(SF_HEAD, su_upper(r.text), LX0 + 4 * s, y + 12 * s, LW - 8 * s, rh - 14 * s, su_a(SU_WHITE, 0.5f));
+            auto heading = su_upper(r.text);
+            // Keep exact translations first. Piece counts change with the active filters.
+            if (g_ui_language.labels.find(heading) == g_ui_language.labels.end()) {
+                const auto n = heading.find_first_not_of("0123456789");
+                if (n > 0 && n != std::string::npos &&
+                    (heading.compare(n, 7, " PIECE ") == 0 || heading.compare(n, 8, " PIECES ") == 0)) {
+                    const auto it = g_ui_language.labels.find("{count}" + heading.substr(n));
+                    if (it != g_ui_language.labels.end()) {
+                        auto translated = it->second;
+                        const auto pos = translated.find("{count}");
+                        if (pos != std::string::npos) {
+                            translated.replace(pos, 7, heading, 0, n);
+                            heading = std::move(translated);
+                        }
+                    }
+                }
+            }
+            d.text(SF_HEAD, heading, LX0 + 4 * s, y + 12 * s, LW - 8 * s, rh - 14 * s, su_a(SU_WHITE, 0.5f));
             d.rect(LX0 + 4 * s, y + rh - 4 * s, 28 * s, 2 * s, SU_PINK);
         } else if (r.kind == 4 && r.pic == 30) {  // ui1 snap 2: the any-colour wheel
             su_draw_wheel(d, rt, v, r, i, LX0, y, LW, rh, s, static_cast<float>(L.top), static_cast<float>(L.bot));
@@ -2511,7 +2551,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             su_draw_empty(d, r, LX0, y, LW, rh, s);
         } else if (r.kind == 4) {  // a line of help, over as many lines as it needs
             if (g_su.fmt[SF_HELPW]) {
-                const std::wstring ws = cc_w(r.text);
+                const std::wstring ws = cc_w(su_help_text(r.text), false);
                 g_su.fmt[SF_HELPW]->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
                 rt->DrawText(ws.c_str(), static_cast<UINT32>(ws.size()), g_su.fmt[SF_HELPW], D2D1::RectF(LX0 + 4 * s, y + 6 * s, LX0 + 4 * s + (L.list_x1 - L.list_x0 - cc_px(8)), y + rh),
                              d.b(su_a(SU_WHITE, 0.52f)));
@@ -2709,7 +2749,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                     d.text(SF_VALUE, kb, dx0, y, dots_w, rh, fgd, 2);
                 }
             } else {
-                d.text(sel ? SF_ROW_B : SF_ROW, r.text, nx, y, LX1 - nx - vw - rw - 26 * s, rh, fg,0,false);
+                d.text(sel ? SF_ROW_B : SF_ROW, r.text, nx, y, LX1 - nx - vw - rw - 26 * s, rh, fg, 0, r.localizeListLabel);
                 fits(i == v.sel, r.text, LX1 - nx - vw - rw - 26 * s);
             }
             if (!r.shareable && !r.copyClothes && !r.value.empty())

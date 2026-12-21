@@ -37,6 +37,7 @@ struct CcRow {
 #ifdef MODMEE_LOCAL_GARMENTS
     gtafits::Picture outfitPhoto; // Immutable, decoded by a worker before publication
 #endif
+    bool localizeListLabel = false; // Built-in choices only. Saved names remain literal.
     int dye_rgb = -1, dye_h = 0, dye_s = 0, dye_v = 0;
 };
 // Three compact columns, two large columns or one large card per style.
