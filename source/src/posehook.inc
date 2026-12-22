@@ -104,6 +104,7 @@ struct StHook {
     uint8_t tramp_code[0x40];
 };
 constexpr size_t ST_PATCH_LEN = 19;  // 8 pushes + sub rsp: whole instructions, nothing position-dependent
+constexpr size_t ST_FRONT_LEN = 5;   // over VISE's jump
 StHook* g_hook = nullptr;
 
 void st_emit(uint8_t*& p, std::initializer_list<uint8_t> b)
@@ -152,7 +153,8 @@ void st_hook_build(StHook* h, uintptr_t target, size_t patch = ST_PATCH_LEN, uin
 }
 // Writes n bytes over code while every other thread is held, and only if none of them is inside
 // the first `guard` bytes. Nothing in the held part allocates or takes a lock.
-int st_patch_code(uintptr_t target, const uint8_t* bytes, size_t n, size_t guard)
+// `was`: only while these n bytes are still there.
+int st_patch_code(uintptr_t target, const uint8_t* bytes, size_t n, size_t guard, const uint8_t* was = nullptr)
 {
     std::vector<HANDLE> th;
     th.reserve(1024);
@@ -181,6 +183,8 @@ int st_patch_code(uintptr_t target, const uint8_t* bytes, size_t n, size_t guard
         if (GetThreadContext(th[i], &c) && c.Rip >= target && c.Rip < target + guard)
             result = -2;  // a thread is inside those bytes right now: try again later
     }
+    if (result == 0 && was && memcmp(reinterpret_cast<const void*>(target), was, n) != 0)
+        result = -4;
     if (result == 0) {
         DWORD old = 0;
         if (VirtualProtect(reinterpret_cast<void*>(target), n, PAGE_EXECUTE_READWRITE, &old)) {
@@ -211,8 +215,10 @@ StHook* st_hook_registered(const char* key, uint64_t magic)
     StHook probe{};
     if (end != v + n || a < 0x10000 || !readable(a, sizeof probe) || !safe_read(a, &probe, sizeof probe) ||
         probe.magic != magic || probe.target != g_base + S_SKEL_POSE.rva || probe.cb ||
-        probe.tramp != a + offsetof(StHook, tramp_code) || S_SKEL_POSE.bytes.size() != ST_PATCH_LEN ||
-        memcmp(probe.saved, S_SKEL_POSE.bytes.data(), ST_PATCH_LEN) != 0 || !site_ok(S_SKEL_UPDATE))
+        probe.tramp != a + offsetof(StHook, tramp_code) || S_SKEL_POSE.bytes.size() != ST_PATCH_LEN || !site_ok(S_SKEL_UPDATE))
+        return nullptr;
+    const size_t same = probe.saved[0] == 0xE9 ? ST_FRONT_LEN : 0;  // built over VISE's jump
+    if (memcmp(probe.saved + same, S_SKEL_POSE.bytes.data() + same, ST_PATCH_LEN - same) != 0)
         return nullptr;
     return reinterpret_cast<StHook*>(a);
 }
@@ -222,7 +228,34 @@ StHook* st_hook_find()
         return h;
     return st_hook_registered("MOTES_STUDIO_HOOK", 0x314B485345544F4DULL);
 }
+// A page for code within reach of a five-byte jump at `target`, or null.
+void* st_page_near(uintptr_t target)
+{
+    constexpr uintptr_t reach = 0x7FF00000, grain = 0x10000;
+    const uintptr_t ends[2][2] = {{target, target + reach}, {target > reach + grain ? target - reach : grain, target}};
+    for (const auto& [from, to] : ends) {
+        MEMORY_BASIC_INFORMATION m{};
+        for (uintptr_t a = from; a < to && VirtualQuery(reinterpret_cast<const void*>(a), &m, sizeof m);) {
+            const uintptr_t end = reinterpret_cast<uintptr_t>(m.BaseAddress) + m.RegionSize;
+            const uintptr_t at = (a + grain - 1) & ~(grain - 1);
+            if (m.State == MEM_FREE && at + 0x1000 <= std::min(end, to))
+                if (void* p = VirtualAlloc(reinterpret_cast<void*>(at), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE))
+                    return p;
+            if (end <= a)
+                break;
+            a = end;
+        }
+    }
+    return nullptr;
+}
 // Puts the stub in place (once per game run). Returns "" or the reason it did not.
+//
+// VISE (since 0.8.0) puts a jump of its own in front of the same routine as soon as another mod poses somebody through it.
+// Up to 0.41.2 the face sliders, the body height, the bounce and the clothes fit were then off for the whole session (three logs of two
+// players show it). Now ours takes the place of that jump, and what it led to runs as "the routine". VISE's code
+// goes on inside the routine, at its seventh byte: only the five of the jump may be written.
+// VISE takes its jump out only while its own bytes are there, and its code stays loaded until the game ends (core 0.9.5).
+// GUESS, not tried in the game: pose_front=0 gives 0.41.2.
 std::string st_hook_install()
 {
     if (g_hook && g_hook->installed)
@@ -233,14 +266,25 @@ std::string st_hook_install()
         logf("pose hook: from an earlier core build found at %p - using it", static_cast<void*>(g_hook));
         return "";
     }
-    if (!site_ok(S_SKEL_POSE) || !site_ok(S_SKEL_UPDATE))
-        return "the pose routine is not what this build expects";
     const uintptr_t target = g_base + S_SKEL_POSE.rva;
+    uintptr_t front = 0;  // where VISE's jump leads, if it is there
+    uint8_t now[ST_PATCH_LEN] = {};
+    if (!site_ok(S_SKEL_UPDATE) || (!site_ok(S_SKEL_POSE) && !(g_cfg.pose_front && site_fronted(S_SKEL_POSE, &front))) || !safe_read(target, now, sizeof now))
+        return "the pose routine is not what this build expects";
+    if (g_hook && memcmp(g_hook->saved, now, sizeof now) != 0)
+        g_hook = nullptr;  // built before VISE's jump came and never put in place
     if (!g_hook) {
-        auto* h = static_cast<StHook*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        auto* h = static_cast<StHook*>(front ? st_page_near(target)
+                                             : VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
         if (!h)
             return "no memory for the stub";
         st_hook_build(h, target);
+        if (front) {
+            uint8_t* t = h->tramp_code;
+            st_emit(t, {0xFF, 0x25, 0, 0, 0, 0});
+            const uint64_t to = front;
+            memcpy(t, &to, 8);
+        }
         FlushInstructionCache(GetCurrentProcess(), h, 0x1000);
         if (!RtlAddFunctionTable(&h->rf, 1, reinterpret_cast<DWORD64>(h)))
             logf("pose hook: could not register the stub's unwind data (continuing)");
@@ -250,19 +294,32 @@ std::string st_hook_install()
         g_hook = h;
     }
     uint8_t jmp[ST_PATCH_LEN];
+    size_t len = sizeof jmp;
     memset(jmp, 0x90, sizeof jmp);
-    jmp[0] = 0xFF;
-    jmp[1] = 0x25;
-    jmp[2] = jmp[3] = jmp[4] = jmp[5] = 0;
     const uint64_t to = reinterpret_cast<uint64_t>(g_hook->stub);
-    memcpy(jmp + 6, &to, 8);
+    if (front) {
+        const int64_t distance = static_cast<int64_t>(to - (target + ST_FRONT_LEN));
+        const auto near_by = static_cast<int32_t>(distance);
+        if (near_by != distance)
+            return "the stub is out of reach";
+        len = ST_FRONT_LEN;
+        jmp[0] = 0xE9;
+        memcpy(jmp + 1, &near_by, 4);
+    } else {
+        jmp[0] = 0xFF;
+        jmp[1] = 0x25;
+        jmp[2] = jmp[3] = jmp[4] = jmp[5] = 0;
+        memcpy(jmp + 6, &to, 8);
+    }
     int r = -2;
     for (int tries = 0; tries < 20 && r == -2; ++tries)
-        r = st_patch_code(target, jmp, sizeof jmp, ST_PATCH_LEN);
+        r = st_patch_code(target, jmp, len, len, now);
     if (r < 0)
-        return r == -1 ? "could not list the threads" : r == -2 ? "a thread stayed inside the routine's first bytes" : "could not make the code writable";
+        return r == -1 ? "could not list the threads" : r == -2 ? "a thread stayed inside the routine's first bytes"
+               : r == -4 ? "the routine changed at that moment" : "could not make the code writable";
     g_hook->installed = 1;
-    logf("pose hook: in place at %p (stub %p, %d threads held for the write)", reinterpret_cast<void*>(target), static_cast<void*>(g_hook->stub), r);
+    logf("pose hook: in place at %p (stub %p, %d threads held for the write)%s", reinterpret_cast<void*>(target), static_cast<void*>(g_hook->stub), r,
+         front ? ", in front of VISE's own, which another mod uses" : "");
     return "";
 }
 

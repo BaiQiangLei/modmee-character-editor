@@ -108,6 +108,29 @@ int main(int argc,char**argv){
         puts("PASS separate prior world preset retained byte-for-byte and backed up for private recovery");
         return 0;
     }
+    if (phase=="extensions") {
+        g_dir="extensions";
+        depart();
+        auto original=sample(3).encode();
+        std::string edited;
+        CHECK(sh::read("wire/3",edited));
+        CHECK(sh::writeNew(ix_dir()/"edited.MMCHAR",edited));
+        CHECK(sh::writeNew(ix_dir()/"base.MmNpC",original));
+        CHECK(sh::writeNew(ix_dir()/"extra.mmchar.bak",edited));
+        CHECK(sh::writeNew(ix_dir()/"bad.MMCHAR","invalid"));
+        sh::scan();
+        CHECK(sh::cards.size()==2 && sh::invalid==1);
+        for (const auto& card:sh::cards) {
+            std::string data;
+            CHECK(card.external && sh::dataFor(card,data));
+            if (card.path.filename()=="base.MmNpC")
+                CHECK(data==original && card.label.starts_with("Original / "));
+            else
+                CHECK(card.path.filename()=="edited.MMCHAR" && data==edited && card.label.starts_with("NPC / "));
+        }
+        puts("PASS mixed-case shared NPC files retain original paths, labels and data checks");
+        return 0;
+    }
     if (phase=="receive") CHECK(!fs::exists(g_dir));
     for(auto v:{3u,7u}){
         depart();
@@ -241,5 +264,5 @@ with tempfile.TemporaryDirectory() as d:
     exe=Path(d)/'sharing'
     subprocess.run(['clang++','-std=c++20','-fsanitize=address,undefined','-fno-sanitize-recover=all',
                     '-I',src,'-x','c++','-','-o',exe],input=code,text=True,check=True)
-    for phase in ('send','receive','restart','world'):
+    for phase in ('send','receive','restart','world','extensions'):
         subprocess.run([exe,phase],cwd=d,check=True)

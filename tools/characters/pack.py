@@ -1,13 +1,13 @@
 """Fit a user model and generate a separate, selectable Modmee character."""
 from pathlib import Path
-import argparse, hashlib, json, os, re, shutil, struct, sys, tempfile, zlib
+import argparse, hashlib, json, os, re, shutil, struct, sys, tempfile, traceback, zlib
 if __name__=='__main__' and '--browser-job' in sys.argv and sys.version_info<(3,11):
     raise SystemExit('Import failed - Use 64-bit Python 3.12 with NumPy, SciPy and Pillow')
 ROOT=Path(__file__).resolve().parent
 sys.path[:0]=[str(ROOT),str(ROOT.parent)]
 from gta6imp import writer as W, wctexture as T
 from gta6imp.name64 import name64
-from tools import wholechar, custom_rig, verify_wholechar, model_palette
+from tools import wholechar, custom_rig, simplify, verify_wholechar, model_palette
 from tools.local_gltf import assembled
 import pool as tx
 import slot_contract
@@ -187,7 +187,7 @@ def joint_map(items):
     return result
 
 
-def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None,clothes=(),smooth_weights=False,legacy_layout=False):
+def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None,clothes=(),smooth_weights=False,legacy_layout=False,finished=False):
     from material_colours import apply
     from prepare_character import read,write
     require(model.suffix.lower() in ('.glb','.gltf','.vrm'),'Choose a GLB, glTF or VRM')
@@ -205,9 +205,17 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None
                 source=stage/'edited.glb'
                 write(source,doc,buf)
                 for key in changes:del pending[str(key)]
-        obj=custom_rig.prepare(source,joints,static,False,None,None,pending or None,None,clothes=clothes,reference=rig,legacy_layout=legacy_layout)
-        obj.smooth_weights=smooth_weights
-        src=wholechar.build(source,slot_contract.RIG,rig,output,prepared=obj)
+        # A model that fits stays as it is. Few triangles can still need too much room, because every texture seam and
+        # hard edge counts twice: then it is thinned step by step until it goes in.
+        caps=(None,) if finished else (None,simplify.TRIANGLES,40000,25000)
+        for cap in caps:
+            obj=custom_rig.prepare(source,joints,static,False,None,None,pending or None,None,clothes=clothes,reference=rig,legacy_layout=legacy_layout,finished=finished,cap=cap)
+            obj.smooth_weights=smooth_weights
+            try:src=wholechar.build(source,slot_contract.RIG,rig,output,prepared=obj)
+            except wholechar.MeshBudgetExceeded:
+                if cap==caps[-1]:raise
+                shutil.rmtree(output)
+            else:break
         verify_wholechar.read_one(src,source)
         kit(src,stage,profile)
         region_map(stage,profile,getattr(obj,"edit_regions",None))
@@ -220,12 +228,12 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None
 def local_vrm_credit(path,digest):
     """Preserve the independently acquired file's original rights metadata on the new slot."""
     require(path.suffix.lower()=='.vrm' and path.is_file() and not path.is_symlink() and
-            path.stat().st_size<=192<<20,'Choose the inspected local VRM')
+            path.stat().st_size<=256<<20,'Choose the inspected local VRM')
     data=path.read_bytes()
     require(sha(data)==digest and data[:4]==b'glTF' and data[16:20]==b'JSON','Local VRM changed')
     length=struct.unpack_from('<I',data,12)[0]
     require(0<length<=16<<20 and length+20<=len(data),'Invalid avatar metadata')
-    doc=json.loads(data[20:20+length])
+    doc=json.loads(data[20:20+length].rstrip(b'\0 '))
     ext=doc.get('extensions',{})
     meta=ext.get('VRMC_vrm',ext.get('VRM',{})).get('meta')
     require(isinstance(meta,dict) and meta,'Missing avatar credits')
@@ -233,7 +241,7 @@ def local_vrm_credit(path,digest):
     return json.dumps(dict(source='Local file / independently acquired',file=path.name,
                      sha256=digest,adaptation='Modmee FR1 fit',meta=meta),ensure_ascii=False,indent=2)
 
-def browser_input(path,digest,job,static):
+def browser_input(path,digest,job,static,finished=False):
     from tools import local_gltf
     require(job.is_dir() and not job.is_symlink(),'Invalid review folder')
     def note(name):
@@ -244,21 +252,22 @@ def browser_input(path,digest,job,static):
     require(credit and len(credit)<=16384 and len(title)<=256,'Check the source credit')
     ext=path.suffix.lower()
     require(ext in ('.vrm','.glb','.gltf') and not path.is_symlink() and path.is_file() and
-            0<path.stat().st_size<=128<<20,'Choose a GLB, VRM or glTF up to 128 MiB')
+            0<path.stat().st_size<=256<<20,'Choose a GLB, VRM or glTF up to 256 MiB')
     data=path.read_bytes()
     require(sha(data)==digest,'Model changed after preview')
     side={}
     if ext=='.gltf':
         data=local_gltf.pack(path,side,digest)
-        require(sorted(note('resources.txt').splitlines())==sorted(k+' '+v for k,v in side.items()),
+        # The preview may have listed more files than the converter needs, never fewer.
+        require({k+' '+v for k,v in side.items()}<=set(note('resources.txt').splitlines()),
                 'A glTF buffer or image changed. Reopen the complete model folder')
     meta={}
     if ext=='.vrm':
         meta=json.loads(local_vrm_credit(path,digest))['meta']
     require(data[:4]==b'glTF' and data[16:20]==b'JSON','Invalid binary model')
     n=struct.unpack_from('<I',data,12)[0]
-    require(0<n<=8<<20 and n+20<=len(data),'Invalid model metadata')
-    doc=json.loads(data[20:20+n])
+    require(0<n<=16<<20 and n+20<=len(data),'Invalid model metadata')
+    doc=json.loads(data[20:20+n].rstrip(b'\0 '))
     extensions=doc.get('extensions',{})
     require(not ('VRMC_vrm' in extensions and 'VRM' in extensions),'Conflicting avatar conditions')
     for key in ('VRMC_vrm','VRM'):
@@ -276,8 +285,18 @@ def browser_input(path,digest,job,static):
             permitted=(m.get('allowedUserName')=='Everyone' and m.get('violentUssageName')=='Allow' and
                        m.get('licenseName') in ('CC0','CC_BY','CC_BY_SA','CC_BY_NC','CC_BY_NC_SA'))
         require(permitted,'Avatar conditions need explicit avatar, editing and violent-use rights')
-    return data,dict(source=credit,title=title,file=path.name,sha256=digest,assembled=sha(data),
-                     adaptation='Modmee FR1 fit',autoRig=static,meta=meta,asset=doc['asset'])
+    credits=dict(source=credit,title=title,file=path.name,sha256=digest,assembled=sha(data),
+                 adaptation='Modmee FR1 fit',autoRig=static,meta=meta,asset=doc['asset'])
+    if finished:credits.update(adaptation='Finished model, no second fit',finished=True)
+    return data,credits
+
+def import_notes(stage):
+    """What the importer changed on the way in, for CREDIT.json."""
+    found=sorted((stage/'converted').glob('*/credit.json'))
+    if len(found)!=1:return {}
+    said=json.loads(found[0].read_text(encoding='utf-8'))
+    names=('left_out','brought_along','placed_joints','turned','bones_found_by','see_through','simplified')
+    return {k:said[k] for k in names if said.get(k)}
 
 def check_duplicate(folder,credit):
     for p in slots():
@@ -285,9 +304,13 @@ def check_duplicate(folder,credit):
         old=folder/str(i)
         path=old/'CREDIT.json'
         if old.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size>64<<20:continue
+        # Removed in F5 while the game had it loaded (models/slots.hpp): the module has moved and the folder follows
+        # at the next game start. Its number stays reserved, but it is no longer an import of this model.
+        if os.path.lexists(old/'remove-pending.txt'):continue
         try:info=json.loads(path.read_bytes())
         except (ValueError,RecursionError):continue
         if not isinstance(info,dict) or info.get('assembled')!=credit['assembled'] or info.get('autoRig')!=credit['autoRig']:continue
+        if info.get('finished',False)!=credit.get('finished',False):continue
         installation.verify_slot(old,p)
         module=folder.parent/f'modmee_character_{i}.asi'
         require(module.is_file() and module.stat().st_size>0,f'Slot {i} needs module repair with the game closed')
@@ -317,6 +340,10 @@ def main():
     parser.add_argument('--atlas',type=Path,help='Replace the entire baked atlas with a matching PNG')
     parser.add_argument('--legacy-layout',action='store_true',help='Use the old UV layout for an atlas painted before adaptive packing')
     parser.add_argument('--static',action='store_true',help='Fit an unskinned model in a neutral pose')
+    parser.add_argument('--finished',action='store_true',
+                        help='The model is already skinned to the game skeleton with its bone names: keep shape and weights')
+    parser.add_argument('--limbs-on-joints',action='store_true',
+                        help='Experimental: place arms and legs on the joints of the game, not where 0.41.2 did')
     parser.add_argument('--set',action='append',default=[],metavar='INDEX=RRGGBB')
     parser.add_argument('--edit',type=Path,metavar='NEW.glb',help='Edit via F5, save a new GLB and import it')
     parser.add_argument('--region',action='append',default=[],metavar='INDEX:Name=MASK.png')
@@ -343,8 +370,12 @@ def main():
     if args.browser_job or args.browser_sha:
         require(args.browser_job and args.browser_sha and args.model and args.rig and args.plugins and
                 all(v is None or v is False or v==[] for k,v in vars(args).items()
-                    if k not in ('browser_job','browser_sha','model','rig','plugins','static')),
+                    if k not in ('browser_job','browser_sha','model','rig','plugins','static','finished','limbs_on_joints')),
                 'The browser can only create a new slot')
+    wholechar.LIMBS_ON_JOINTS=args.limbs_on_joints
+    if args.finished and (args.static or args.joint or args.clothing or args.fit_clothing or args.fit_native or args.accessory or
+                          args.select is not None):
+        parser.error('--finished takes a model on the game skeleton: no --static, --joint or clothing layers')
     if args.replace_slot is not None and (args.check or args.edit or args.select is not None or args.refresh_slot is not None):
         parser.error('Use --replace-slot with a model and --plugins while the game is closed')
     if args.refresh_slot is not None:
@@ -398,7 +429,7 @@ def main():
     if args.check:
         require(args.select is None,'Choose check or select')
         with tempfile.TemporaryDirectory() as tmp:
-            convert(prepare_source(Path(tmp),None),args.rig,Path(tmp),slots()[0],args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights,args.legacy_layout)
+            convert(prepare_source(Path(tmp),None),args.rig,Path(tmp),slots()[0],args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights,args.legacy_layout,args.finished)
         return
     if not args.plugins:parser.error('Supply --plugins for installation or selection')
     root=args.plugins.resolve(strict=True)
@@ -409,7 +440,7 @@ def main():
     credit=None
     if args.browser_job:
         preflight_rig(args.rig)
-        snapshot,credit=browser_input(args.model,args.browser_sha,args.browser_job,args.static)
+        snapshot,credit=browser_input(args.model,args.browser_sha,args.browser_job,args.static,args.finished)
     template=root/'modmee_core'/'character.bin'
     require(template.is_file() and (root/'modmee.asi').is_file(),'Install the current Modmee release first')
     installation.check_catalogue(root/'modmee_people.txt')
@@ -431,7 +462,7 @@ def main():
             del snapshot
             print('BROWSER_FIT',flush=True)
         else:source=prepare_source(stage,root)
-        convert(source,args.rig,stage,profile,args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights,args.legacy_layout)
+        convert(source,args.rig,stage,profile,args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights,args.legacy_layout,args.finished)
         if args.clothing or args.overlay:
             label=args.model.stem+' + '+(', '.join(getattr(g,'path',g).stem for g in args.clothing) or 'artwork')
             (stage/'custom.txt').write_text(label.replace('\n',' ')[:60],encoding='utf-8')
@@ -441,8 +472,10 @@ def main():
             (stage/n).rename(ready/n)
         shutil.copyfile(root/'modmee_people.txt',ready/'modmee_people.txt')
         if credit:
-            _,current=browser_input(args.model,args.browser_sha,args.browser_job,args.static)
+            _,current=browser_input(args.model,args.browser_sha,args.browser_job,args.static,args.finished)
             require(current==credit,'Model changed while fitting')
+            notes=import_notes(stage)
+            if notes:credit['changes']=notes
             (ready/'CREDIT.json').write_text(json.dumps(credit,ensure_ascii=False,indent=2),encoding='utf-8')
             (ready/'CREDIT.txt').write_text(credit['source']+'\nAdapted in Modmee for the FR1 character rig. See CREDIT.json for metadata.\n',encoding='utf-8')
             label=credit['title'] or args.model.stem
@@ -459,6 +492,19 @@ def main():
             print('Previous slot backed up at',backup)
     print('Selected slot',i,'- after a normal restart open F5 > Character > Imported characters > Play as.')
 
+def reason(error):
+    """The words of our own checks as they are. Anything Python itself stumbled over means that the file does not add up."""
+    text=' '.join(str(error).split())
+    if isinstance(error,OSError):return text or 'a file could not be read or written'
+    last=(traceback.extract_tb(error.__traceback__) or [None])[-1]
+    if last and Path(last.filename).resolve().is_relative_to(ROOT.parent) and (
+            last.name in ('require','check') or re.search(r'(^|[:;]\s*)(raise|assert)\b',last.line or '')):
+        # A check without its own text (#95) still needs a reason: an exception object is always truthy.
+        return text or 'model or texture validation failed'
+    # No slashes: the editor shows no message that could hold a path.
+    detail=re.sub(r'[\\/]+',' ',type(error).__name__+' '+text)[:60].strip()
+    return 'this file is damaged or not written to the standard. Open it in Blender and export it again ('+detail+')'
+
 if __name__=='__main__':
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):stream.reconfigure(errors="backslashreplace")
@@ -466,6 +512,7 @@ if __name__=='__main__':
         main()
     except MemoryError:
         raise SystemExit('Import failed - Memory limit reached. Reduce model or texture size') from None
-    except (ValueError, OSError, AssertionError, KeyError, TypeError, IndexError, struct.error) as error:
-        # A check without its own text (#95) still needs a reason: an exception object is always truthy.
-        raise SystemExit(f'Import failed - {str(error).strip() or "model or texture validation failed"}') from None
+    except ImportError:
+        raise                    # a missing package is about the setup, not about the model
+    except Exception as error:
+        raise SystemExit('Import failed - '+reason(error)) from None

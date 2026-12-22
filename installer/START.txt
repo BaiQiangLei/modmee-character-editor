@@ -1,4 +1,4 @@
-Modmee Character Editor 0.41.2
+Modmee Character Editor 0.42.0
 Windows x64   |   Universal installer   |   GPL-3.0
 
 New in F5 > Clothes
@@ -14,6 +14,8 @@ New in F5 > Clothes
 See EDITOR-GUIDE.md for the six changes inspired by worldsmith by worldsmithh
 and the WorldSmith contributors. See F5 > Settings > Credits and
 Licenses/NOTICE-worldsmith.md. Research credits include KLVS and Z-ROX.
+The character and clothes importers build on VicePeds by FrosttysBots (MIT),
+see Licenses/NOTICE-vicepeds.md.
 
 1. Close the game and launcher. Back up your saves. Check that VISE is already
    installed. Extract this whole ZIP to its own folder.

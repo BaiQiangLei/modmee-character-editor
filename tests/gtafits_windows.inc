@@ -1,3 +1,4 @@
+#include "furrvi_windows.inc"
 // Same script events, view, renderer, WIC and worker, but the panel executable
 // reads synthetic pages only. No external actions, clipboard or game.
 static int fits_test(){
@@ -192,6 +193,6 @@ static int fits_test(){
     gf::request("1");CHECK_FITS(!wait()&&!gf::ui.loading&&draw(L"offline.png")&&find(gf::Try)<0);
     CHECK_FITS(click(gf::Back)&&click(gf::Close)&&!gf::ui.open&&g_wear.kinds==original);
     puts("PASS wrong lead, Lucia 4+2, independent alternatives, hair, undo, loading, network error, Back");
-    return 0;
+    return furrvi_test();
 #undef CHECK_FITS
 }

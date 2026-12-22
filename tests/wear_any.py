@@ -130,10 +130,12 @@ filtercode = r'''
 #define MM_NAME "modmee"
 #define MOVEFILE_REPLACE_EXISTING 1
 std::filesystem::path g_dir=".";
-double g_cfg_check=0;
+double g_cfg_check=0,g_now=0;
 bool deny=false;
 void logf(const char*,...){}
-int GetLastError(){return 1;}
+using DWORD=unsigned long;
+constexpr DWORD ERROR_FILE_NOT_FOUND=2,ERROR_PATH_NOT_FOUND=3;
+DWORD GetLastError(){return 2;}
 FILE* _wfopen(const char* p,const wchar_t* m){return fopen(p,m[0]=='r'?"rb":"wb");}
 bool MoveFileExW(const char* src,const char* dst,int){return !deny && !std::rename(src,dst);}
 std::string trim(std::string s){
@@ -159,7 +161,7 @@ void cc_row(CcView& v,int k,const char* name,int id,int arg,const char* mask) {
     assert(k==7 && id==A_WD_CLOTHES_FILTER && arg==0);
     v.label=name;v.flags=mask;
 }
-struct Config {int stock_cards=2,layered_clothing=0;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true;std::string language;} g_cfg;
+struct Config {int stock_cards=2,layered_clothing=0,pad=1;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true;std::string language,pad_open="RB+RIGHT",editor_key="F5";} g_cfg;
 bool g_stack_clothes=false,g_solo_preview=false;
 int g_wd_outer=0,g_wd_yield=0,plans=0;
 double g_wd_copy_next=1;
@@ -180,18 +182,18 @@ void load_cfg(bool){
         bool on=trim(line.substr(at+1))=="1";
         const auto v=trim(line.substr(at+1));
         if(false){}
-''' + '\n'.join(line for line in plugin.splitlines() if 'else if (k == "wear_any")' in line or 'else if (k == "layered_clothing")' in line) + r'''
+''' + '\n'.join(line for line in plugin.splitlines() if any(f'else if (k == "{k}")' in line for k in ('wear_any', 'layered_clothing', 'pad', 'pad_open'))) + r'''
     }
     g_cfg=c;
 ''' + '\n'.join(line for line in plugin.splitlines() if 'g_wd_wear_any = g_cfg.wear_any;' in line or ' = g_cfg.layered_clothing ==' in line) + r'''
 }
-''' + fn(plugin,'void ini_set(const char* key, const std::string& value)\n{').replace('MM_BASE L".ini','MM_BASE ".ini') + '\n' + fn(plugin,'void lk_write(const char* key, bool on) {') + r'''
+''' + (plugin[plugin.index('std::map<std::string, std::string> g_ini_wait;'):plugin.index('void ini_set(const char* key, const std::string& value)\n{')] + fn(plugin,'void ini_set(const char* key, const std::string& value)\n{')).replace('MM_BASE L".ini','MM_BASE ".ini') + '\n' + fn(plugin,'void lk_write(const char* key, bool on) {') + r'''
 bool un_manual_on(){return false;}
 struct Language {struct Pack{std::string name,code;};std::vector<Pack> packs;std::string code;
  int index_of(const std::string&)const{return 0;}void scan(){}void load(std::string){}bool known(std::string){return true;}}g_ui_language;
 std::string ui_lang_safe_code(std::string s){return s;}
 std::atomic<int> g_lk_want[2],g_lk_naked;
-''' + creator[creator.index('constexpr int SU_CLOTHES_FILTER'):creator.index('void su_settings_rows(')] + '\n' + fn(creator,'void su_setting_press(') + '\n' + fn(creator,'void wd_layer_mode(int mode)\n{') + '\n' + '\n'.join(fn(wear_ui,head) for head in ('int wd_clothing_body()', 'int wd_ui_sex()', 'void wd_clothes_filter_row(', 'void wd_clothes_filter_press(')) + r'''
+''' + creator[creator.index('namespace cpad {\nconstexpr uint32_t START'):creator.index('struct CcPadPage {')] + fn(creator,'uint32_t cc_pad_combo(') + '\n' + creator[creator.index('constexpr int SU_CLOTHES_FILTER'):creator.index('void su_settings_rows(')] + '\n' + fn(creator,'void su_setting_press(') + '\n' + fn(creator,'void wd_layer_mode(int mode)\n{') + '\n' + '\n'.join(fn(wear_ui,head) for head in ('int wd_clothing_body()', 'int wd_ui_sex()', 'void wd_clothes_filter_row(', 'void wd_clothes_filter_press(')) + r'''
 struct WdExtra { uint32_t h,v;int kind,sex;std::string label,low;bool stock; };
 struct SuPpOutfit {std::vector<uint32_t> xs;};
 struct Item {uint32_t h,v;};
@@ -268,6 +270,37 @@ int main(){
     g_wd_yield=1;su_setting_press(layers,-1);
     assert(g_stack_clothes && !g_solo_preview && !g_wd_yield && plans==3);
     assert(content()==original+"wear_any=1\r\nlayered_clothing=1\n");
+    // #98: the controller shortcut in Settings
+    const std::string before98=content();
+    auto padrow=[]{auto m=su_settings();for(size_t i=0;i<m.size();++i)if(m[i].rows[0]==SU_PAD_OPEN)return int(i);return -1;};
+    const int pad=padrow();
+    assert(pad>=0);
+    auto row=[&]{return su_settings()[pad];};
+    auto now=[&]{return su_setting_now(row());};
+    auto file=[&](const std::string& text){std::ofstream("modmee.ini",std::ios::binary)<<text;load_cfg(true);};
+    assert(row().label=="Open with a controller" && row().chips.size()==4 && now()==0);  // as before: RB + Right
+    su_setting_press(pad,3);
+    assert(now()==3 && content()==before98+"pad_open=off\n" && !cc_pad_combo(g_cfg.pad_open,nullptr));
+    assert(g_cc_note=="Controller shortcut off. F5 opens the editor.");
+    for(int k:{0,1,2,3,0}){
+        su_setting_press(pad,k);
+        uint32_t last=0;
+        assert(now()==k && content()==before98+"pad_open="+SU_PAD_BUTTONS[k]+"\n" && (cc_pad_combo(g_cfg.pad_open,&last)!=0)==(k!=3));
+    }
+    su_setting_press(pad,-1);assert(now()==1);  // the next one
+    file("pad_open=rb + dpad_right\n");assert(now()==0 && row().chips.size()==4);  // the same buttons, spelled another way
+    file("pad_open=FOO+RIGHT\n");assert(now()==3);  // not a combination: the mod treats it as off
+    file("pad_open=VIEW+B\n");
+    assert(row().chips.size()==5 && row().chips[4]=="VIEW+B" && now()==4);  // the player's own stays a choice
+    su_setting_press(pad,3);assert(now()==3 && row().chips.size()==5);
+    su_setting_press(pad,4);assert(now()==4 && content()=="pad_open=VIEW+B\n");
+    file("pad=0\n");assert(now()==3);
+    su_setting_press(pad,3);assert(!g_cfg.pad && now()==3);  // off stays off
+    su_setting_press(pad,1);assert(g_cfg.pad && now()==1 && content()=="pad=1\npad_open=LB+RIGHT\n");
+    deny=true;su_setting_press(pad,3);
+    assert(now()==1 && g_cc_note=="Could not save the controller setting.");
+    deny=false;
+    puts("PASS controller shortcut in Settings: every choice, off, a combination of the player's own, pad=0, failed write");
     puts("PASS layered clothing in Settings, Classic and Solo, failed write and reload");
     puts("PASS clothing filter: both controls, both bodies, copied body, separate NPC and hair filters, unavailable pieces, saved preferences and write failure");
 }

@@ -1226,6 +1226,7 @@ void status()
 void ai_tick()
 {
     ai::tick();
+    vw_tick();  // vise_wardrobe.inc
 }
 // insert_items (plugin.cpp): an imported piece of an earlier session that the game's list does not hold now - left out
 // of a put-on instead of refusing the whole set (only hashes in modmee_garment_known.txt; nothing else is ever skipped)

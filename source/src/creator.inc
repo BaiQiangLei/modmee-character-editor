@@ -57,7 +57,6 @@ double g_cc_save_at = 0;
 bool fc_pending();                                   // face_copy_ui.inc: a copied face is being previewed (Keep / Cancel)
 void fc_cancel(const char* why, bool said = false);  // face_copy_ui.inc: the preview given back
 
-constexpr uint32_t PERSCHAR_JASON = 0x072B3FF4u;  // joaat32("player_jason")
 #ifdef MODMEE_ANATOMY
 // The genitals' own controls: 8 body controls of the male lower
 // piece, each a plus and a minus DOF (Z-ROX rig.rs GEN_DOFS; credit KLVS and Z-ROX, GPL-3.0); the first is the size
@@ -174,7 +173,8 @@ std::filesystem::path cc_ctl_file(bool for_write = false)
     swprintf(d, 56, L"modmee_controls_default_%08x.txt", g_cc_who);
     if (for_write || std::filesystem::exists(g_dir / n, ec))
         return g_dir / n;
-    return std::filesystem::exists(g_dir / d, ec) ? g_dir / d : lucia;
+    // Jason's own list is inside the mod too (cc_ctl_load): Lucia's names never stand in for his.
+    return g_cc_who == PERSCHAR_JASON || std::filesystem::exists(g_dir / d, ec) ? g_dir / d : lucia;
 }
 // the size the slider starts from: Lucia's (or the look's), or the other character's own
 float cc_size_base()
@@ -292,7 +292,8 @@ void rematch();  // the ped read again (the skin match from what is worn) as at 
 // A failed rename keeps a verified snapshot for this character, never for
 // another character. A failed slot save must not appear on the Saved page.
 std::map<std::filesystem::path,modmee::Document> cc_pending_files;
-bool cc_file_blocked = false;
+bool cc_file_blocked = false;  // the profile is there and could not be read: it is never written over
+double cc_file_again = 0;      // when it is read again (only while nothing was edited)
 bool lc_unconfirmed();
 bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
 {
@@ -373,13 +374,63 @@ bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
     return false;
 }
 uint32_t g_character_revision[2]{};
+void cc_cmp(bool on);
+// An unreadable profile keeps its bytes under a second name; the edits then go into a new file. (Up to 0.41.2 nothing
+// was saved for that character any more, in this game and in every later one.)
+void cc_file_aside()
+{
+    const auto file = cc_char_file();
+    for (int n = 1; n < 100; ++n) {
+        auto to = file;
+        to += L".unreadable-" + std::to_wstring(n);
+        if (MoveFileExW(file.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH)) {
+            cc_file_blocked = false;
+            g_cc_note = "Your saved settings could not be read. That file is kept, changes are saved again.";
+            logf("creator: the profile could not be read - it is kept as %ls, the changes go into a new file", to.filename().c_str());
+            return;
+        }
+        const DWORD e = GetLastError();
+        if (e != ERROR_ALREADY_EXISTS && e != ERROR_FILE_EXISTS)
+            return;
+    }
+}
+std::filesystem::path cc_slot_file(int n);
+bool cc_ui3_on();
+// The profile was only held by another program for a while and is whole: it stays the character's. What was changed on the
+// plain body meanwhile becomes a saved character (F5), so neither is lost. False: no free place, or it cannot be written.
+bool cc_file_whole()
+{
+    std::error_code ec;
+    std::filesystem::create_directories(cc_slot_file(1).parent_path(), ec);
+    int n = 1;
+    while (n <= 40 && std::filesystem::exists(cc_slot_file(n), ec))
+        ++n;
+    if (ec || n > 40 || !cc_save_to(cc_slot_file(n), true, false))
+        return false;
+    g_cc_dirty = false;
+    cc_file_again = 0;  // cc_file_retry reads the profile in the next tick
+    g_cc_note = "Your saved settings are back. What you changed meanwhile is kept as " + std::string(cc_ui3_on() ? "Look " : "character ") + std::to_string(n) + ".";
+    logf("creator: the profile can be read again - the changes made meanwhile are kept as %ls", cc_slot_file(n).filename().c_str());
+    return true;
+}
 void cc_save()
 {
     if (lc_unconfirmed()) return;  // stay dirty until confirmation or rollback
+    cc_cmp(false);  // Compare shows the character without the edits: they come back first, or the plain ones would be saved
+    if (cc_file_blocked) {
+        // Read again first: only a file that opens and is damaged goes aside, never one that is held or whole.
+        if (FILE* f = _wfopen(cc_char_file().c_str(), L"rb")) {
+            modmee::Document now;
+            if (now.read(f, WD_N) && cc_file_whole())
+                return;
+            cc_file_aside();
+        } else if (GetLastError() == ERROR_FILE_NOT_FOUND)  // taken away meanwhile
+            cc_file_blocked = false;
+    }
     if (cc_file_blocked || !cc_save_to(cc_char_file(), false)) {
         g_cc_dirty = true;
         g_cc_save_at = g_now + 5.0;
-        g_cc_note = cc_file_blocked ? "Profile unreadable. Autosave paused. Save to a new slot." :
+        g_cc_note = cc_file_blocked ? "Another program holds your saved settings. Saving is tried again in five seconds." :
                                      "Character save failed. Retrying in five seconds.";
         logf("creator: %s",g_cc_note.c_str());
         return;
@@ -505,14 +556,15 @@ bool cc_load_from(const std::filesystem::path& file, std::string* look)
     modmee::Document document;
     const auto pending=cc_pending_files.find(file);
     const bool retry=!look && pending!=cc_pending_files.end();
-    const bool loaded=retry || document.read(_wfopen(file.c_str(), L"rb"),WD_N);
+    const bool loaded=retry || document.read(open_held(file),WD_N);
     if (!loaded && look) return false;
     if (!look) {
         // A missing file is normal on the first visit. On a failed read never
         // keep the other actor's settings and never overwrite the bad file.
         std::error_code ec;
         cc_file_blocked = !loaded && (std::filesystem::exists(file,ec) || ec);
-        if (cc_file_blocked) logf("creator: invalid profile %ls, autosave paused",file.filename().c_str());
+        cc_file_again = g_now + 1.0;
+        if (cc_file_blocked) logf("creator: profile %ls could not be read - tried again, a damaged one is kept aside at the first change",file.filename().c_str());
     }
     cc_apply_profile(retry ? pending->second : document,look);
     return loaded;
@@ -916,31 +968,47 @@ void cc_ctl_load()
 {
     g_cc_ctls.clear();
     g_cc_ctl_v2 = false;
+    const auto take = [](const char* line) {
+        unsigned id = 0;
+        float e = 0;
+        int at = 0;
+        if (!strncmp(line, "# modmee-measure 2", 18))
+            g_cc_ctl_v2 = true;  // sliders: written by the fixed measurement (cc_meas_*)
+        if (line[0] == '#' || sscanf(line, "%x %f %n", &id, &e, &at) < 2 || !at)
+            return;
+        std::string rest = trim(line + at);
+        const auto bar = rest.find('|');
+        if (bar == std::string::npos)
+            return;
+        CcCtl c;
+        c.id = id;
+        c.effect = std::fabs(e);
+        c.rev = e < 0;
+        c.group = trim(rest.substr(0, bar));
+        c.label = trim(rest.substr(bar + 1));
+        if (!c.group.empty() && !c.label.empty())
+            g_cc_ctls.push_back(c);
+    };
     if (FILE* f = _wfopen(cc_ctl_file().c_str(), L"rb")) {
         char line[320];
-        while (fgets(line, sizeof line, f) && g_cc_ctls.size() < 2000) {
-            unsigned id = 0;
-            float e = 0;
-            int at = 0;
-            if (!strncmp(line, "# modmee-measure 2", 18))
-                g_cc_ctl_v2 = true;  // sliders: written by the fixed measurement (cc_meas_*)
-            if (line[0] == '#' || sscanf(line, "%x %f %n", &id, &e, &at) < 2 || !at)
-                continue;
-            std::string rest = trim(line + at);
-            const auto bar = rest.find('|');
-            if (bar == std::string::npos)
-                continue;
-            CcCtl c;
-            c.id = id;
-            c.effect = std::fabs(e);
-            c.rev = e < 0;
-            c.group = trim(rest.substr(0, bar));
-            c.label = trim(rest.substr(bar + 1));
-            if (!c.group.empty() && !c.label.empty())
-                g_cc_ctls.push_back(c);
-        }
+        while (fgets(line, sizeof line, f) && g_cc_ctls.size() < 2000)
+            take(line);
         fclose(f);
     }
+#ifndef MODMEE_CHARACTER
+    if (g_cc_ctls.empty()) {  // the file did not come along with the mod (#109): the same list from inside it
+        g_cc_ctl_v2 = false;
+        if (g_cc_who == PERSCHAR_JASON)
+            for (const char* line : BUILTIN_CONTROLS_JASON)
+                take(line);
+        else
+            for (const char* line : BUILTIN_CONTROLS_LUCIA)
+                take(line);
+        static bool said = false;
+        if (!std::exchange(said, true))
+            logf("creator: no modmee_controls_default file beside modmee.asi - the slider list inside the mod is used (%zu sliders)", g_cc_ctls.size());
+    }
+#endif
     cc_names_apply();
     cc_groups();
 }
@@ -1558,12 +1626,43 @@ LRESULT CALLBACK cc_ty_ll(int code, WPARAM wp, LPARAM lp)
     }
     return CallNextHookEx(nullptr, code, wp, lp);
 }
+// #111: a mod that turns the mouse into camera control (JF PC Native Controls does) puts its own window procedure in front
+// of whichever window of the game's process is the active one, and answers "which mouse pointer here?" with none while the
+// game's world runs. The editor's window is such a window: the pointer was gone over the whole editor. Only when that has
+// happened, ours goes in front of theirs for that one question. Every other message still passes through theirs.
+// GUESS: read in that mod's source, not yet seen in the game (modmee.ini panel_pointer=0: as in 0.41.2).
+LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp);
+WNDPROC g_cc_behind = nullptr;  // panel thread only: whose procedure stood in front of the editor's
+LRESULT CALLBACK cc_pointer_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && g_cfg.panel_pointer) {
+        SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
+        return TRUE;
+    }
+    return CallWindowProcW(g_cc_behind, h, m, wp, lp);
+}
+void cc_pointer_check(HWND h)  // the mouse moved here: Windows has just asked for the pointer, so there must be one
+{
+    if (!g_cfg.panel_pointer || GetCursor())
+        return;
+    SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
+    const auto front = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(h, GWLP_WNDPROC));
+    if (g_cc_behind || !front || front == &cc_wndproc || front == &cc_pointer_proc)
+        return;  // nobody in front of us, or ours went there already: once per window, so two mods never take turns
+    g_cc_behind = front;
+    const LONG_PTR was = SetWindowLongPtrW(h, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&cc_pointer_proc));
+    g_cc_behind = reinterpret_cast<WNDPROC>(was);  // (exactly the one ours went in front of; none: Windows refused)
+    if (was)
+        logf("creator: another mod hid the mouse pointer over the editor - it is shown again (modmee.ini panel_pointer=0: leave it hidden)");
+}
 LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (h == g_cgw.catch_w && h)
         return cg_catch(h, m, wp, lp);
     if (h == g_cgw.marks_w && h)
         return m == WM_ERASEBKGND ? 1 : m == WM_MOUSEACTIVATE ? MA_NOACTIVATE : DefWindowProcW(h, m, wp, lp);
+    if (m == WM_MOUSEMOVE)
+        cc_pointer_check(h);
     CcWin& w = g_ccw;
     if (!w.interactive && m>=WM_MOUSEFIRST && m<=WM_MOUSELAST) return 0;
     if (w.v.import_id && !w.v.model_edit) {
@@ -1914,6 +2013,7 @@ DWORD WINAPI cc_ui_thread(void*)
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     if (!RegisterClassW(&wc))
         return 0;
+    g_cc_behind = nullptr;
     HWND wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls, L"Modmee", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, hi, nullptr);
     if (!wnd) {
         UnregisterClassW(cls, hi);
@@ -4025,6 +4125,13 @@ void cc_pick_head(int k)
         g_cc_note = "Choose a head that matches the current body's sex.";
         return;
     }
+    PersonRead read;
+    if (std::string why; !person_load(m, read, &why)) {  // (up to 0.41.2 this came out while the mix was made, and the whole look went)
+        g_cc_note = why.empty() ? "No checked record of " + g_people[k].second + " yet. Use 'Read everyone once' on Saved characters, then try again."
+                                : g_people[k].second + "'s head cannot be used: " + why + ".";
+        logf("creator: head from '%s' - no record that can be used (%s), nothing changed", g_people[k].first.c_str(), why.c_str());
+        return;
+    }
     char b[24];
     snprintf(b, sizeof b, "%016llx", (unsigned long long)m);
     if (body_preset::saved.body) { body_preset::select({}); cc_touch(); }
@@ -4836,7 +4943,7 @@ struct CcNpc {
     std::vector<Item> fresh;  // what the editor's fresh copy of their model wore before anything was put on it
     uint32_t fresh_kit = 0;   // the outfit that fresh copy wore
     uintptr_t ptr = 0;        // "Person nearby": the very person picked (0: picked from the list)
-    uint32_t worn_kit = 0;    // "Person nearby": the outfit that person wore when picked (0: from the list, or not told)
+    uint32_t worn_kit = 0;    // the outfit `worn` is from (0: a saved record from before 0.42.0, which does not tell)
     bool checked = false;  // the adult check passed already (a saved record, or the person in the world); else it is made on the copy
 } g_npc;
 // The pieces that make the body (heads, upper and lower body): the same in a and b, and b has some.
@@ -4859,10 +4966,9 @@ bool npc_same_body(const std::vector<Item>& a, const std::vector<Item>& b)
 bool npc_worn_foreign() { return g_npc.fresh.size() >= 3 && !g_npc.worn.empty() && !npc_same_body(g_npc.worn, g_npc.fresh); }
 // "Their own look" on the copy: what they wore when picked, unless that is not their own body - then their fresh copy's.
 const std::vector<Item>& npc_own() { return npc_worn_foreign() ? g_npc.fresh : g_npc.worn; }
-// The outfit those pieces belong to (0: not known - hold_outfit takes the model's first): the one the person picked in
-// the world wore; for someone from the list, or when their own look is the fresh copy's, the fresh copy's (a record
-// from the list goes onto the fresh copy while that outfit is in memory).
-uint32_t npc_own_kit() { return g_npc.ptr && g_npc.worn_kit && !npc_worn_foreign() ? g_npc.worn_kit : g_npc.fresh_kit; }
+// The outfit those pieces belong to (0: not known - hold_outfit takes the model's first): the one the person wore when
+// picked or read; when their own look is the fresh copy's, or an older record does not tell, the fresh copy's.
+uint32_t npc_own_kit() { return g_npc.worn_kit && !npc_worn_foreign() ? g_npc.worn_kit : g_npc.fresh_kit; }
 bool g_npc_browse = false;  // the list of everyone is open to pick a person of the world
 struct NpcEdit {
     std::string variant; // framed full look, independent of the per-model cache
@@ -5028,6 +5134,9 @@ struct PgSeen {
     uint64_t lo = 0, hi = 0;
     int ok = 0;  // 1 adult, -1 refused
     float own = 0;
+    std::vector<Item> face;  // their own head and eyes, as the game last gave them (pg_face, #118)
+    uint32_t kit = 0;        // the outfit of the game's these come from (0: not known)
+    int face_tries = 0;      // put-ons for a face that is gone, in a row (a helmet may hide the head for good)
     bool said = false;
     uint32_t pending = 0xFFFFFFFF;  // the look's pieces, asked of the game
     std::pair<uint64_t, uint64_t> id{};
@@ -5043,10 +5152,43 @@ struct PgSeen {
     bool wait_slot = false;      // wake once when the vacant slot is occupied again
     std::vector<double> redo;  // when the tick dressed them anew (at most 4 a minute)
     double quiet_until = 0;
+    struct Counts {
+        int tries = 0;
+        double quiet_until = 0;
+        std::vector<double> redo;
+    } open;  // the three above as they were when the scene began
     CtlHold hold;  // nopoll N2c: their body controls - written where they differ, let go when the game keeps them
 };
 std::unordered_map<uintptr_t, PgSeen> g_pg_seen;
+// A scene counts its own tries. What the game refuses over a costume (a beard under a mask) says nothing about the world
+// after it: the change must go on again there (#118).
+void pg_scene_turn(bool scene)
+{
+    static bool was = false;
+    if (scene == was)
+        return;
+    was = scene;
+    for (auto& [p, x] : g_pg_seen)
+        if (scene)
+            x.open = {x.tries, x.quiet_until, x.redo}, x.tries = 0;
+        else
+            x.tries = x.open.tries, x.quiet_until = x.open.quiet_until, x.redo = x.open.redo, x.open = {};
+}
 std::atomic<uintptr_t> g_pg_missed{0};  // a person the gate could not answer for (the tick ran): looked at at once
+// What of a change goes on in a scene (#118): the chosen person's head, hair, skin and body, and the picks that belong to
+// the body - the kinds from 31 up, which gt_native_set() keeps on Lucia and Jason in a scene too. The clothes are the
+// scene's: a costume is never replaced. A look not told apart from its clothes yet waits for the end of the scene.
+NpcEdit pg_scene_part(const NpcEdit& e)
+{
+    NpcEdit x = e;
+    x.variant.clear();
+    if (x.look_id.empty())
+        x.look_items.clear();
+    for (auto* m : {&x.wear.kinds, &x.wear.was, &x.wear.base})
+        for (int k = 0; k <= 30; ++k)
+            m->erase(k);
+    return x;
+}
 // The models with a look or a wardrobe set, for the gate's quick test inside the game's call (no lock there)
 std::atomic<uint64_t> g_pg_models[32];
 std::atomic<uint32_t> g_pg_n{0};
@@ -5150,6 +5292,17 @@ int hold_outfit(uint64_t m, uint32_t kit = 0)
     if (h.word && h.in_at == g_now)
         return 2;
     return g_now - h.asked > 8.0 ? 1 : 0;
+}
+// An outfit asked for only to try it (npc_variants.inc) is let go at once: a walk through all the outfits of a person
+// would otherwise keep each of them in memory for half a minute.
+bool hold_known(uint64_t m, uint32_t kit) { return g_holds.count({m, kit}) != 0; }
+void hold_drop(uint64_t m, uint32_t kit)
+{
+    const auto it = g_holds.find({m, kit});
+    if (it == g_holds.end())
+        return;
+    ol_word_drop(it->second.word);
+    g_holds.erase(it);
 }
 // The editor's own request for a model with its first outfit is handed over (no moment without one), or let go.
 void hold_adopt(uint64_t m, uint16_t& w, uint32_t mid, const IdOut& oid)
@@ -5279,14 +5432,14 @@ void npc_load_all()
                      why.empty() ? "their record is missing" : why.c_str());
                 e.look = 0;
             } else {
-                e.look_items = r.items, e.look_dofs = r.dofs;
+                e.look_items = r.items, e.look_dofs = r.dofs, e.kit = r.kit;
                 npc_look_split(e);
                 if (!e.split_later)
                     logf("person edit: model %016llx - the look of model %016llx: %zu of its %zu pieces go on in every outfit (the rest are its clothes)",
                          static_cast<unsigned long long>(e.model), static_cast<unsigned long long>(e.look), e.look_id.size(), e.look_items.size());
             }
         }
-        if (!e.ctl.empty() || e.size > 0 || e.look || !e.wear.empty()) {
+        if (!e.ctl.empty() || e.size > 0 || e.skin || e.look || !e.wear.empty()) {  // what pe_apply_all saves
             e.gen = ++g_npc_gen;
             g_npc_edits.push_back(e);
         }
@@ -5463,7 +5616,7 @@ bool pe_apply_all(int session)
             npc_restore_drop(e.model);
             NpcRestore r;
             r.model = e.model, r.old = old, r.own = *own, r.only = only, r.until = g_now + 180.0;
-            r.kit = own == &g_npc.fresh ? g_npc.fresh_kit : 0;
+            r.kit = own == &g_npc.fresh ? g_npc.fresh_kit : g_npc.worn_kit;
             g_npc_restore.push_back(std::move(r));
             logf("person edit: %s - %s of model %016llx in the world get their own %zu pieces back (%s)", s.label.c_str(),
                  old.empty() ? "the person picked" : only ? "the person picked and everyone who wears the old look" : "everyone who wears the old look",
@@ -5588,7 +5741,7 @@ void pe_look_pick(int i)
     }
     for (const auto& [id, v] : s.look_dofs)
         s.back.insert(id);
-    s.variant.clear(), s.kit=0, s.variant_size=0;
+    s.variant.clear(), s.kit=r.kit, s.variant_size=0;
     s.look = m, s.look_label = g_people[i].second, s.look_items = r.items, s.look_dofs = r.dofs, s.look_of.clear();
     for (const auto& [id, v] : s.look_dofs)
         s.look_of[id] = v;
@@ -5853,6 +6006,7 @@ bool wself_selected(uint32_t who, const std::vector<Item>& items)
     return read_companion(who).valid(items);
 }
 bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, uint64_t actor);
+void rest_companion(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, modmee::SettledControls& state);
 WorldSelf& wself_of(uint32_t who)
 {
     WorldSelf& w = g_wself[who == PERSCHAR_JASON ? 1 : 0];
@@ -6219,14 +6373,16 @@ bool wself_hollow_actor(uint32_t other, uintptr_t p, vise::NativeHandle h, uint6
 std::vector<Item> wself_hollow_want(uint32_t other, const std::vector<Item>& row, const std::vector<Item>* sel, bool& lookFill)
 {
     lookFill = false;
-    if (!story_body::hollow(other, row, sel)) return {};
+    // both_leads (#40): the other lead's pieces out and this one's own in their places first, then as any hollow outfit
+    const auto kept = story_body::both_leads(other, row) ? story_body::own_without_body(other, row) : row;
+    if (!story_body::hollow(other, kept, sel)) return {};
     const auto keeps = [&](const std::vector<Item>& want) {
-        return want.size() > row.size() && want.size() <= 255 && std::equal(row.begin(), row.end(), want.begin()) &&
+        return want.size() > kept.size() && want.size() <= 255 && std::equal(kept.begin(), kept.end(), want.begin()) &&
                gt_same_clothes(row, want);
     };
-    std::vector<Item> want = sel ? story_body::fill(other, row, sel, g_cfg.body_meshes, gt_preview_piece) : std::vector<Item>{};
+    std::vector<Item> want = sel ? story_body::fill(other, kept, sel, g_cfg.body_meshes, gt_preview_piece) : std::vector<Item>{};
     lookFill = !want.empty() && keeps(want) && wself_selected(other, want) && !story_body::own(other, story_body::inspect(want));
-    if (!lookFill) want = story_body::fill(other, row, nullptr, g_cfg.body_meshes, gt_preview_piece);
+    if (!lookFill) want = story_body::fill(other, kept, nullptr, g_cfg.body_meshes, gt_preview_piece);
     if (want.empty() || !keeps(want) || (!lookFill && !story_body::own(other, story_body::inspect(want)))) return {};
     return want;
 }
@@ -6237,6 +6393,7 @@ std::vector<Item> wself_hollow_want(uint32_t other, const std::vector<Item>& row
 bool wself_hollow_completes(uint32_t other, const std::vector<Item>& row)
 {
     if (story_body::g_hollow_fix <= 0) return false;
+    if (story_body::both_leads(other, row)) return false;  // #40: the mirror's whole look went on over these in 0.41.x: it still does
     const auto look = wself_look_of(other);
     bool lookFill = false;
     return !wself_hollow_want(other, row, look.empty() ? nullptr : &look, lookFill).empty();
@@ -6337,7 +6494,7 @@ bool wself_hollow(WorldHollow& hf, uint32_t other, uintptr_t p, vise::NativeHand
         hf.verify = false;
         hf.check_at = 0;
         const auto s = story_body::inspect(row);
-        const bool bare = story_body::hollow(other, row) || story_body::stripped(other, row);
+        const bool bare = story_body::hollow(other, row) || story_body::stripped(other, row) || story_body::both_leads(other, row);
         logf("hollow fix: %s actor=%llu fill %s on the outfit (%zu pieces, face=%08x head=%08x upper=%08x lower=%08x)%s", name,
              (unsigned long long)actor, bare ? "NOT verified" : "verified", row.size(), s.f.h, s.h.h, s.u.h, s.l.h,
              bare && hf.changed ? " - the outfit or the cut changed during the check: looked at again" : "");
@@ -6358,7 +6515,8 @@ bool wself_hollow(WorldHollow& hf, uint32_t other, uintptr_t p, vise::NativeHand
     hf.check_at = 0;
     const auto look = wself_look_of(other);
     const std::vector<Item>* sel = look.empty() ? nullptr : &look;
-    if (!story_body::hollow(other, row, sel) || hf.done == hf.key) return false;
+    const bool both = story_body::both_leads(other, row);  // #40: no body and pieces of both leads
+    if ((!both && !story_body::hollow(other, row, sel)) || hf.done == hf.key) return false;
     orig_record_due(other);  // level 2 only: the record this hollow actor may have come from
     if (hf.fills >= 3) {
         if (!hf.capped)
@@ -6405,9 +6563,13 @@ bool wself_hollow(WorldHollow& hf, uint32_t other, uintptr_t p, vise::NativeHand
             hf.look = lookFill;
             hf.event = g_other_dresses.last(p);
             ++hf.fills;
-            logf("hollow fix: %s actor=%llu load=%u event=%llu cut=%d hollow outfit: %s anatomy queued, kept %zu pieces, "
+            const auto kept = std::count_if(row.begin(), row.end(), [&](const Item& i) {
+                return std::find(want.begin(), want.end(), i) != want.end();
+            });
+            logf("hollow fix: %s actor=%llu load=%u event=%llu cut=%d hollow outfit%s: %s anatomy queued, kept %zu pieces, "
                  "added %zu (fill %d of 3)", name, (unsigned long long)actor, load, (unsigned long long)hf.event, int(cut),
-                 lookFill ? "the look's" : "the stock", row.size(), want.size() - row.size(), hf.fills);
+                 both ? " with pieces of both leads" : "", lookFill ? "the look's" : "the stock", size_t(kept),
+                 want.size() - size_t(kept), hf.fills);
             return true;
         }
         coll_release(c);
@@ -6432,7 +6594,8 @@ void wself_tick()
         return;
     next = g_now + 0.25;
     const uint32_t real = g_subj.on ? g_subj.real_who : g_who_played;
-    if (!g_subj.on && (!who_fresh() || shower_active(real))) return;
+    const bool resting = !g_subj.on && shower_active(real);
+    if (!g_subj.on && (!who_fresh() || (resting && !g_cfg.rest_sliders))) return;
     if (real != PERSCHAR_LUCIA && real != PERSCHAR_JASON)
         return;
     const uint32_t other = real == PERSCHAR_LUCIA ? PERSCHAR_JASON : PERSCHAR_LUCIA;
@@ -6466,6 +6629,7 @@ void wself_tick()
         uint64_t last_event = 0;
         uint64_t actor = 0;
         double sample_at = 0;
+        modmee::SettledControls rest;
     };
     static std::unordered_map<uintptr_t, Seen> seen;
     if (seen.size() > 64) {
@@ -6533,6 +6697,14 @@ void wself_tick()
             }
             if (auto it = g_editor_peds.find(p); it != g_editor_peds.end() && (it->second <= 0 || g_now < it->second)) continue;
             wself_height(sn.height,other,p,h,stand);
+            if (resting) {  // the played one sleeps or has a shower: their body sliders, nothing else (dressgate.inc rest_sliders)
+                if (m == models.front()) {
+                    g_wself_peds.insert(p);
+                    rest_companion(other, p, h, cut, sn.rest);
+                }
+                continue;
+            }
+            sn.rest = {};
             // #40: follow each handle independently, including the alternate story model.
             // An equipped list and visibility flags are not proof that the meshes rendered.
             const auto observed = g_other_dresses.last(p);
@@ -6544,13 +6716,32 @@ void wself_tick()
                 char parts[5];
                 const char* incoming = sn.last_cut < 0 || observed == sn.last_event ? "unknown" :
                     g_world_incoming.parts(observed,other,sn.load,parts);
+                // No head, torso or legs and still not hollow: why, and below which pieces it has (#40's log had neither).
+                const char* no = body.h.h || body.u.h || body.l.h ? nullptr : story_body::hollow_no(other,row);
                 logf("world copy check: %08x model %016llx actor=%llu role=unplayed-%s load=%u event=%llu cut=%d "
                      "new=%d incoming_FHUL=%s %s "
-                     "visible=%d alpha=%d equipped=%zu face=%08x head=%08x upper=%08x lower=%08x stripped=%d hollow=%d",
+                     "visible=%d alpha=%d equipped=%zu face=%08x head=%08x upper=%08x lower=%08x stripped=%d hollow=%d%s%s",
                      other, (unsigned long long)m, (unsigned long long)sn.actor, m==models.front() ? "primary" : "alternate",
                      sn.load, (unsigned long long)observed, int(cut), int(sn.last_cut < 0), incoming, edge ? "edge" : "readback",
                      cc_q(0x805BFB3500369134ULL,h), story_alpha(h), row.size(), body.f.h, body.h.h,
-                     body.u.h, body.l.h, int(story_body::stripped(other,row)), int(story_body::hollow(other,row)));
+                     body.u.h, body.l.h, int(story_body::stripped(other,row)), int(story_body::hollow(other,row)),
+                     no ? " why=" : "", no ? no : "");
+                if (no && row.size() >= 8) {  // each different list once, at most 6 in one game start
+                    static std::vector<uint64_t> told;
+                    uint64_t k = 1469598103934665603ull;
+                    std::string list;
+                    for (const auto& i : row) {
+                        char b[24];
+                        snprintf(b, sizeof b, " %08x:%08x", i.h, i.v);
+                        list += b;
+                        k = (k ^ ((uint64_t(i.h) << 32) | i.v)) * 1099511628211ull;
+                    }
+                    if (told.size() < 6 && std::find(told.begin(), told.end(), k) == told.end()) {
+                        told.push_back(k);
+                        logf("world copy check: %08x actor=%llu has these pieces:%s", other, (unsigned long long)sn.actor,
+                             list.c_str());
+                    }
+                }
                 sn.last_cut = int(cut);
                 sn.last_event = observed;
                 sn.sample_at = edge ? g_now + 1.5 : 0;
@@ -6751,6 +6942,7 @@ void wself_tick()
                      reinterpret_cast<void*>(p), static_cast<unsigned long long>(m), wrote, sn.height.target ? sn.height.target : stand, stand);
             }
         }
+    if (resting) return;  // what was pending goes on when the shower or sleep is over
     // A missing or excluded actor cannot resume a pending completion.
     for (auto& [ptr,s]:seen) {
         if (coll_valid(s.hf.pending) && s.hf.visited!=g_now) s.hf.release();  // hollow_fix (b): same for a fill
@@ -6960,12 +7152,115 @@ struct NpcPoolIndex {
         return out;
     }
 };
+// A person's own head and eyes (#118: a beard chosen for a man of the world, and only his eyes and hair are left). With a
+// wardrobe set alone the list they get is what they wear at that moment plus the set. Read while the game is still
+// bringing a piece in, or after it let one go, they have no head - and once that list is on, it is all they have. So the
+// head and eyes the game gave them are remembered, and a list without them is completed instead of put on as it is.
+std::vector<Item> pg_face(const std::vector<Item>& list)
+{
+    std::vector<Item> out;
+    for (const auto& i : list)
+        if (const uint32_t sl = story_body::model_slot(i.h); sl == story_body::head || sl == story_body::face)
+            out.push_back(i);
+    return out;
+}
+// What of it a list lacks: the place is empty. Another head there is the game's own choice and stays.
+std::vector<Item> pg_face_lost(const NpcEdit& e, const PgSeen& sn, const std::vector<Item>& list)
+{
+    std::vector<Item> out;
+    if (!g_cfg.npc_own_face || !e.look_items.empty() || !e.variant.empty() || list.empty())
+        return out;
+    for (const auto& i : sn.face) {
+        const uint32_t sl = story_body::model_slot(i.h);
+        if (std::none_of(list.begin(), list.end(), [&](const Item& x) { return story_body::model_slot(x.h) == sl; }))
+            out.push_back(i);
+    }
+    return out;
+}
+// The list the tick puts on them.
+std::vector<Item> pg_list(const NpcEdit& e, const PgSeen& sn, const std::vector<Item>& worn)
+{
+    auto want = pg_want(e, worn, nullptr);
+    const auto lost = pg_face_lost(e, sn, want);
+    want.insert(want.begin(), lost.begin(), lost.end());
+    return want;
+}
+// GUESS (npc_own_face, #118): that it is this which takes the face is likely, not proven. The game gives a person's own
+// pieces only while the outfit they belong to is in memory (OutfitHold above; a player's log shows a look going that
+// way). With our list on them they do not wear that outfit any more, and when nobody near does, it goes. So it is kept
+// for the people who wear a wardrobe set, eight outfits at most.
+void pg_hold_own(const NpcEdit& e, const PgSeen& sn, std::vector<std::pair<uint64_t, uint32_t>>& held)
+{
+    if (!g_cfg.npc_own_face || !sn.kit || sn.ok <= 0 || e.look || !e.variant.empty() || e.wear.empty() || held.size() >= 8)
+        return;
+    const std::pair<uint64_t, uint32_t> own{e.model, sn.kit};
+    // Each stays for 30 s after its last use: where many come and go, no new one is asked for from sixteen on.
+    if (std::find(held.begin(), held.end(), own) == held.end() && (hold_known(e.model, sn.kit) || g_holds.size() < 16))
+        held.push_back(own), hold_outfit(e.model, sn.kit);
+}
+// Does a person show something else than their change asks for, and is it worth another try? Where the body cannot say
+// that the change is on for good (a whole look, a wardrobe set: the game may hide a piece of it), it is tried 6 times in
+// a row at most. A change that is on starts the count anew: until 0.41.2 the tries were counted over the person's whole
+// life, so after the sixth scene, mission or change of clothes the change never came back (#118).
+bool pg_off(const NpcEdit& e, PgSeen& sn, const std::vector<Item>& worn)
+{
+    if (worn.empty())
+        return false;
+    if (!e.variant.empty() && e.wear.empty())
+        return !variants::Look::same_items(worn, e.variant_outfit);
+    bool on = wd_satisfied(worn, e.wear, false, false, false), gone = !on;
+    if (!e.look_items.empty() && !e.look_id.empty()) {
+        // the look is gone when most of its own pieces are, or pieces of a body's own that are not the
+        // look's show (their own head, skin, hair)
+        int have = 0, theirs = 0;
+        for (const auto& l : e.look_id)
+            have += contains(worn, l.h) ? 1 : 0;
+        auto in_set = [&](uint32_t x) {
+            for (const auto& [k, v] : e.wear.kinds)
+                if (wd_item_in(v, x))
+                    return true;
+            return false;
+        };
+        for (const auto& w : worn)
+            theirs += pg_cls(w.h) == 2 && !contains(e.look_id, w.h) && !g_stuck.count(w.h) && !in_set(w.h) ? 1 : 0;
+        const bool meshes = story_body::retains_listed_meshes(e.look_items, worn);
+        gone = gone || have * 2 < static_cast<int>(e.look_id.size()) || theirs >= 3;
+        on = !gone && meshes;
+        gone = gone || (sn.tries < 3 && !meshes);
+    } else {
+        if (!e.look_items.empty())
+            on = on && converged(worn, pg_want(e, worn, nullptr));  // the whole look
+        gone = !on && sn.tries < 6;
+    }
+    if (on)
+        sn.tries = 0;
+    if (pg_face_lost(e, sn, worn).empty())
+        sn.face_tries = 0;
+    else if (on)  // the change is on, their own face is gone: put back, twice at most
+        gone = sn.face_tries < 2;
+    return gone;
+}
+// A person saved in somebody's look wears that somebody's pieces: these too are the game's to give only while their
+// owner is in memory. 0: one is still on its way (as hold_outfit).
+uint64_t outfit_owner(uint32_t h);
+int npc_hold_owners(const NpcEdit& e)
+{
+    int in = 2;
+    uint64_t last = 0;
+    for (const auto& i : e.look_items)
+        if (const uint64_t m = outfit_owner(i.h); m && m != last && m != e.look)
+            in = std::min(in, hold_outfit(last = m));
+    return in;
+}
 void npc_world_tick()
 {
     // The periodic path also applies streamed NPC edits and restores.
     // Let normal handle, load, time, live outfit and completeness checks
     // revalidate pending requests after the game gives control back.
-    if (g_game_cut || g_load_now || g_load_screen || story_saving()) return;
+    // In a scene (0.39.0-rc.3 to 0.41.2 waited for its end, #118) only what belongs to the body goes on: pg_scene_part.
+    const bool scene = g_game_cut;
+    pg_scene_turn(scene);
+    if ((scene && !g_cfg.npc_scenes) || g_load_now || g_load_screen || story_saving()) return;
     if (!g_npc_loaded)
         npc_load_all();
     pg_models_sync();
@@ -6991,7 +7286,7 @@ void npc_world_tick()
     if (!me.valid())
         return;
     const uintptr_t doll = cc_doll_ptr(), mine = real_player_ptr();
-    if (!g_npc_restore.empty())
+    if (!g_npc_restore.empty() && !scene)  // their own outfit back: never over a scene's costume
         npc_restore_tick(me, doll, mine);
     if (static double leave_at = 0; g_doll_leaving) {  // the slot is free for a real person again soon after
         if (leave_at <= 0)
@@ -7024,15 +7319,20 @@ void npc_world_tick()
         if (x.defer) x.dress_pending = true, x.defer = false;
         x.wait_slot = x.dress_pending && x.ok > 0 && !gt_ped_live(sp);
     }
-    for (const NpcEdit& e : g_npc_edits) {
-        if (model_child(e.model))
+    std::vector<std::pair<uint64_t, uint32_t>> own_held;
+    for (const NpcEdit& saved : g_npc_edits) {
+        if (model_child(saved.model))
             continue;
+        const NpcEdit part = scene ? pg_scene_part(saved) : NpcEdit{};
+        const NpcEdit& e = scene ? part : saved;
         const auto peds = index.find(e.model, me);
         if (e.look && !peds.empty() && g_now - keep[e.look] > 2.0) {
             request_model(e.look);
             keep[e.look] = g_now;
         }
-        const int hs = e.look && !peds.empty() ? hold_outfit(e.look,e.kit) : 2;  // the look's person with their outfit, in memory while they are about
+        int hs = e.look && !peds.empty() ? hold_outfit(e.look,e.kit) : 2;  // the look's person with their outfit, in memory while they are about
+        if (!e.variant.empty() && !peds.empty())
+            hs = std::min(hs, npc_hold_owners(e));
         const int hw = !peds.empty() && !e.wear.empty() ? wd_hold_set(e.wear) : 2;  // and the owners of people's own pieces in their set
         const bool dress = !e.look_items.empty() || !e.wear.empty();
         for (const auto& [p, h] : peds) {
@@ -7073,14 +7373,17 @@ void npc_world_tick()
                         sd.first = 0, sd.second = g_now;
                     }
                 }
+                if (sn.ok > 0)
+                    sn.face = pg_face(worn), sn.kit = equipped_outfit(h);
                 float pm[16];
                 if (sn.ok > 0 && safe_read(p + 0x40, pm, sizeof pm) && std::isfinite(pm[7]) && std::fabs(pm[7]) < 0.3f)
                     sn.own = 1.f + pm[7];
             }
             if (sn.ok <= 0)
                 continue;
+            pg_hold_own(e, sn, own_held);
             if (sn.look != e.look || sn.gen != e.gen) {  // a new Save (a look, their own again, the wardrobe): asked anew
-                sn.look = e.look, sn.gen = e.gen, sn.tries = 0, sn.next = 0, sn.put = false, sn.redo.clear(), sn.quiet_until = 0;
+                sn.look = e.look, sn.gen = e.gen, sn.tries = 0, sn.next = 0, sn.put = false, sn.redo.clear(), sn.quiet_until = 0, sn.open = {};
                 sn.hold = CtlHold{};  // nopoll: a new Save - every control is asked again (what was let go included)
                 if (coll_valid(sn.pending))
                     coll_release(sn.pending);
@@ -7146,31 +7449,10 @@ void npc_world_tick()
                                     logf("person edit: model %016llx - the look of model %016llx: %zu of its %zu pieces go on in every outfit (the rest are its clothes)",
                                          static_cast<unsigned long long>(x.model), static_cast<unsigned long long>(x.look), x.look_id.size(), x.look_items.size());
                             }
-                    bool off = false;
-                    if (worn.empty()) {
-                    } else if (!e.variant.empty() && e.wear.empty()) {
-                        off=!variants::Look::same_items(worn,e.variant_outfit);
-                    } else if (!e.look_items.empty() && !e.look_id.empty()) {
-                        // the look is gone when most of its own pieces are, or pieces of a body's own that are not the
-                        // look's show (their own head, skin, hair)
-                        int have = 0, theirs = 0;
-                        for (const auto& l : e.look_id)
-                            have += contains(worn, l.h) ? 1 : 0;
-                        auto in_set = [&](uint32_t x) {
-                            for (const auto& [k, v] : e.wear.kinds)
-                                if (wd_item_in(v, x))
-                                    return true;
-                            return false;
-                        };
-                        for (const auto& w : worn)
-                            theirs += pg_cls(w.h) == 2 && !contains(e.look_id, w.h) && !g_stuck.count(w.h) && !in_set(w.h) ? 1 : 0;
-                        off = have * 2 < static_cast<int>(e.look_id.size()) || theirs >= 3 ||
-                              (sn.tries < 3 && !story_body::retains_listed_meshes(e.look_items,worn));
-                        off = off || !wd_satisfied(worn, e.wear, false, false, false);
-                    } else if (!e.look_items.empty())
-                        off = !(converged(worn, pg_want(e, worn, nullptr)) && wd_satisfied(worn, e.wear, false, false, false)) && sn.tries < 6;  // whole look: as before
-                    else
-                        off = !wd_satisfied(worn, e.wear, false, false, false) && sn.tries < 6;
+                    const bool off = pg_off(e, sn, worn);
+                    const auto lost = pg_face_lost(e, sn, worn);
+                    if (auto f = pg_face(worn); lost.empty() && e.look_items.empty() && f.size() >= sn.face.size())
+                        sn.face = std::move(f);
                     if (!worn.empty() && !off) {
                         if (!sn.put)
                             sn.put = true, sn.dofs_until = g_now + 3.0, sn.hold = CtlHold{};  // wears it already: its body controls once more
@@ -7184,8 +7466,13 @@ void npc_world_tick()
                         } else if (int unk = 0; (void)pg_want(e, worn, &unk), unk > 0 && !pg_learn(h, worn)) {
                             sn.next = g_now + 1.0;  // not known yet which of their pieces are clothes, and not readable now: in a second
                         } else if (const uint32_t c = coll_new(); coll_valid(c)) {
-                            const auto want = pg_want(e, worn, nullptr);
+                            const auto want = pg_list(e, sn, worn);
                             ++sn.tries;
+                            if (!lost.empty())
+                                logf("person edit: a person of model %016llx shows no %s of their own (outfit %08x) - %08x goes on again with their set (try %d)",
+                                     static_cast<unsigned long long>(e.model), story_body::model_slot(lost.front().h) == story_body::head ? "head" : "eyes", sn.kit, lost.front().h, ++sn.face_tries);
+                            else if (const uint32_t kit = equipped_outfit(h))
+                                sn.kit = kit;  // the game had dressed them anew
                             int bad = 0;
                             std::string ref;
                             std::vector<uint32_t> bad_h;
@@ -7266,7 +7553,7 @@ bool npc_pick_named(const std::string& part)
             return false;
         }
         g_npc = CcNpc{};
-        g_npc.model = m, g_npc.who = npc_who(m), g_npc.worn = r.items, g_npc.label = pr.second, g_npc.checked = true;
+        g_npc.model = m, g_npc.who = npc_who(m), g_npc.worn = r.items, g_npc.worn_kit = r.kit, g_npc.label = pr.second, g_npc.checked = true;
         logf("person edit: %s from the list, model %016llx, %zu pieces - into the editor as %08x", g_npc.label.c_str(), static_cast<unsigned long long>(m), r.items.size(), g_npc.who);
         return true;
     }
@@ -7294,7 +7581,7 @@ bool npc_pick_index(int i)
     g_npc = CcNpc{};
     g_npc.model = m, g_npc.who = npc_who(m), g_npc.label = g_people[i].second, g_npc.checked = known;
     if (known)
-        g_npc.worn = r.items;
+        g_npc.worn = r.items, g_npc.worn_kit = r.kit;
     logf("person edit: %s from the list, model %016llx (%s) - into the editor as %08x", g_npc.label.c_str(), static_cast<unsigned long long>(m),
          known ? "their saved record passed the adult check" : "never read: the adult check is made on the copy", g_npc.who);
     return true;
@@ -8082,14 +8369,19 @@ void cc_doll_tick()
         const uint64_t model = d.made_of();
         const bool variant=d.model && g_npc.variant && d.model==g_npc.model;
         const uint32_t kit=variant?g_npc.worn_kit:0;
-        if (variant && (!variants::ui.loading() || !variants::available() ||
-            (kit && hold_outfit(model,kit)!=2))) {
-            if (!variants::ui.loading() || g_now-d.at>10.0) d.want=false,d.st=CcDoll::Off;
+        if (variant && (!variants::ui.loading() || !variants::available() || !variants::outfit_ready(model,kit))) {
+            if (!variants::ui.loading() || g_now-d.at>10.0) {
+                variants::fail("The game did not load this outfit. Wait a moment, then try again.");
+                logf("stand-in: model %016llx in outfit %08x did not come into memory in 10 s", (unsigned long long)model, kit);
+                d.want=false,d.st=CcDoll::Off;
+            }
             return;
         }
         const bool attempt=prog_frequent() || g_now-d.at>2.0;
         const std::string why=attempt?spawn_ped(model,pos,0.f,d.task,kit):std::string("waiting for a busy script");
         if (variant && attempt && !why.empty() && !why.starts_with("no ped task token")) {
+            variants::fail("The game could not make a copy of this person here. Try again in free roam.");
+            logf("stand-in: no copy of model %016llx in outfit %08x (%s)", (unsigned long long)model, kit, why.c_str());
             d.want=false;
             d.st=CcDoll::Off;
             return;
@@ -8110,6 +8402,7 @@ void cc_doll_tick()
             return;
         if (r < 0 || !exists(h)) {
             logf("stand-in: the copy was refused or timed out (answer %d, handle %llx %llx)", r, (unsigned long long)h.lo, (unsigned long long)h.hi);
+            variants::ui.why = "The game refused the copy of this person. Try again in free roam.";
             if (g_cc.open && !g_subj.on && !g_pe.on)
                 g_cc_note = g_cc_who == PERSCHAR_JASON ? "Preview unavailable. You are editing Jason directly." :
                             g_cc_who == PERSCHAR_LUCIA ? "Preview unavailable. You are editing Lucia directly." :
@@ -8136,6 +8429,8 @@ void cc_doll_tick()
             auto result=variants::ui.loading()?variants::prepare(d):variants::Result::Failed;
             if (result==variants::Result::Waiting) return;
             if (result==variants::Result::Failed) {
+                logf("person edit: %s (model %016llx, outfit %08x) is not loaded - %s", g_npc.label.c_str(), (unsigned long long)d.model, g_npc.worn_kit,
+                     variants::ui.why.empty() ? "closed" : variants::ui.why.c_str());
                 if (coll_valid(d.coll)) coll_release(d.coll);
                 auto h=d.h;
                 auto p=ped_ptr_by_handle(h);
@@ -8686,6 +8981,9 @@ void pe_tick()
         logf("person edit: %s - %zu of their own body controls read on the copy, their own size %.3f", s.label.c_str(), s.base.size(), s.own);
     }
     if (!s.variant.empty() && s.kit) hold_outfit(s.model,s.kit);
+    if (!s.variant.empty())
+        for (const auto& o : variants::ui.find.held)
+            hold_outfit(o.model,o.kit);
     if (!s.variant.empty() && !s.size && s.variant_size>=CC_MIN_SIZE && s.variant_size<=CC_MAX_SIZE &&
         s.variant_size>s.own+0.002f) s.size=s.variant_size;
     const uintptr_t st = store_of(p);
@@ -9510,6 +9808,7 @@ std::vector<std::string> su_chips_of(const CcRow& r)
 }
 constexpr int SU_CLOTHES_FILTER = 6;
 constexpr int SU_CLOTHING_LAYERS = 7;
+constexpr int SU_PAD_OPEN = 8;
 void wd_layer_mode(int mode);
 void wd_clothes_filter_press(int chip);
 struct SuSet {
@@ -9518,6 +9817,23 @@ struct SuSet {
     std::vector<int> rows;
     std::vector<std::string> chips;
 };
+// #98: the controller buttons that open and close the editor (modmee.ini pad_open). A combination of the player's own from
+// the file stands beside the offered ones, for as long as this copy of the mod runs.
+constexpr const char* SU_PAD_BUTTONS[] = {"RB+RIGHT", "LB+RIGHT", "L3+R3", "off"};
+constexpr int SU_PAD_OFF = 3;
+std::string g_su_pad_own;
+int su_pad_now()
+{
+    uint32_t last = 0, l = 0;
+    const uint32_t c = g_cfg.pad ? cc_pad_combo(g_cfg.pad_open, &last) : 0;
+    if (!c)
+        return SU_PAD_OFF;
+    for (int k = 0; k < SU_PAD_OFF; ++k)
+        if (cc_pad_combo(SU_PAD_BUTTONS[k], &l) == c && l == last)
+            return k;
+    g_su_pad_own = g_cfg.pad_open;
+    return SU_PAD_OFF + 1;
+}
 std::vector<SuSet> su_settings()
 {
     std::vector<SuSet> out;
@@ -9540,6 +9856,12 @@ std::vector<SuSet> su_settings()
     out.push_back({"Pictures", "Local item pictures",
                    "Use Build pictures in the installer with the game closed. Saved images stay on this PC.",
                    1, {3}, {"Off", "On"}});
+    su_pad_now();  // (a combination of the player's own gets its choice)
+    out.push_back({"Controller", "Open with a controller",
+                   "The buttons that open and close the editor: hold the first, then press the second. Off if another mod needs them.",
+                   2, {SU_PAD_OPEN}, {"RB + Right", "LB + Right", "L3 + R3", "Off"}});
+    if (!g_su_pad_own.empty())
+        out.back().chips.push_back(g_su_pad_own);
     // The editor's own text. A pack is plugins/modmee_language.<code>.tsv (see ui_lang_*); the row is
     // left out while English is the only choice, but the button below is always there to look again.
     if (g_ui_language.packs.size() > 1) {
@@ -9564,6 +9886,7 @@ int su_setting_now(const SuSet& s)
     if (i == 4) return g_ui_language.index_of(g_ui_language.code);
     if (i == SU_CLOTHES_FILTER) return g_wd_wear_any ? 1 : 0;
     if (i == SU_CLOTHING_LAYERS) return g_stack_clothes ? 1 : 0;
+    if (i == SU_PAD_OPEN) return su_pad_now();
     if (i == 3) return g_cfg.stock_cards ? 1 : 0;
     return (i == 0 ? g_cfg.enabled : i == 1 ? g_cfg.custom_looks : un_manual_on()) ? 1 : 0;
 }
@@ -9574,6 +9897,7 @@ void su_settings_rows(CcView& v)
     cc_row(v,4,"worldsmith by worldsmithh");
     cc_row(v,4,"Thanks to the WorldSmith contributors");
     cc_row(v,4,"Research by KLVS and Z-ROX");
+    cc_row(v,4,"Importers build on VicePeds by FrosttysBots (MIT)");
 #ifdef MODMEE_LOCAL_GARMENTS
     cc_row(v,4,"Custom clothing inspired by Vice City Studio by DVS-code (GPL-3.0)");
 #endif
@@ -9612,6 +9936,20 @@ void su_setting_press(int idx, int chip)
     }
     if (i == SU_CLOTHES_FILTER) {
         wd_clothes_filter_press(pick);
+        return;
+    }
+    if (i == SU_PAD_OPEN) {
+        const std::string want = pick > SU_PAD_OFF ? g_su_pad_own : SU_PAD_BUTTONS[pick];
+        ini_set("pad_open", want);
+        if (pick != SU_PAD_OFF && !g_cfg.pad)
+            ini_set("pad", "1");  // the controller was off altogether
+        load_cfg(true);
+        if (su_pad_now() != pick) {
+            g_cc_note = "Could not save the controller setting.";
+            return;
+        }
+        g_cc_note = pick == SU_PAD_OFF ? "Controller shortcut off. " + g_cfg.editor_key + " opens the editor." : s.chips[pick] + " opens and closes the editor.";
+        logf("creator: setting '%s' -> %s", s.label.c_str(), want.c_str());
         return;
     }
     if (i == 4) {  // the editor's own text: a pack next to the plugin, or the built-in English
@@ -10769,6 +11107,7 @@ void lc_put(uint64_t model, const std::string& name, const std::vector<Item>* ou
         return;
     }
     WearSet& w = wd_cur();
+    const WearSet before = w;
     int none = 0;
     for (int pg : SU_OUTFIT_PAGES)
         for (int k : WD_PAGES[pg].kinds) {
@@ -10783,6 +11122,7 @@ void lc_put(uint64_t model, const std::string& name, const std::vector<Item>* ou
                 ++none;
             }
         }
+    wd_drop_stand_in(w, before, picks);
     std::string note = name + "'s clothes too: " + std::to_string(n) + (n == 1 ? " piece" : " pieces");
     if (nskip)
         note += ", " + std::to_string(nskip) + " not in the wardrobe (left as it was)";
@@ -11844,7 +12184,7 @@ void cc_build(CcView& v)
     v.sel = g_cc.sel;
     if (material_rgb::garmentActive()) v.dye_session = clothing_rgb::session;
     v.note = cc_file_blocked ? (g_cc.page==P_SAVED && !g_cc_note.empty() ?
-        "Autosave paused. "+g_cc_note : "Profile unreadable. Autosave paused. Save to a new slot.") : g_cc_note;
+        g_cc_note : "Your saved settings cannot be read right now. Trying again. The file is not changed.") : g_cc_note;
     v.open = g_cc.open;
     v.grab = CC_GRAB && !g_pe.on && !(g_subj.on && g_subj.cross) ? (g_cg_on ? 1 : 0) : -1;  // the dots move the played character's sliders: never on a person
     v.can_undo = !g_pe.on && !g_cc_undo.empty();
@@ -12577,7 +12917,7 @@ void cc_publish()
         note_seen = g_cc_note;
     }
     v.note = cc_file_blocked ? (g_cc.page==P_SAVED && !g_cc_note.empty() ?
-        "Autosave paused. "+g_cc_note : "Profile unreadable. Autosave paused. Save to a new slot.") : g_cc_note;
+        g_cc_note : "Your saved settings cannot be read right now. Trying again. The file is not changed.") : g_cc_note;
     tb_fill(v);  // ui2: the pictures' keys and states, the bake's curtain
     for (auto& r : v.rows)  // a reset waiting for its second press says so
         if (r.kind == 0 && su_conf_pending(r))
@@ -12969,6 +13309,7 @@ void cc_toggle()
     g_cc.open = !g_cc.open;
     cc_menu_controls();  // claim the opening frame and release the trainer page on close
     if (g_cc.open) {
+        ++g_shape_starts;  // slider_return: what the game has taken of the body is asked for once more
         g_cc_note.clear();  // shop-ui: a note from the last visit (or from the world while it was closed) is old news
         ol_stop_replay();  // report the selection and release a pending automatic request before F5 reads it
         g_npc_browse = false;  // it always opens on the one you play
@@ -13601,7 +13942,7 @@ void cc_press(const CcRow& r, int chip)
             g_cc_undo.erase(g_cc_undo.begin());
         g_cc_redo.clear();
         g_cc_undo_key = 0;
-        if(fitsTry)g_cc_undo.back().what="GTAFits outfit";
+        if(fitsTry)g_cc_undo.back().what=r.sub.empty()?"GTAFits outfit":r.sub;
         if (cmw)
             g_cc_undo.back().what = cpy_undo_what;  // copy modes: "Alicia's clothes" (the Undo / Redo note names it)
         if (otile) {  // ui3: tried on (this step); KEEP / again keeps it, Esc / B goes back
@@ -13646,6 +13987,7 @@ void cc_press_do(const CcRow& r, int chip)
 #ifdef MODMEE_LOCAL_GARMENTS
     if(g_cc.page==P_WD-3 && !g_pe.on && !g_wear_cross && gf::press(r,chip))return;
     if((g_cc.page==P_WD-3||g_cc.page==P_MODELS) && !g_pe.on && !g_wear_cross && gs_press(r,chip))return;
+    if(g_cc.page==P_WD-3 && !g_pe.on && !g_wear_cross && vw_press(r,chip))return;  // vise_wardrobe.inc
     if(g_cc.page==P_WD-3 && !g_pe.on && !g_wear_cross && iu_press(r,chip))return;
 #endif
     tb_on_press(r.act);  // ui2 B2: a click or Enter on a row pauses the pictures (they go on after g_tbt.resume s); the rack's go on under a page change
@@ -14590,14 +14932,14 @@ void cc_who_sync()
         lc_cancel();
         fc_cancel("another character");  // Copy face: a preview is given back before that character's file is written
         su_prev_back("another character");  // shop-ui: a try-on is given back to the set it was made on, before that set goes
-        if (g_cc_dirty)
-            cc_save();  // still to the file of the one played before
         // No reads or writes using the previous character's slider base
         // between this settings change and the next full shape pass.
         static const std::vector<std::pair<uint32_t, float>> empty_base;
         g_shape_base = &empty_base;
         g_shape_hold = 0;
-        cc_cmp(false);
+        cc_cmp(false);  // before the save: while Compare is held, the edits are put away
+        if (g_cc_dirty)
+            cc_save();  // still to the file of the one played before
         g_cc_undo.clear();
         g_cc_redo.clear();
         g_cc_slots_at = -1e9;
@@ -14605,9 +14947,33 @@ void cc_who_sync()
         cc_load();
         cc_ctl_load();
         g_cc_retry_all = true;
+        ++g_shape_starts;  // slider_return
         g_cc_note = "Another character: this one has their own settings.";
         logf("creator: character %08x is played now - their own file %ls", g_cc_who, cc_char_file().filename().c_str());
     }
+}
+// The profile could not be read when this character came up, and nothing waits to be saved: once it can be read it goes on.
+void cc_file_retry()
+{
+    cc_file_again = g_now + 1.0;  // held: asked for again every second, which costs nothing
+    const auto file = cc_char_file();
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec) || ec) {
+        FILE* f = _wfopen(file.c_str(), L"rb");
+        if (!f)
+            return;
+        cc_file_again = g_now + 5.0;  // damaged
+        modmee::Document now;
+        if (!now.read(f, WD_N))
+            return;
+    }
+    g_cc_undo.clear();  // steps on the plain body: an Undo would write that over the profile
+    g_cc_redo.clear();
+    g_cc_slots_at = -1e9;
+    cc_load();
+    cc_ctl_load();
+    g_cc_retry_all = true;
+    logf("creator: the profile %ls can be read again", file.filename().c_str());
 }
 // ---- SMOOTH (a), owner 12-11 13:55: "stop the glitching hair and clothes ... when you leave the editor" --------------
 // Until now the played one was shown in the pass the editor closed, and what the close puts on him (the changed set, a
@@ -14855,9 +15221,14 @@ void cc_tick()
         const facecopy::Face& face = g_wear.face;
         const bool face_on = from == -1 && !g_pe.on && face.on() && wd_face_ready(face);
         uint64_t model = face_on ? face.model : g_full_model;
-        if (!face_on && look == -1 && !model)
+        if (!face_on && look == -1 && !model) {
+            // Their own story body and head: whoever else has that model is a copy the game makes of them - the item
+            // wheel's and the backpack's picture, a cutscene's body - and the same face belongs on it. Until 0.41.2 the
+            // copy counted as somebody else, so the face sliders went off for as long as the wheel was open.
+            if (story_model(g_subj.on ? g_subj.who : g_who_played, player_ptr()))
+                return false;
             model = sk_model_of(player_ptr());
-        else if (!face_on && look >= 0) {
+        } else if (!face_on && look >= 0) {
             const auto& models = cc_people_hashes();
             if (static_cast<size_t>(look) < models.size()) model = models[look];
         }
@@ -14910,7 +15281,9 @@ void cc_tick()
     }
 #endif
     tk_lap("body and fit");
-    if (g_cc_dirty && !cc_file_blocked && !lc_unconfirmed() && g_now >= g_cc_save_at && !g_cc.cmp && !fc_pending())  // (a face previewed: saved once kept or cancelled)
+    if (cc_file_blocked && !g_cc_dirty && g_now >= cc_file_again && !lc_unconfirmed() && !g_cc.cmp && !fc_pending())
+        cc_file_retry();
+    if (g_cc_dirty && !lc_unconfirmed() && g_now >= g_cc_save_at && !g_cc.cmp && !fc_pending())  // (a face previewed: saved once kept or cancelled)
         cc_save();
     static CcKey kup, kdn, kl, kr, kent, kdel, kesc, kpu, kpd, khome, ktab;
     // (owner 12-11) the editor reads its own key in every build: nothing else reacts to F5

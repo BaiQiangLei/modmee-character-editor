@@ -1079,6 +1079,7 @@ void wd_build(CcView& v, int page)
             return;
         }
         if(page==3) cc_row(v,0,"GTAFits",gf::Open,0,"Browse outfits");
+        if(page==3 && furrvi::files(g_dir).there) cc_row(v,0,furrvi::files(g_dir).studio?"FurrVI Studio":"VicePeds characters",gf::Open,1,furrvi::files(g_dir).studio?"Saved looks and projects":"Import them");
         iu_rows(v,page);
         ai_rows(v,page,kinds);
     }
@@ -1359,6 +1360,24 @@ bool wd_split_one_piece(WearSet& w, int k, Item pick)
         }
     }
     return false;
+}
+// That half from the default outfit stands in for one the person or look put on does not have. When theirs (`picks`, by kind)
+// does bring a piece for it, the stand-in is not part of what was put on, also where the two could be worn as separate
+// layers: its kind and notes go back to what they were before.
+template <class Picks>
+void wd_drop_stand_in(WearSet& w, const WearSet& before, const Picks& picks)
+{
+    for (int k : {0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14}) {
+        const bool theirs = std::any_of(picks.begin(), picks.end(), [&](const auto& p) { return wd_top_bottom(p.first) && (p.first >= 10) == (k >= 10); });
+        if (!theirs || picks.count(k) || !w.has(k) || w.kinds.at(k).empty() || (before.has(k) && !before.kinds.at(k).empty())) continue;
+        const auto back = [&](auto& to, const auto& from) {
+            if (const auto it = from.find(k); it != from.end()) to[k] = it->second;
+            else to.erase(k);
+        };
+        back(w.kinds, before.kinds);
+        back(w.was, before.was);
+        back(w.base, before.base);
+    }
 }
 // Resolve explicit choices while the most recent pick is known.
 // Keep empty rows so the look cannot add displaced pieces back.
@@ -1734,7 +1753,7 @@ int wd_hold_look(uint32_t who)
 {
     if (who != PERSCHAR_JASON || !ol_on() || g_ol.who != who || !g_ol.model)
         return 2;
-    return hold_outfit(g_ol.model);
+    return hold_outfit(g_ol.model, g_ol.kit);  // (the outfit their pieces were read in)
 }
 bool tw_wait(vise::NativeHandle h);  // twin.inc (SMOOTH-c): the editor's twin copy is still being dressed like the copy
 bool wd_close_jacket(uint32_t who, std::vector<Item>& items, std::vector<Item>& before);

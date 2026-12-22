@@ -1028,22 +1028,39 @@ Rgb measured(Item it, int zone)
 int lum(const Rgb& c) { return (3 * c.r + 6 * c.g + c.b) / 10; }
 // 12-15 (live test22: "head 66e4bb62 0/0/0 (L 0) ... a colour not measured"): a copied head of a person of the world has
 // no row of its own in BN_SKIN, so Copy -> Head never matched. Its owner's own torso stands for it (as the story head's
-// does): the Copy face's person record, read once per model. GUESS T-BB11: a person's head and torso share one tone.
+// does): the Copy face's person record. GUESS T-BB11: a person's head and torso share one tone.
+// #114 ("trying to put Mandy's face on Lucia's body the skin matching just looks awful"): the same for a head that came with
+// a picked look (Lucia's look, its head from another person, or Jason's) and now sits over another body. Up to 0.41.2 it had
+// no tone, so nothing was matched: 13 different heads in seven players' logs, Mandy's in four of them. skin_owner=0: as then.
+uint64_t head_owner(uint32_t head)
+{
+    if (g_wear.face.on())
+        for (const auto& p : g_wear.face.pieces)
+            if (p.h == head)
+                return g_wear.face.model;
+    if (!g_cfg.skin_owner)
+        return 0;
+    const Choice id = current(0);
+    for (const uint64_t m : {id.head, id.look}) {
+        PersonRead r;
+        if (m && person_load(m, r) && story_body::inspect(r.items).h.h == head)
+            return m;
+    }
+    return 0;
+}
 Rgb head_tone(Item head, bool& by_owner)
 {
     by_owner = false;
     Rgb h = measured(head, 2);
-    if (h.known || !g_wear.face.on())
+    if (h.known)
         return h;
-    bool ours = false;
-    for (const auto& p : g_wear.face.pieces)
-        ours = ours || p.h == head.h;
-    if (!ours)
+    const uint64_t owner = head_owner(head.h);
+    if (!owner)
         return h;
     static uint64_t model = 0;
     static Rgb cached;
-    if (model != g_wear.face.model) {
-        model = g_wear.face.model;
+    if (model != owner || !cached.known) {  // (their record may be read only later: a miss is not remembered)
+        model = owner;
         cached = {};
         PersonRead r;
         if (person_load(model, r))
@@ -1151,7 +1168,7 @@ std::string match_skin(const char* why)
              head.h, story_head ? "(its own torso) " : by_owner ? "(its owner's torso) " : "", h.r, h.g, h.b, lum(h), upper.h, u.r, u.g, u.b, lum(u), lower.h, l.r, l.g, l.b, lum(l),
              h.known && u.known ? "" : " (a colour not measured: that zone left alone)", z[0], z[1], z[2]);
         if (!h.known || (!u.known && !l.known))
-            note = "Skin: not measured for this head or body - adjust the tone by hand (Body page).";
+            note = "Skin: this head or body is not measured - no match for it.";
         else if (!z[0] && !z[1] && !z[2])
             note = "Skin: the head and body tones are close already.";
         else

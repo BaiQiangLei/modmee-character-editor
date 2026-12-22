@@ -29,6 +29,7 @@ code = fixture[:fixture.index("namespace vise {")] + r'''
 #include <unordered_set>
 #include "people_tags.inc"
 #include "core/snapshot.hpp"
+#include "core/settle.hpp"
 #include "core/redress.hpp"  // CompanionChoice (GUESS LMB-J companion_hair)
 #ifndef HOLLOW_LEVEL
 #define HOLLOW_LEVEL 1  // hollow_fix default for the harness's other users (world_authority.py)
@@ -106,6 +107,8 @@ std::map<int,int> g_companion_actors;
     return true; // the dedicated companion path owns this actor
 }
 struct CtlHold{};
+bool resting=false;  // the played one sleeps or has a shower: tests/rest_sliders.py
+void rest_companion(uint32_t,uintptr_t,H,bool,modmee::SettledControls&){}
 struct WorldHeight{};
 void hl_drop(uintptr_t){}
 void wself_height(WorldHeight&,uint32_t,uintptr_t,H,float){}
@@ -635,6 +638,42 @@ int main(){
         worn=row;++g_other_dresses.seq;run(40);
         expect("V1 stripped again by a dress during the fill's check: filled again",stockFill(row),row,2,
                requests==2 && logged("looked at again")==1);
+        // both_leads (#40): the stored appearance had no body and pieces of both leads, and so has everybody dressed from it
+        {const auto rivals=stock_body(L?PERSCHAR_JASON:PERSCHAR_LUCIA);
+         auto both=noRemnant;int swapped=0;
+         for(auto& i:both) for(const auto& t:rivals)
+             if(!essential(place(t.h)) && place(t.h)==place(i.h) && swapped<6) {i=t;++swapped;break;}
+         assert(swapped==6 && both_leads(who,both)==fix && !hollow(who,both) && !stripped(who,both));
+         const auto kept=own_without_body(who,both);
+         const auto whole=fix?with(kept,stockTail(who,kept)):both;
+         if(fix) {
+             assert(own(who,inspect(whole)));
+             for(const auto& t:rivals) assert(std::find(whole.begin(),whole.end(),t)==whole.end());
+             assert(gt_same_clothes(whole,both));
+         }
+         spawn(both,false);run(40);
+         expect("M1 pieces of both leads and no body: their own body and pieces, garments kept",whole,both,1,
+                requests==1 && recordDue==1 && logged("with pieces of both leads: the stock anatomy queued")==1 &&
+                logged("fill verified on the outfit")==1);
+         check(nm("M1 the log: why it is not a plain hollow outfit, and its pieces"),fix?whole:both,int(fix),
+               logged("why=pieces of both leads")>=1);
+         if(fix) {
+             g_both_leads=false;spawn(both,true);run(40);
+             check(nm("M2 both_leads=0: left as it is, as before 0.42.0"),both,0,requests==0);
+             g_both_leads=true;
+         }
+         if(!inCut) {
+             quiet();cut=true;tick();++g_other_dresses.seq;worn=both;run(20);
+             check(nm("M3 in a cut: no write"),both,0,requests==0 && cut);
+             cut=false;run(40);
+             expect("M3 after the cut: filled once",whole,both,1,requests==1);
+         }
+         if(L) {  // a chosen look: the mirror puts it on whole, as before; the fill finds nothing left to do
+             start(who);run(4);assert(worn==look);requests=applies=0;logs.clear();
+             ++actor.hi;worn=both;run(40);
+             check(nm("M4 look selected: the mirror's whole look at once, as before 0.42.0"),look,1,
+                   requests==1 && logged("anatomy queued")==0 && logged("keeps the game's garments")==0);
+         }}
     }
     printf("%d/%d hollow_fix cases passed\n",total-failures,total);
     failures+=hollowPrior;

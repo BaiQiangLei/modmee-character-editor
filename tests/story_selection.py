@@ -59,7 +59,10 @@ std::set<int> g_nostick,g_stuck;
 const char* DEFAULT_INI="enabled=0\n";
 bool GetFileAttributesExW(const char* p,int,WIN32_FILE_ATTRIBUTE_DATA*){return std::filesystem::exists(p);}
 int CompareFileTime(int*,int*){return 1;}
-int GetLastError(){return 0;}
+int GetLastError(){return 2;}
+using DWORD=unsigned long;
+constexpr DWORD ERROR_FILE_NOT_FOUND=2,ERROR_PATH_NOT_FOUND=3,ERROR_ACCESS_DENIED=5,ERROR_SHARING_VIOLATION=32,ERROR_LOCK_VIOLATION=33;
+void Sleep(int){}
 bool deny_replace=false;
 bool MoveFileExW(const char* a,const char* b,int){return !deny_replace && std::rename(a,b)==0;}
 bool DeleteFileW(const char* p){return std::remove(p)==0;}
@@ -80,6 +83,7 @@ void ol_base_load(){}
 std::string hv_status(){return {};}
 Ped player_ped(){return me;}
 void live_cancel(){}
+uint32_t person_kit(uint64_t,const List&){return 0;}
 void live_begin(bool,bool){assert(false);} // own look never starts a live pickup
 void reset_layers(uint32_t){}
 void cc_head_pick_end(){}
@@ -87,9 +91,10 @@ void cc_pick_hold(){}
 const std::vector<uint64_t>& cc_people_hashes(){static std::vector<uint64_t> ids;return ids;}
 std::vector<std::pair<std::string,std::string>> g_people;
 namespace vise::game { uint64_t model_hash64(const char*){return 0;} }
-void hollow_fix_set(int level,bool cut){story_body::g_hollow_fix=level;story_body::g_hollow_cut=cut;}  // plugin.cpp (after story_body.inc)
+void hollow_fix_set(int level,bool cut,bool both){story_body::g_hollow_fix=level;story_body::g_hollow_cut=cut;story_body::g_both_leads=both;}  // plugin.cpp (after story_body.inc)
 """ + section(plugin, 'std::string trim(std::string s)', '// editor_key=') + \
-    function(plugin, 'void load_cfg(bool force)') + \
+    function(plugin, 'FILE* open_held(') + function(plugin, 'void load_cfg(bool force)') + \
+    section(plugin, 'std::map<std::string, std::string> g_ini_wait;', 'void ini_set(const char* key, const std::string& value)\n{') + \
     function(plugin, 'void ini_set(const char* key, const std::string& value)\n{') + \
     section(plugin, '#include "people_adult.inc"', 'bool src_adult(') + \
     function(other, 'void ol_reset(uint32_t who)') + \

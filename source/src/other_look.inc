@@ -29,6 +29,7 @@ struct OlState {
     std::string label;        // their name for the panel
     vise::NativeHandle src{};
     bool exact = false, prev_exact = false;
+    uint32_t kit = 0, prev_kit = 0;  // the outfit `items` were read in (0: not told, the model's first is held)
     std::vector<Item> exact_clothes, prev_exact_clothes;
     bool ours = false;
     bool kill = false;        // the hidden copy is done with: deleted at the next tick inside its own script
@@ -310,6 +311,7 @@ void ol_load(uint32_t who)
     }
     complete_look_legs(g_ol.model,g_ol.items);
     g_ol.exact = true;  // older files still own their saved body, never a model cache's replacement
+    g_ol.kit = person_kit(g_ol.model, g_ol.exact_clothes);
     ol_hold_make();
     g_ol.st = OlState::On;
     g_ol.next = g_now + 3.0;
@@ -334,6 +336,7 @@ std::vector<Item> g_ol_dress;  // the clothes he wore when Naked went on
 void ol_prev_drop()
 {
     g_ol.prev_model = 0, g_ol.prev_cloth_model = 0;
+    g_ol.prev_kit = 0;
     g_ol.prev_label.clear();
     g_ol.prev_items.clear();
     g_ol.prev_own_cloth.clear();
@@ -370,6 +373,7 @@ void ol_fail(const char* why)
     if (g_ol.was_on && g_ol.prev_model) {  // the look he wore before stays on
         g_ol.own_cloth = g_ol.prev_own_cloth;
         g_ol.model = g_ol.prev_model, g_ol.cloth_model = g_ol.prev_cloth_model;
+        g_ol.kit = g_ol.prev_kit;
         g_ol.label = g_ol.prev_label;
         g_ol.items = g_ol.prev_items;
         g_ol.dofs = g_ol.prev_dofs;
@@ -438,6 +442,7 @@ bool ol_try_cached(uint64_t model)
         return false;
     // Keep this source even if the separate model request is unavailable.
     o.items = pieces;
+    o.kit = r.kit;
     o.pin_clothes(r.items);
     o.dofs = r.dofs;
     o.merged.clear();
@@ -446,7 +451,10 @@ bool ol_try_cached(uint64_t model)
     const uint32_t mid = model_id_of(model);
     const auto outfits = model_outfits(model);
     IdOut oid{};
-    if (mid == INVALID_MODEL_ID || outfits.empty() || !model_outfit_id(mid, outfits.front().first, oid))
+    if (mid == INVALID_MODEL_ID || outfits.empty())
+        return true;
+    const bool told = std::any_of(outfits.begin(), outfits.end(), [&](const auto& p) { return r.kit && p.first == r.kit; });
+    if (!model_outfit_id(mid, told ? r.kit : outfits.front().first, oid))
         return true;
     const uint16_t w = request_model_wearing(mid, oid);
     if ((w & MODEL_REQUEST_INDEX_MASK) == 0)
@@ -528,6 +536,7 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
     ol_prev_drop();
     if (g_ol.was_on) {  // whose look he wears now: it stays that person's if this one cannot be taken (ol_fail)
         g_ol.prev_model = g_ol.model, g_ol.prev_cloth_model = g_ol.cloth_model;
+        g_ol.prev_kit = g_ol.kit;
         g_ol.prev_label = label_was;
         g_ol.prev_items = g_ol.items;
         g_ol.prev_own_cloth = g_ol.own_cloth;
@@ -550,6 +559,7 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
     g_ol.word = 0;
     g_ol.exact = false;
     g_ol.exact_clothes.clear();
+    g_ol.kit = 0;
     g_ol.model = model;
     g_ol.st = OlState::Find;
     g_ol.t0 = g_ol.at = g_now;
@@ -1151,8 +1161,9 @@ void ol_tick()
             dofs = read_body(mp);
         // The collection read from the person themself is the one kept requested: their pieces stay in memory
         // after a hidden copy is deleted (a collection filled by hand afterwards was refused 5 pieces).
+        const uint32_t kit = equipped_outfit(o.src);
         if (adult)  // kept in a file: the next pick of this person needs no hidden copy
-            person_save({o.model, src_stature(mp), frame_of(mp), all, dofs, !o.read_only});
+            person_save({o.model, src_stature(mp), frame_of(mp), all, dofs, !o.read_only, kit});
         if (adult)
             logf("read: %s (model %016llx) has %zu body controls %.2f s after the copy stood", o.label.c_str(), (unsigned long long)o.model, dofs.size(), g_now - o.at);
         if (o.read_only) {
@@ -1198,6 +1209,7 @@ void ol_tick()
         }
         logf("whole look: read %zu items from %s after %.2f s, %zu of them go onto him, %zu body controls", all.size(), o.label.c_str(), g_now - o.t0, pieces.size(), dofs.size());
         o.items = pieces;
+        o.kit = kit;
         o.pin_clothes(all);
         o.dofs = dofs;
         o.merged.clear();

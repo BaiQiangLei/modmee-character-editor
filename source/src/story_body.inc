@@ -242,28 +242,54 @@ template<size_t N> int own_marks(const Part (&parts)[N], const std::vector<Item>
 // or legs (a head the live catalogue misses).
 // look: the selected look, if any. A row that still holds every non-garment piece of that look is the look worn as
 // chosen, never hollow; a look with no head either catalogue can see cannot be judged at all (refused).
-bool hollow(uint32_t who, const std::vector<Item>& items, const std::vector<Item>* look = nullptr)
+// hollow_no: the reason for a no in a few words, for the log (#40's logs had hollow=0 and no reason); nullptr: it is hollow.
+const char* hollow_no(uint32_t who, const std::vector<Item>& items, const std::vector<Item>* look = nullptr)
 {
-    if ((who != PERSCHAR_LUCIA && who != 0x072b3ff4) || items.size() < 8 || items.size() > 255) return false;
+    if (who != PERSCHAR_LUCIA && who != 0x072b3ff4) return "not Lucia or Jason";
+    if (items.size() < 8 || items.size() > 255) return "too few or too many pieces";
     for (const auto& i : items) {
-        if (!i.h || in(zt::CHILD_ITEMS, i.h)) return false;
+        if (!i.h) return "an empty piece";
+        if (in(zt::CHILD_ITEMS, i.h)) return "a child's piece";
         const auto baked = appearance_slots::baked_slot(i.h);
-        if (baked == head || baked == upper || baked == lower) return false;
+        if (baked == head || baked == upper || baked == lower) return "a head, torso or legs of the people list";
     }
     const auto s = inspect(items);
-    if (s.mixed(who) || s.h.h || s.u.h || s.l.h) return false;
+    if (s.mixed(who)) return "pieces of both leads";
+    if (s.h.h || s.u.h || s.l.h) return "a head, torso or legs";
     const bool lucia_ = who == PERSCHAR_LUCIA;
     if (s.f.h && (lucia_ ? !(s.f == Item{0x9b098d4e, base})
                          : s.f.h != 0x90355d25 || (s.f.v != base && s.f.v != 0x6fa34840 && s.f.v != 0xb8ccc339)))
-        return false;
-    if ((lucia_ ? own_marks(lucia, items) : own_marks(jason, items)) < 2) return false;
+        return "somebody else's eyes";
+    if ((lucia_ ? own_marks(lucia, items) : own_marks(jason, items)) < 2) return "fewer than two own pieces";
     if (look && !look->empty()) {
-        if (std::none_of(look->begin(), look->end(), [](const Item& i) { return model_slot(i.h) == head; })) return false;
+        if (std::none_of(look->begin(), look->end(), [](const Item& i) { return model_slot(i.h) == head; }))
+            return "the chosen look has no known head";
         if (std::all_of(look->begin(), look->end(), [&](const Item& i) {
                 return is_wearable(i.h) || std::find(items.begin(), items.end(), i) != items.end();
-            })) return false;
+            })) return "the look as chosen";
     }
-    return true;
+    return nullptr;
+}
+bool hollow(uint32_t who, const std::vector<Item>& items, const std::vector<Item>* look = nullptr)
+{
+    return !hollow_no(who, items, look);
+}
+// both_leads (0.42.0, #40), modmee.ini both_leads: a list with no eyes, head, torso or legs at all and pieces of BOTH leads.
+// CopyAppearance::damaged (dressgate.inc) knows it as damage of the appearance the game keeps in the save, and #40's log
+// (0.41.0) shows it: "copy repair: d058819f stored appearance 25, wardrobe 4" is written for such a record only, and every
+// cutscene and load then had a Lucia of 25 + 4 = 29 pieces with none of the four places, for the whole session. hollow() and
+// the record's own check refused it, because a list read during a switch can hold both leads' pieces too. That read has a
+// head and a body, or is gone at the next look; this one is asked for twice, seconds apart, by everybody who acts on it.
+// false: as before 0.42.0, never touched.
+inline bool g_both_leads = true;
+bool both_leads(uint32_t who, const std::vector<Item>& items)
+{
+    if (!g_both_leads || g_hollow_fix <= 0 || (who != PERSCHAR_LUCIA && who != 0x072b3ff4) || items.size() < 8 ||
+        items.size() > 255) return false;
+    for (const auto& i : items)
+        if (!i.h || in(zt::CHILD_ITEMS, i.h) || essential(appearance_slots::baked_slot(i.h))) return false;
+    const auto s = inspect(items);
+    return s.has_lucia && s.has_jason && !s.f.h && !s.h.h && !s.u.h && !s.l.h;
 }
 // The stock (1.0.2.1 fresh) piece of a place, {} if the table has none.
 Item stock_item(uint32_t who, uint32_t sl)
@@ -465,6 +491,29 @@ std::vector<Item> rebuild(uint32_t who, const std::vector<Item>& worn, Keep keep
     if (who == PERSCHAR_LUCIA) add(lucia); else add(jason);
     out.insert(out.end(), rest.begin(), rest.end());
     if (out.size() > 255 || !own(who, inspect(out))) return {};
+    return out;
+}
+// both_leads: such a list as this character's own again. The other lead's pieces go (their hair and dye too), every place
+// nothing else fills gets the stock piece back, garments and this one's own choices stay in order and variant. look (the
+// chosen whole look, for the stored record): its non-garment pieces go too, as in own_anatomy(). {}: not such a list.
+std::vector<Item> own_from_both(uint32_t who, const std::vector<Item>& items, const std::vector<Item>* look = nullptr)
+{
+    if (!both_leads(who, items)) return {};
+    const auto theirs = [&](uint32_t h) {
+        const auto in_table = [&](const auto& parts) {
+            return std::any_of(std::begin(parts), std::end(parts), [&](const Part& p) { return p.h == h; });
+        };
+        return who == PERSCHAR_LUCIA ? in_table(jason) : in_table(lucia) || h == 0xc3705dc9;
+    };
+    return rebuild(who, items, [&](uint32_t h) {
+        return !theirs(h) && (!look || is_wearable(h) || !contains(*look, h));
+    });
+}
+// The same, still without eyes, head, torso and legs: a hollow list, for fill().
+std::vector<Item> own_without_body(uint32_t who, const std::vector<Item>& items)
+{
+    auto out = own_from_both(who, items);
+    std::erase_if(out, [](const Item& i) { return essential(place(i.h)); });
     return out;
 }
 }  // namespace story_body

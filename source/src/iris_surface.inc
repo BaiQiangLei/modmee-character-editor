@@ -361,8 +361,8 @@ bool prepare(Lease& s,uintptr_t p,uint32_t who,int rgb,bool preview_only=false,b
     if (pool::g_fault) return fault();
     if (const auto reason=incompatible()) {
         const bool renderer=std::string_view(reason)=="renderer";
-        logf("IRIS: incompatible %s at +%llx, requires supported 1.0.2.1 layout%s%s",reason,(unsigned long long)pool::probe_site,
-            renderer?" - ":"",renderer?renderer_why:"");
+        logf("IRIS: incompatible %s at +%llx, requires supported 1.0.2.1 layout - %s",reason,(unsigned long long)pool::probe_site,
+            renderer?renderer_why:probe_text().c_str());
         if (renderer)
             return fail(reason,"Unsupported renderer layout for 1.0.2.1. Eye changes disabled. No textures edited.");
         return fail(reason,std::string("Unsupported ")+reason+". Check game 1.0.2.1 and renderer compatibility.");
@@ -604,7 +604,7 @@ void tick() {
             if (std::string_view(why)=="renderer")
                 logf("IRIS: layout check failed at renderer +%llx (%s): %s",(unsigned long long)pool::probe_site,renderer_why,seen);
             else
-                logf("IRIS: layout check failed at %s +%llx",why,(unsigned long long)pool::probe_site);
+                logf("IRIS: layout check failed at %s +%llx (%s)",why,(unsigned long long)pool::probe_site,probe_text().c_str());
         } else
             logf("IRIS: renderer and material layout checks passed");
         look_due(0.65);

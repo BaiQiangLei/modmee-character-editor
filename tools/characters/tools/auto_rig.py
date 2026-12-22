@@ -8,6 +8,24 @@ from scipy.spatial.transform import Rotation
 from tools.custom_rig import require,pick,scene_graph
 
 
+def node_matrix(node):
+    """A node's own transform, from its matrix or its translation, rotation and scale."""
+    if 'matrix' in node:
+        require(not any(k in node for k in ('translation','scale','rotation')),'mixed transform types')
+        require(np.shape(node['matrix'])==(16,),'invalid matrix')
+        return np.array(node['matrix'],float).reshape(4,4).T
+    for key,size in (('translation',3),('rotation',4),('scale',3)):
+        if key in node:
+            value=np.asarray(node[key],float)
+            require(value.shape==(size,) and np.isfinite(value).all(),'invalid '+key)
+            if key=='rotation':
+                require(abs(np.linalg.norm(value)-1)<.001,'invalid rotation')
+    local=np.eye(4)
+    local[:3,:3]=Rotation.from_quat(node.get('rotation',[0,0,0,1])).as_matrix()@np.diag(node.get('scale',[1,1,1]))
+    local[:3,3]=node.get('translation',[0,0,0])
+    return local
+
+
 def node_transforms(j,graph=None):
     nodes=j['nodes']
     roots,_,_=graph if graph is not None else scene_graph(j)
@@ -18,21 +36,7 @@ def node_transforms(j,graph=None):
         node=pick(nodes,idx)
         require('skin' not in node,'auto-rig expects unskinned objects')
         require(idx not in result and depth<128,'cyclic or excessively deep scene')
-        if 'matrix' in node:
-            require(not any(k in node for k in ('translation','scale','rotation')),'mixed transform types')
-            require(np.shape(node['matrix'])==(16,),'invalid matrix')
-            local=np.array(node['matrix'],float).reshape(4,4).T
-        else:
-            for key,size in (('translation',3),('rotation',4),('scale',3)):
-                if key in node:
-                    value=np.asarray(node[key],float)
-                    require(value.shape==(size,) and np.isfinite(value).all(),'invalid '+key)
-                    if key=='rotation':
-                        require(abs(np.linalg.norm(value)-1)<.001,'invalid rotation')
-            local=np.eye(4)
-            local[:3,:3]=Rotation.from_quat(node.get('rotation',[0,0,0,1])).as_matrix()@np.diag(node.get('scale',[1,1,1]))
-            local[:3,3]=node.get('translation',[0,0,0])
-        world=M@local
+        world=M@node_matrix(node)
         require(np.isfinite(world).all() and np.allclose(world[3],[0,0,0,1]) and
                 np.linalg.det(world[:3,:3])>1e-20,'invalid or mirrored object transform')
         result[idx]=(None,world)

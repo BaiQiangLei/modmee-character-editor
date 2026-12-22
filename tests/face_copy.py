@@ -142,6 +142,7 @@ struct PersonRead {
     std::vector<Item> items;
     std::vector<std::pair<uint32_t, float>> dofs;
     bool sure = false;
+    uint32_t kit = 0;
 };
 std::map<uint64_t, PersonRead> g_records;  // modmee_people on this PC
 std::set<uint64_t> g_child_models;
@@ -235,6 +236,7 @@ std::vector<uintptr_t> g_near_skip;
 uint64_t g_near_skip_model = 0;
 uint64_t g_near_model = 0;
 std::vector<Item> g_near_items;
+uint32_t equipped_outfit(vise::NativeHandle) { return 0x31979dc0u; }
 bool nearest_person(vise::NativeHandle, uintptr_t& p, vise::NativeHandle& g, uint64_t& m, float& d, float = 4.0f)
 {
     if (!g_near_model) return false;
@@ -885,6 +887,39 @@ int main(int argc, char** argv)
         CHECK(ix_face_recs(im).empty() && g_records[MIA].items.size() == 4);
         g_records[ANDY] = {ANDY, 1.0f, 1.0f, {{H_ANDY, 5}, {DONOR_PART, 6}, {HAIR + 1, 0}, {SHIRT + 1, 0}}, {}, true};
         g_records[MIA] = {MIA, 1.0f, 1.0f, {{H_MIA, 4}, {HAIR + 2, 0}, {SHIRT + 2, 0}}, {}, true};
+    }
+    // head_bones=1 (the default): the copy rested her head size and ear sliders under Mia's head and marked its 'before'
+    // ("copyfacebefore head_ 0"). Left out on import, the face gives them back as well, as Restore does on her own PC
+    {
+        facecopy::g_head_keys = true;
+        fresh();
+        CHECK(copy_person(MIA) && fc_press(plain(A_FC_KEEP), 0) && fs("head_w") == 0 && fs("ear_s") == 0);
+        std::vector<std::string> body = {"look "};  // her character file: the sliders not at 0 (cc_save_to), then the face
+        char b[96];
+        for (int c = 0; c < FS_N; ++c)
+            if (g_fs_v[c] != 0) snprintf(b, sizeof b, "face %s %.5f", FS_CTLS[c].key, g_fs_v[c]), body.push_back(b);
+        FILE* t = tmpfile();
+        facecopy::write(t, g_wear.face, "");
+        rewind(t);
+        char line[2400];
+        while (fgets(line, sizeof line, t)) body.push_back(trim(line));
+        fclose(t);
+        CHECK(std::count(body.begin(), body.end(), "copyfacebefore head_ 0.0000") == 1 && std::count(body.begin(), body.end(), "copyfacebefore head_w 0.1000") == 1);
+        ix::Head h;
+        h.version = 1, h.kind = "saved", h.who = "lucia", h.sex = "female", h.name = "Party";
+        ix::File im;
+        CHECK(ix::parse(ix::write(h, body, {}, {}), im, [](uint32_t) { return true; }) && im.dropped == 0 && im.body == body);
+        g_records.erase(MIA);  // a PC that never read Mia, and no record in the file
+        CHECK(has(ix_face_recs(im), "copied face was left out") && !ix::copyface_model(im.body, false));
+        std::vector<std::string> faces;
+        for (const std::string& l : im.body)
+            if (l.rfind("face ", 0) == 0) faces.push_back(l);
+        std::sort(faces.begin(), faces.end());
+        CHECK(faces == (std::vector<std::string>{"face ear_s 0.1200", "face head_w 0.1000", "face jaw_s 0.0500", "face nose_w -0.0300"}));
+        g_records[MIA] = {MIA, 1.0f, 1.0f, {{H_MIA, 4}, {HAIR + 2, 0}, {SHIRT + 2, 0}}, {}, true};
+        fc_restore();  // the same face shape as Restore original face gives her
+        CHECK(!g_wear.face.on() && fs("head_w") == 0.1f && fs("ear_s") == 0.12f && fs("jaw_s") == 0.05f && fs("nose_w") == -0.03f);
+        facecopy::g_head_keys = false;
     }
 
     printf("%s: %d face checks passed, %d failed\n", fail_n ? "FAIL" : "PASS", pass_n, fail_n);

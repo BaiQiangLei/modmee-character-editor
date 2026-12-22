@@ -81,6 +81,17 @@ inline uint32_t number(const std::string& name)
     }
     return n >= 1 && n <= kMax ? n : 0;
 }
+// The name as Windows has it. path::string() throws for a name the PC's code page does not have (a shared file with
+// another alphabet or an emoji in its name).
+inline uint32_t number(const std::wstring& name)
+{
+    std::string plain;
+    for (const wchar_t c : name) {
+        if (c < 32 || c > 126) return 0;
+        plain += static_cast<char>(c);
+    }
+    return number(plain);
+}
 
 struct Info {
     int sex = 0, pieces = 0, kinds = 0;
@@ -227,7 +238,7 @@ public:
         size_t bytes = 0;
         for (int left = 128; refreshing() && left && bytes < 1024 * 1024; --left) {
             const auto& path = cursor_->path();
-            const uint32_t n = number(path.filename().string());
+            const uint32_t n = number(path.filename().wstring());
             if (n) {
                 if (++names_ > kMaxNames) break;
                 if (n >= positions_.size()) positions_.resize(n + 1);

@@ -169,7 +169,7 @@ bool abi()
     return sig(RVA_LOAD, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0x88}) &&
            sig(RVA_FIND, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x80, 0x3d, 0x45, 0x74}) &&
            sig(0x1acd760, {0x56, 0x53, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xce, 0x48, 0x8d, 0x0d, 0xc8, 0xea, 0xdf, 0x07}) &&
-           sig(cat::RVA_LOCK_FN, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28, 0x8b, 0x69, 0x1c, 0x48}) &&
+           (probe_site = cat::RVA_LOCK_FN, site_ok(S_LOCK_ENTER)) &&  // the game's, or the runner's own lock in its place
            sig(cat::RVA_UNLOCK_FN, {0x48, 0x8b, 0x01, 0xff, 0x49, 0x10, 0x75, 0x2a}) &&
            sig(0x3bdd4a0, {0x48, 0x8b, 0x1d, 0xc1, 0x0b, 0x06, 0x06}) &&
            sig(0x4f66acc, {0x80, 0x3d, 0x45, 0x74, 0x33, 0x04, 0x00}) &&
@@ -274,6 +274,43 @@ int mount(const std::string& path, uint64_t key, std::string& why)
 }
 }  // namespace pool
 
+// What stands where a layout check stopped (pool::probe_site), for the log: its bytes and, when they jump away, the file
+// the jump ends in. #104's log named the place only, so nobody could tell whose code was there.
+std::string utf8(const std::filesystem::path& p);
+std::string probe_text()
+{
+    uint8_t b[17]{}, relay[14]{};
+    const uintptr_t at = IRIS_AT(pool::probe_site);
+    if (!safe_read(at, b, sizeof b))
+        return "not readable";
+    std::string s;
+    for (const uint8_t c : b) {
+        char t[4];
+        snprintf(t, sizeof t, "%02x ", unsigned(c));
+        s += t;
+    }
+    s.pop_back();
+    static constexpr uint8_t far_jump[] = {0xff, 0x25, 0, 0, 0, 0};  // jmp [rip+0], the address right behind it
+    uintptr_t to = 0;
+    if (b[0] == 0xe9) {
+        int32_t rel = 0;
+        memcpy(&rel, b + 1, sizeof rel);
+        to = at + 5 + static_cast<int64_t>(rel);
+        if (safe_read(to, relay, sizeof relay) && !memcmp(relay, far_jump, sizeof far_jump))
+            memcpy(&to, relay + 6, sizeof to);
+    } else if (!memcmp(b, far_jump, sizeof far_jump))
+        memcpy(&to, b + 6, sizeof to);
+    if (!to)
+        return s;
+    HMODULE m = nullptr;
+    wchar_t w[1024]{};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(to), &m) ||
+        !m || !GetModuleFileNameW(m, w, DWORD(std::size(w) - 1)))
+        return s + ", a jump to memory of no file";
+    return s + ", a jump into " + utf8(std::filesystem::path(w).filename());
+}
+
 // Streaming and full-resolution texture bindings.
 namespace tex {
 constexpr uintptr_t RVA_SLOTS = 0x9c3e108, RVA_FIND_LOCKED = 0x4f66960, RVA_ADDREF = 0xe9be0, RVA_RELEASE = 0x108700, RVA_CHECK = 0x4dab9b0;
@@ -301,11 +338,32 @@ bool find_locked_ok()
         return false;
     return !memcmp(b + 5, gs, 9) || (b[5] == 0xe8 && !memcmp(b + 10, nop4, 4));
 }
+// GUESS (0.42.0, #104). Other code can stand in front of the game's locked lookup: for one player the check above refused
+// every eye colour from the start on in which he had changed his runner's settings, after two good starts that day; what
+// stood there was not logged (it is now). Modmee uses the function for one thing, warm(): find a texture's entry while the
+// pools stay as they are. The game's find (+4f66ac0, checked in pool::abi) under the lock the game holds while it loads a
+// pool (+98cc238) gives the same entry; pool::mount() asks it that way for every colour. So what stands there is neither
+// called nor followed, and every other check stays. iris_own_lookup=0: refuse the colours, as 0.41.2.
+bool g_own_lookup = false;  // said once
+bool lookup_ok()
+{
+    if (find_locked_ok())
+        return true;
+    unsigned char b[17]{};
+    if (!g_cfg.iris_own_lookup || !safe_read(IRIS_AT(RVA_FIND_LOCKED), b, sizeof b))
+        return false;
+    if (!g_own_lookup) {
+        g_own_lookup = true;
+        logf("IRIS: the locked texture lookup (+%llx) is not the one of 1.0.2.1 now (%s) - Modmee does without it", (unsigned long long)RVA_FIND_LOCKED,
+             probe_text().c_str());
+    }
+    return true;
+}
 bool abi()
 {
     return pool::sig(RVA_ADDREF, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xcb}) &&
            pool::sig(RVA_RELEASE, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xcf, 0x48, 0x8d, 0x0d}) &&
-           find_locked_ok() &&
+           lookup_ok() &&
            pool::sig(RVA_CHECK, {0x31, 0xc0, 0x81, 0xf9, 0x00, 0x00, 0x00, 0x20, 0x72, 0x57}) &&
            // the check's slot read: mov rdx,[rip+0x4E92712] (= game+0x9C3E108), movzx eax,[rax+rcx*8+6], ... +0xC, +0xE
            pool::sig(0x4dab9ef, {0x48, 0x8b, 0x15, 0x12, 0x27, 0xe9, 0x04, 0x0f, 0xb7, 0x44, 0xc8, 0x06, 0xc1, 0xe0, 0x04, 0x8b, 0x4c, 0x02, 0x0c, 0x0f, 0xb6,
@@ -391,7 +449,16 @@ int warm(uint64_t key, uintptr_t& entry)
     if (!abi() || pool::g_fault)
         return 0;
     bool fault = false;
-    const uintptr_t e = seh_find_locked(key, fault);
+    uintptr_t e = 0;
+    if (find_locked_ok())
+        e = seh_find_locked(key, fault);
+    else {  // (lookup_ok() let it pass: never call what stands there)
+        if (!g_cfg.iris_own_lookup || !pool::abi())
+            return 0;
+        cat::Lock lk(IRIS_AT(pool::RVA_CHANGE_LOCK));
+        if (lk.held)
+            e = pool::seh_find(key, fault);
+    }
     if (fault) {
         pool::g_fault = true;
         return -1;
@@ -519,32 +586,77 @@ std::string json_string(const std::string& text, const char* key)  // the first 
     }
     return {};
 }
+// A text value of a TOML file: key = 'D:\Games\GTA6' or key = "D:\\Games\\GTA6" under [section]. Made for paths: only \\ and
+// \" are escapes in "...", any other backslash stays ("D:\new" names a folder, no line break).
+std::string toml_text(const std::string& text, std::string_view section, std::string_view key)
+{
+    auto trim = [](std::string_view s) {
+        const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+        return a == s.npos ? std::string_view{} : s.substr(a, b - a + 1);
+    };
+    std::string_view rest = text;
+    if (rest.starts_with("\xef\xbb\xbf"))
+        rest.remove_prefix(3);
+    bool inside = false;
+    while (!rest.empty()) {
+        const size_t end = rest.find('\n');
+        std::string_view line = trim(rest.substr(0, end));
+        rest = end == rest.npos ? std::string_view{} : rest.substr(end + 1);
+        if (line.empty() || line[0] == '#')
+            continue;
+        if (line[0] == '[') {
+            const size_t close = line.find(']');
+            inside = close != line.npos && trim(line.substr(1, close - 1)) == section;
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (!inside || eq == line.npos || trim(line.substr(0, eq)) != key)
+            continue;
+        line = trim(line.substr(eq + 1));
+        if (line.empty() || (line[0] != '\'' && line[0] != '"'))
+            return {};
+        std::string out;
+        for (size_t i = 1; i < line.size(); ++i) {
+            if (line[i] == line[0])
+                return out;
+            if (line[0] == '"' && line[i] == '\\' && i + 1 < line.size() && (line[i + 1] == '\\' || line[i + 1] == '"'))
+                ++i;
+            out += line[i];
+        }
+        return {};  // (no closing quote)
+    }
+    return {};
+}
 // The launcher passes paths.gameDir to the runner as LARP_GAME_DIR.
 // Never use a launcher's save or cache directory as a game root.
-std::vector<std::filesystem::path> game_roots()
+struct GameRoot {
+    std::filesystem::path dir;
+    std::string from;  // where the folder is named, for the log
+};
+std::vector<GameRoot> game_roots()
 {
     using Path = std::filesystem::path;
-    std::vector<Path> roots;
-    auto add = [&](Path p) {
+    std::vector<GameRoot> roots;
+    auto add = [&](Path p, const std::string& from) {
         p = p.lexically_normal();
         if (!p.empty() && p.is_absolute() && p != p.root_path() &&
-            std::find(roots.begin(), roots.end(), p) == roots.end())
-            roots.push_back(std::move(p));
+            std::none_of(roots.begin(), roots.end(), [&](const GameRoot& r) { return r.dir == p; }))
+            roots.push_back({std::move(p), from});
     };
-    if (auto* game = _wgetenv(L"LARP_GAME_DIR"); game && *game) add(Path(game));
+    if (auto* game = _wgetenv(L"LARP_GAME_DIR"); game && *game) add(Path(game), "LARP_GAME_DIR");
     wchar_t p[32768]{};
     const DWORD n = GetModuleFileNameW(nullptr, p, DWORD(std::size(p)));
     if (!n || n >= std::size(p)) return roots;
     const Path exe = Path(p).parent_path();
     auto config = [&](const Path& dir) {
         const auto j = json_string(small_file(dir / L"launcher-config.json"), "gameDir");
-        if (!j.empty()) add(path_utf8(j));
+        if (!j.empty()) add(path_utf8(j), "launcher-config.json");
     };
     auto text = [&](const Path& file) {
         std::string t = small_file(file);
         if (t.starts_with("\xef\xbb\xbf")) t.erase(0, 3);
         while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ')) t.pop_back();
-        if (!t.empty()) add(path_utf8(t));
+        if (!t.empty()) add(path_utf8(t), "game-dir.txt");
     };
     config(exe);
     text(exe / L"game-dir.txt");
@@ -552,10 +664,31 @@ std::vector<std::filesystem::path> game_roots()
         config(exe.parent_path());
         text(exe.parent_path() / L"game-dir.txt");
     }
-    add(exe);
-    add(exe.parent_path());
+    add(exe, "the program's folder");
+    add(exe.parent_path(), "the folder above the program");
     if (auto* local = _wgetenv(L"LOCALAPPDATA"); local && *local)
         text(Path(local) / L"CNF-Larp" / L"game-dir.txt");
+    if (!g_cfg.iris_find_folder)
+        return roots;
+    // 0.42.0 (#124): none of these is told where the game is by LMB 0.7 and later. Its launcher keeps the folder (or the
+    // game's program in it) as [meta] game_dir in lmb.toml beside itself, one folder above bin\, clears every LARP_*
+    // variable and names the game's program on the runner's command line. The studio (gs_gamefiles.hpp) reads that line,
+    // the folder the player chose there (modmee.ini game_dir=) and the other launchers' settings. A loaded module's
+    // folder is not asked: a mod can carry ped textures of its own there.
+#ifdef MODMEE_LOCAL_GARMENTS
+    auto in = mgs::gamefiles::windows_inputs(g_dir / L"modmee.ini");
+    in.modules.clear();
+    for (const auto& place : mgs::gamefiles::places(in))
+        add(place.dir, place.from);
+#endif
+    for (const Path& dir : {exe, exe.parent_path()})
+        if (const auto named = toml_text(small_file(dir / L"lmb.toml"), "meta", "game_dir"); !named.empty()) {
+            Path game = path_utf8(named);
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(game, ec))
+                game = game.parent_path();
+            add(game, "lmb.toml");
+        }
     return roots;
 }
 std::vector<std::filesystem::path> g_pools;
@@ -578,6 +711,7 @@ void find_pools()
     g_pools_done = true;
     pool_denied = pool_folder = false;
     const auto t0 = GetTickCount64();
+    std::string found, asked;  // which place named the folder; else all that were asked
     using Path = std::filesystem::path;
     using Iter = std::filesystem::directory_iterator;
     auto check = [](const std::error_code& ec) {
@@ -585,7 +719,8 @@ void find_pools()
             pool_denied = true;
     };
     try {
-        for (const auto& root : game_roots()) {
+        for (const auto& [root, from] : game_roots()) {
+            asked += (asked.empty() ? "" : ", ") + from;
             std::vector<Path> dirs{root / L"data" / L"ttdb" / L"peds"}, other;
             std::error_code ec;
             for (Iter it(root / L"pack", ec), end; !ec && it != end; it.increment(ec)) {
@@ -609,13 +744,14 @@ void find_pools()
                 check(ec);
             }
             g_pools.insert(g_pools.end(),other.begin(),other.end());
-            if (!g_pools.empty()) break;
+            if (!g_pools.empty()) { found = from; break; }
         }
     } catch (const std::filesystem::filesystem_error&) {
         pool_denied = true;
     }
-    logf("IRIS: %zu ped texture pools, folder=%d access_error=%d (%llu ms)",
-         g_pools.size(), int(pool_folder), int(pool_denied), (unsigned long long)(GetTickCount64()-t0));
+    logf("IRIS: %zu ped texture pools, folder=%d access_error=%d (%llu ms) %s%s",
+         g_pools.size(), int(pool_folder), int(pool_denied), (unsigned long long)(GetTickCount64()-t0),
+         found.empty() ? "asked: " : "from: ", found.empty() ? asked.c_str() : found.c_str());
 }
 
 std::string utf8(const std::filesystem::path& p)  // for log lines and notes only (never throws)
@@ -688,6 +824,7 @@ bool stock_map(uint64_t key, iris_any::Bytes& data, std::string& why)
         }
         if (it == g_pool_of.end()) {
             why = pool_denied ? "Cannot read game texture pools. Check folder access and retry Preview."
+                : !pool_folder && g_cfg.iris_find_folder ? "Game texture folder not found. Choose it in Custom clothing > Game files, then retry Preview."
                 : !pool_folder ? "Game texture folder not found. Check the launcher game directory and retry Preview."
                 : g_pools.empty() ? "No ped texture pools in the base game or packs. Retry Preview after loading."
                 : "Eye map missing from the available pools. Check the game packs and retry Preview.";

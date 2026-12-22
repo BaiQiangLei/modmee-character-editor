@@ -17,7 +17,7 @@ doc=dict(nodes=[{'name':s} for s in labels]+[{'mesh':0,'skin':0}],
          bufferViews=[dict(byteLength=bind.nbytes)])
 graph=custom_rig.scene_graph(doc)
 def check(overrides,y):
-    table,pivots=custom_rig.rig(doc,bind.tobytes(),wholechar.NAMES,overrides,graph)
+    table,pivots,_=custom_rig.rig(doc,bind.tobytes(),wholechar.NAMES,overrides,graph)
     assert list(table[0][0][:6])==[0,1,1,2,2,2]
     assert list(pivots[:5,1])==[0,1,y,6,7]
 check({},5)

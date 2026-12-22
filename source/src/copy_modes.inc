@@ -59,7 +59,7 @@ std::string cpy_donor(const CcRow& r, PersonRead& donor, std::string& name)
         if (donor.items.size() < 3 || model_child(donor.model) || !src_adult(donor.items, p, donor.model, why))
             return "This person could not be checked as an adult. Nothing changed.";
         if (!person_known(donor.model)) {
-            person_save({donor.model, src_stature(p), frame_of(p), donor.items, {}, false});
+            person_save({donor.model, src_stature(p), frame_of(p), donor.items, {}, false, equipped_outfit(person)});
             fc_checked_forget(donor.model);
         }
         const int i = fc_person_index(donor.model);
@@ -460,6 +460,13 @@ void cpy_head(const CcRow& r)
             const int body = wd_body_sex();
             if (!body || static_cast<size_t>(r.arg) >= models.size() || wd_sex_of_model(models[r.arg]) != body) {
                 g_cc_note = "Choose a head that matches the current body's sex.";
+                return;
+            }
+            PersonRead donor;
+            std::string name;
+            if (const std::string why = cpy_donor(r, donor, name); !why.empty()) {  // (before the Undo step: nothing has changed)
+                g_cc_note = why;
+                logf("copy modes: head - %s", why.c_str());
                 return;
             }
             const size_t before = g_cc_undo.size();

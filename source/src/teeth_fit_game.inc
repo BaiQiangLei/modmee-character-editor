@@ -19,6 +19,7 @@
 struct TfState {
     teethfit::Mouth own[2];     // Lucia's (0) and Jason's (1) own story heads, measured once a session
     uintptr_t own_at[2] = {};   // headmesh: the blob each was measured from (fm_worn_head never takes that piece)
+    double own_next = 0;        // an own head that could not be measured is read again then
     uintptr_t worn_at = 0;      // the worn head measured (by address and size)
     uint32_t worn_n = 0;
     teethfit::Mouth worn;
@@ -200,20 +201,33 @@ void tf_tick()
     // headmesh (12-15): the played one's own head is taken first from the body that wears it (the router's blob while no
     // copied head is meant to be on) - the first normals only tell a woman's head of this kind from a man's (12-10), so a
     // blob named "Lucia" need not be hers
-    if (!g_tf.own[w].ok && g_fmh[wm].at) {
-        std::string n0;
-        int s0 = 0;
-        const FmBlob* rb = tf_blob(g_fmh[wm].at);
-        if (rb && tf_own_blob(*rb, w) && tf_expected(n0, s0).empty() && tf_measure_blob(*rb, g_tf.own[w]))
-            own_measured(w, *rb);
+    // One that cannot be measured is read again every 5 s, not at every tick (72 KB and a whole face each time).
+    if (g_now >= g_tf.own_next) {
+        bool failed = false;
+        if (!g_tf.own[w].ok && g_fmh[wm].at) {
+            std::string n0;
+            int s0 = 0;
+            const FmBlob* rb = tf_blob(g_fmh[wm].at);
+            if (rb && tf_own_blob(*rb, w) && tf_expected(n0, s0).empty()) {
+                if (tf_measure_blob(*rb, g_tf.own[w]))
+                    own_measured(w, *rb);
+                else
+                    failed = true;
+            }
+        }
+        for (int x = 0; x < 2; ++x)
+            if (!g_tf.own[x].ok)
+                for (const FmBlob& b : g_fm_blobs)
+                    if (tf_own_blob(b, x)) {
+                        if (tf_measure_blob(b, g_tf.own[x])) {
+                            own_measured(x, b);
+                            break;
+                        }
+                        failed = true;
+                    }
+        if (failed)
+            g_tf.own_next = g_now + 5.0;
     }
-    for (int x = 0; x < 2; ++x)
-        if (!g_tf.own[x].ok)
-            for (const FmBlob& b : g_fm_blobs)
-                if (tf_own_blob(b, x) && tf_measure_blob(b, g_tf.own[x])) {
-                    own_measured(x, b);
-                    break;
-                }
     if (!g_cfg.head_bones) {
         tf_off("head_bones=0 - the teeth stay where the game puts them");
         g_tf.note = "Teeth: head_bones=0 in modmee.ini - the teeth stay where the game puts them.";

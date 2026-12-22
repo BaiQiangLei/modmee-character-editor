@@ -30,6 +30,9 @@ bool start(Look x)
     ui.equipped=ui.matched=ui.checked=false;
     ui.session=0;
     ui.next=0;
+    ui.find={};
+    ui.differ=0;
+    ui.why.clear();
     ui.show(Browser::Preview);
     g_npc=CcNpc{};
     g_npc.variant=true;
@@ -164,7 +167,7 @@ void tick()
     if (ui.page==Browser::Preview && (g_load_screen || ui.load!=g_load_over_gen ||
         (g_doll.st==CcDoll::Off && !g_doll.want) || (ui.session && g_pe.session!=ui.session))) {
         back();
-        g_cc_note="Variant unavailable or not confirmed by game. No fallback applied.";
+        g_cc_note=ui.why.empty()?"This person could not be loaded. Nothing changed.":ui.why;
     }
     if (ui.page==Browser::Preview) check();
     if (ui.page!=Browser::Closed && g_cc.page!=P_PEOPLE && !ui.returning) {
@@ -225,13 +228,18 @@ void rows(CcView& v)
             row(v,Record,i,label(e.look.model)+" "+e.id,e.incoming?"Import preview":"Saved");
         }
     } else {
-        if (ui.loading()) { cc_row(v,4,"Waiting for the chosen outfit ..."); return; }
+        if (ui.loading()) {
+            cc_row(v,4,!ui.find.on?"Waiting for the chosen outfit ...":
+                "Looking for the outfit of the saved clothes ("+std::to_string(ui.find.tried)+" of "+std::to_string(ui.find.all)+") ...");
+            return;
+        }
         const auto& x=ui.target;
         cc_row(v,2,label(x.model)+" / "+hex(digest(x.encode())));
         cc_row(v,4,std::to_string(x.outfit.size())+" equipped, "+std::to_string(x.appearance.size())+
             " appearance, "+std::to_string(x.controls.size())+" controls");
         cc_row(v,4,!ui.checked?"Checking appearance ...":ui.matched?
-            "Readable fields match. Hidden details unverified.":"Partial only. Some fields unavailable or different.");
+            "Readable fields match. Hidden details unverified.":ui.differ>1?
+            "The game left "+std::to_string(ui.differ-1)+" of the saved pieces off.":std::string("Partial only. Some fields unavailable or different."));
         cc_row(v,4,"Stock hair colour IDs checked only. Independent palette overrides unavailable.");
         if (g_pe.base_ok && ui.equipped) row(v,Keep,ui.session,"Use in NPC editor","No world change");
         row(v,Save,ui.session,"Save variant","Original snapshot");

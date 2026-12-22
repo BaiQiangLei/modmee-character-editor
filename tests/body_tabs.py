@@ -22,11 +22,13 @@ code = r'''
 #include <cstdio>
 #include <cstring>
 #include <unordered_map>
+#include <utility>
 #include <filesystem>
 #include <string>
 #include <vector>
 std::filesystem::path g_dir;
-constexpr uint32_t PERSCHAR_LUCIA=1;
+constexpr uint32_t PERSCHAR_LUCIA=1, PERSCHAR_JASON=0x072b3ff4u;
+#include "builtin_lists.inc"
 uint32_t g_cc_who=0;
 struct { bool on; } g_pe;
 struct { bool ui3=false; } g_cfg;  // overhaul 12-19: the grouped rail (both layouts are replayed)
@@ -108,8 +110,22 @@ int main(int argc,char** argv) {
         }
         g_cfg.ui3=false;
     }
-    g_dir=argv[2]; // missing lists still allow the basic page
-    cc_ctl_load();
+    // #109: a folder without the lists (only the program files copied) shows the very same sliders from inside the mod
+    for (auto who:{PERSCHAR_LUCIA,0x072b3ff4u}) {
+        g_cc_who=who;
+        auto list=[&](const char* dir){
+            g_dir=dir; cc_ctl_load();
+            std::vector<std::string> out;
+            for (auto& c:g_cc_ctls) out.push_back(std::to_string(c.id)+c.group+"|"+c.label+std::to_string(c.effect)+(c.rev?"-":"+"));
+            return out;
+        };
+        const auto shipped=list(argv[1]), inside=list(argv[2]);
+        assert(shipped.size()>100 && shipped==inside);
+    }
+    puts("PASS slider lists missing beside the mod: both characters keep all their sliders");
+    // no list at all still allows the basic page
+    g_cc_ctls.clear();
+    cc_groups();
     assert(g_cc_groups.empty());
     check(false);
     g_npc_browse=true;
@@ -119,6 +135,6 @@ int main(int argc,char** argv) {
 '''
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / "tabs"
-    subprocess.run(["c++", "-std=c++17", "-x", "c++", "-", "-o", exe],
+    subprocess.run(["c++", "-std=c++17", "-I", src, "-x", "c++", "-", "-o", exe],
                    input=code, text=True, check=True)
     subprocess.run([exe, root/"plugins", tmp], check=True)

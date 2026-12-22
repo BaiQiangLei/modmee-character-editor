@@ -9,6 +9,7 @@
 // Every written file is read back and compared before the kit is reported.
 #pragma once
 #include "gs_reference.hpp"
+#include <unordered_set>
 
 namespace mgs::kit {
 
@@ -281,58 +282,99 @@ inline Frames frames(const std::vector<V3>& P, const std::vector<uint32_t>& F, c
     return r;
 }
 
-// the meshlet index buffer for new triangles; culling words from the nearest original meshlet (writer.build_ib, 'wide')
+/// Triangles that touch have to share a group, or the groups name the same points too often: a file may name 65,535. Only
+/// a mesh above that is put in order, along a Morton curve through its box, as the character importer does.
+inline void neighbours_together(std::vector<std::array<uint32_t, 3>>& tris, const std::vector<V3>& pos)
+{
+    size_t names = 0;
+    std::unordered_set<uint32_t> seen;
+    size_t in = 0;
+    for (const auto& t : tris) {
+        size_t fresh = 0;
+        for (size_t k = 0; k < 3; ++k)
+            fresh += !seen.count(t[k]) && std::find(t.begin(), t.begin() + long(k), t[k]) == t.begin() + long(k);
+        if (seen.size() + fresh > 128 || in == 128)
+            names += seen.size(), seen.clear(), in = 0;
+        seen.insert(t.begin(), t.end()), ++in;
+    }
+    if (names + seen.size() <= 65535)
+        return;
+    const Box b = box_of(pos.begin(), pos.end());
+    const V3 size = b.size();
+    std::vector<std::pair<uint32_t, uint32_t>> order(tris.size());
+    for (size_t i = 0; i < tris.size(); ++i) {
+        uint32_t code = 0;
+        for (size_t k = 0; k < 3; ++k) {
+            const float mid = (pos[tris[i][0]][k] + pos[tris[i][1]][k] + pos[tris[i][2]][k]) / 3 - b.lo[k];
+            const uint32_t at = uint32_t(std::clamp(mid / std::max(size[k], 1e-9f) * 1023.f, 0.f, 1023.f));
+            for (uint32_t bit = 0; bit < 10; ++bit)
+                code |= (at >> bit & 1) << (3 * bit + uint32_t(k));
+        }
+        order[i] = {code, uint32_t(i)};
+    }
+    std::sort(order.begin(), order.end());
+    std::vector<std::array<uint32_t, 3>> out(tris.size());
+    for (size_t i = 0; i < tris.size(); ++i)
+        out[i] = tris[order[i].second];
+    tris = std::move(out);
+}
+
+/// What the game asks before it draws a group of triangles: the sphere around it and the way it faces. The centre lies in
+/// a cell of 1/16 m (c bits 0-11 = X, 12-23 = Y, d bits 0-11 = Z, each + 2048), at the middle of the cell. d bits 14-31
+/// are the facing; 0 = every way, as in the game's own groups that do. Found by VicePeds (MIT, NOTICE-vicepeds.md); it
+/// holds for all 563 groups of the reference files. Up to 0.41.2 both were copied from the nearest group of the vest:
+/// shoes lay outside their own sphere, and a sleeve could be told it faces forward. The radius holds the whole mesh, so
+/// nothing is dropped too early.
+struct Culling {
+    uint16_t radius = 0;
+    uint32_t c = 0, d = 0;
+};
+inline Culling culling(const std::vector<V3>& pos, const std::vector<uint32_t>& verts, float whole)
+{
+    Box b;
+    for (uint32_t v : verts)
+        b.add(pos[v]);
+    const V3 mid = b.centre();
+    V3 at{0, 0, 0};
+    std::array<uint32_t, 3> cell{};
+    for (size_t k = 0; k < 3; ++k) {
+        const float x = std::clamp(std::floor(mid[k] * 16.f), -2048.f, 2047.f);
+        cell[k] = uint32_t(int(x) + 2048);
+        at[k] = (x + 0.5f) / 16.f;
+    }
+    float need = whole;
+    for (uint32_t v : verts)
+        need = std::max(need, len(sub(pos[v], at)));
+    need = std::min(need, 60000.f);
+    Culling r;
+    r.radius = zdd::float_to_half(need);
+    if (zdd::half_to_float(r.radius) < need)
+        ++r.radius;
+    r.c = cell[0] | cell[1] << 12, r.d = cell[2];
+    return r;
+}
+
+// the meshlet index buffer for new triangles (writer.build_ib)
 inline std::vector<uint8_t> build_ib(const zdd::Geometry& G, const std::vector<std::array<uint32_t, 3>>& tris, const std::vector<V3>& pos, uint16_t& n,
                                      uint32_t& ntri, uint32_t& nremap)
 {
-    const auto& om = G.meshlets;
-    if (om.desc.empty())
-        fail("the carrier has no meshlets");
-    std::vector<V3> ocent(om.desc.size(), V3{0, 0, 0});
-    {
-        std::vector<Box> boxes(om.desc.size());
-        for (size_t i = 0; i < G.tris.size() && i < om.words.size(); ++i) {
-            const uint32_t m = om.words[i] >> 21;
-            if (m < boxes.size())
-                for (uint32_t v : G.tris[i])
-                    boxes[m].add(G.pos[v]);
-        }
-        for (size_t m = 0; m < boxes.size(); ++m)
-            ocent[m] = boxes[m].empty() ? G.pos.empty() ? V3{0, 0, 0} : G.pos[0] : boxes[m].centre();
-    }
     const auto built = zdd::build_meshlets(tris);
-    const Box all = box_of(pos.begin(), pos.end());
-    const float gr = len(all.size());
+    const float whole = len(box_of(pos.begin(), pos.end()).size());
     if (built.meshlets.size() >= (1u << 16))
         fail("too many meshlets");
     std::vector<uint8_t> out;
     push<uint16_t>(out, uint16_t(built.meshlets.size()));
-    push<uint16_t>(out, om.unk2);
+    push<uint16_t>(out, G.meshlets.unk2);
     push<uint32_t>(out, uint32_t(built.words.size()));
     push<uint32_t>(out, uint32_t(built.remap.size()));
     for (const auto& m : built.meshlets) {
-        Box b;
-        for (uint32_t v : m.verts)
-            b.add(pos[v]);
-        const V3 c = b.centre();
-        float rad = 0;
-        for (uint32_t v : m.verts)
-            rad = std::max(rad, len(sub(pos[v], c)));
-        size_t k = 0;
-        float bestd = std::numeric_limits<float>::max();
-        for (size_t i = 0; i < ocent.size(); ++i)
-            if (const float d = dist2(ocent[i], c); d < bestd)
-                bestd = d, k = i;
-        const auto& od = om.desc[std::min(k, om.desc.size() - 1)];
-        float hi = zdd::half_to_float(uint16_t(od.a >> 16));
-        hi = std::max({hi, rad * 1.6f, gr});
-        const uint32_t cnt = uint32_t((m.verts.size() - 1) & 0x7F) | (uint32_t((m.ntri - 1) & 0x7F) << 7);
-        const uint32_t a = (uint32_t(zdd::float_to_half(std::min(hi, 60000.f))) << 16) | cnt;
-        push<uint32_t>(out, a);
+        const Culling cull = culling(pos, m.verts, whole);
+        const uint32_t count = uint32_t((m.verts.size() - 1) & 0x7F) | (uint32_t((m.ntri - 1) & 0x7F) << 7);
+        push<uint32_t>(out, uint32_t(cull.radius) << 16 | count);
         push<uint16_t>(out, uint16_t(m.remap_start & 0xFFFF));
         push<uint16_t>(out, uint16_t(m.tri_start & 0xFFFF));
-        push<uint32_t>(out, od.c);
-        push<uint32_t>(out, od.d);
+        push<uint32_t>(out, cull.c);
+        push<uint32_t>(out, cull.d);
     }
     for (uint32_t w : built.words)
         push<uint32_t>(out, w);
@@ -443,7 +485,7 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
     const zdd::Geometry ref = car[0].geometry(0);
     auto [sample, mapped] = swatch(ref, f.uv);
     job.step(30, "normals and tangents");
-    const Frames fr = frames(quant, f.idx, mapped);
+    Frames fr = frames(quant, f.idx, mapped);
     if (fr.ids.size() > 65535 || fr.tri.size() > 65535)
         fail("the garment has too many points after splitting its corners: choose fewer meshes");
     const Lanes L = lanes(f, T, fr.ids);
@@ -451,6 +493,7 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
     std::vector<uint64_t> posq(fr.ids.size());
     for (size_t i = 0; i < fr.ids.size(); ++i)
         pos[i] = quant[fr.ids[i]], posq[i] = qword[fr.ids[i]];
+    neighbours_together(fr.tri, pos);
     const bool regions = f.colours.size() > 1;
     // each carrier file, each of its meshes
     std::vector<std::pair<std::vector<uint8_t>, size_t>> decoded(3);
@@ -583,10 +626,28 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
             for (const auto& pal : back.palettes())
                 if (back.palette_values(pal) != T)
                     fail("kit check: a joint table changed");
+            const auto tilted = back.tilted_boxes();
+            if (tilted.size() != car[size_t(li)].tilted_boxes().size())
+                fail("kit check: the far-away boxes are gone");
+            for (const auto& [gi, at] : tilted) {
+                float have[20];
+                memcpy(have, back.r.sys.data() + at, sizeof have);
+                const Box want = box_of(pos.begin(), pos.end());
+                for (size_t k = 0; k < 3; ++k)
+                    if (std::fabs(have[k] - want.lo[k]) > 1e-4f || std::fabs(have[4 + k] - want.hi[k]) > 1e-4f || have[8 + 5 * k] != 1)
+                        fail("kit check: a far-away box does not hold the garment");
+            }
             for (size_t gi = 0; gi < back.geos.size(); ++gi) {
                 const auto G = back.geometry(gi);
                 if (G.nv != pos.size() || G.tris.size() != fr.tri.size())
                     fail("kit check: a mesh changed size");
+                for (size_t t = 0; t < fr.tri.size(); ++t) {
+                    const auto& g = G.meshlets.desc[G.meshlets.words[t] >> 21];
+                    const V3 at{(float(g.c & 0xFFF) - 2047.5f) / 16, (float(g.c >> 12 & 0xFFF) - 2047.5f) / 16, (float(g.d & 0xFFF) - 2047.5f) / 16};
+                    for (uint32_t v : fr.tri[t])
+                        if (g.d >> 12 || len(sub(pos[v], at)) > zdd::half_to_float(uint16_t(g.a >> 16)))
+                            fail("kit check: a group of triangles lies outside its own sphere");
+                }
                 for (size_t t = 0; t < fr.tri.size(); ++t)
                     if (G.tris[t] != fr.tri[t])
                         fail("kit check: a triangle changed");

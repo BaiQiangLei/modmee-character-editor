@@ -28,11 +28,14 @@
 //
 // All three are GUESSES: made from the code, the player's video and LMB's sources, not tried in the game. 0 in
 // modmee.ini gives back 0.41.1's behaviour.
+//
+// 4. Echo (0.42.0): the game's second call for an outfit the mod has just put on, see the class below.
 // ------------------------------------------------------------------------------------------------
 #pragma once
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <vector>
 
@@ -192,5 +195,88 @@ Row without(Row row, Stock stock)
     row.erase(std::remove_if(row.begin(), row.end(), stock), row.end());
     return row;
 }
+
+// ------------------------------------------------------------------------------------------------
+// 4. Echo (0.42.0). Reports #107, #99 and #103: a hat, glasses or a mask from the item wheel went on only at the second
+//    press, or never. The logs of three players show why. When a pick's files are not in yet, the gate keeps the worn
+//    outfit on and lets the new one follow. 10 to 35 ms later the game dresses the person once more, with the very
+//    collection it was just given. That second call was taken for a new wish of the game: it raised the dress count,
+//    and the outfit on its way was dropped as out of date. All 15 presses with such a second call were lost; the 24
+//    without one went on within 0.21 s. The same call follows the mod's own put-ons (Reset, Wear, closing the
+//    editor), which then never counted as settled.
+//
+//    The class remembers what was handed over or put on, per person. The same 12 bytes asked for the same person
+//    within `window` are that second call: the game dresses them as before, and nothing else happens. Any other
+//    request for that person forgets the rows, so a real change of clothes is never taken for one.
+//    window is shorter than the 0.55 s the body controls wait after a dress, so they always run after the last one.
+class Echo {
+public:
+    static constexpr int N = 16;
+    static constexpr double window = 0.5;
+    void put(uintptr_t ped, const uint8_t* look12, double now)
+    {
+        const Hold hold(busy_);
+        if (!hold.on || !ped)
+            return;
+        Row* to = &rows_[0];
+        for (auto& r : rows_) {
+            if (r.ped == ped && !std::memcmp(r.look, look12, sizeof(r.look))) {
+                to = &r;
+                break;
+            }
+            if (to->ped && (!r.ped || r.at < to->at))
+                to = &r;  // an empty row, or the oldest one
+        }
+        to->ped = ped;
+        to->at = now;
+        std::memcpy(to->look, look12, sizeof(to->look));
+    }
+    bool is(uintptr_t ped, const uint8_t* look12, double now)
+    {
+        const Hold hold(busy_);
+        if (!hold.on || !ped)
+            return false;
+        for (const auto& r : rows_)
+            if (r.ped == ped && now - r.at < window && r.at - now < window && !std::memcmp(r.look, look12, sizeof(r.look)))
+                return true;
+        return false;
+    }
+    void clear(uintptr_t ped)
+    {
+        const Hold hold(busy_);
+        if (!hold.on)
+            return;
+        for (auto& r : rows_)
+            if (r.ped == ped)
+                r = {};
+    }
+
+private:
+    struct Row {
+        uintptr_t ped = 0;
+        double at = 0;
+        uint8_t look[12] = {};
+    };
+    // Dress calls come from several of the game's threads. Never waited for: a call that finds the rows in use goes on
+    // as if there were none (as before 0.42.0).
+    struct Hold {
+        std::atomic_flag& flag;
+        bool on = false;
+        explicit Hold(std::atomic_flag& f) : flag(f)
+        {
+            for (int i = 0; i < 256 && !on; ++i)
+                on = !flag.test_and_set(std::memory_order_acquire);
+        }
+        ~Hold()
+        {
+            if (on)
+                flag.clear(std::memory_order_release);
+        }
+        Hold(const Hold&) = delete;
+        Hold& operator=(const Hold&) = delete;
+    };
+    std::atomic_flag busy_ = ATOMIC_FLAG_INIT;
+    Row rows_[N];
+};
 
 }  // namespace redress

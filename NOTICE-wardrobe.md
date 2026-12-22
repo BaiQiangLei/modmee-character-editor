@@ -17,6 +17,10 @@ from [Kerosene's ped list](https://github.com/ACDevkit/Kerosene/blob/main/data/p
 and was checked against [Menyoo DX12 v4.1.2](https://github.com/joeplenty/menyoo-dx12/releases/tag/v4.1.2)
 by full 64-bit model key. Modmee generates its own display labels. No game meshes or textures are included.
 
+The option that shows imported clothes in the game's own wardrobe (`source/src/vise_wardrobe.hpp` and
+`source/src/vise_wardrobe.inc`) calls the wardrobe functions that VISE 0.9.5 offers to plugins. Their hashes, arguments and
+return codes come from VISE's documentation (`docs/native-wardrobe-store.md`) and its source. No VISE code is copied there.
+
 ## VISE
 
 ```

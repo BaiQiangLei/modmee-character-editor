@@ -28,7 +28,8 @@ uint32_t nk_def_find(uintptr_t reg, uint32_t h)  // 0: no such item; ~0: fault
 uint32_t nk_def_type(uint32_t h)
 {
     if (g_nk_def < 0)
-        g_nk_def = site_ok(NK_ITEMDEF_FIND) && site_ok(NK_ITEMDEF_REG_READ) ? 1 : 0;
+        g_nk_def = (site_ok(NK_ITEMDEF_FIND) || site_fronted(NK_ITEMDEF_FIND)) &&  // VISE 0.9.5 answers for the items mods add
+                           site_ok(NK_ITEMDEF_REG_READ) ? 1 : 0;
     uintptr_t reg = 0;
     if (g_nk_def != 1 || !rd(g_base + NK_ITEMDEF_REGISTRY, reg) || reg < 0x10000)
         return 0;

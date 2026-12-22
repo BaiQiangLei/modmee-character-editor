@@ -65,6 +65,7 @@ struct Work {
     std::vector<V2> uv;
     std::vector<uint32_t> idx;
     std::vector<uint16_t> part;                     // source part per vertex
+    std::vector<std::array<uint8_t, 3>> tint;        // colours painted onto the points (sRGB); empty: none
     std::vector<std::array<uint16_t, 8>> sj;         // source skin per vertex (bones of the source)
     std::vector<std::array<float, 8>> sw;
     std::vector<std::array<uint8_t, 3>> tri_colour;  // per triangle, sRGB

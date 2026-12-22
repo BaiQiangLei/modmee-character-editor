@@ -32,11 +32,11 @@ struct Transport {
 };
 inline void checkContainer(const std::vector<uint8_t>& d,bool avatar){
     if(d.size()<28||d.size()>MaxModel||memcmp(d.data(),"glTF",4))fail("A self-contained binary GLB or VRM is required. Archives are not opened.");
-    Bytes b(d);
-    size_t n=b.u32(12);
-    if(b.u32(4)!=2||b.u32(8)!=d.size()||b.u32(16)!=0x4E4F534A||n>16*1024*1024||n%4||
-       n+28>d.size()||b.u32(n+24)!=0x004e4942||b.u32(n+20)!=d.size()-n-28)fail("Invalid GLB chunks.");
-    auto doc=json::parse((const char*)d.data()+20,n);
+    src::GlbChunks c;
+    try{c=src::glb_chunks(d.data(),d.size());}catch(const std::exception&){fail("Invalid GLB chunks.");}
+    if(!c.json||c.json!=d.data()+20||!c.bin||c.json_size>16*1024*1024||Bytes(d).u32(8)!=d.size()||
+       size_t(d.data()+d.size()-c.bin)>c.bin_size+3)fail("Invalid GLB chunks.");
+    auto doc=json::parse((const char*)c.json,c.json_size);
     if(doc["asset"]["version"].str()!="2.0"||doc["buffers"].size()!=1||!doc["meshes"].is_arr())fail("Unsupported model format.");
     for(auto key:{"images","buffers"})for(auto& p:doc[key].items())if(p.has("uri"))fail("External content is disabled.");
     bool vrm=doc["extensions"]["VRM"].is_obj()||doc["extensions"]["VRMC_vrm"].is_obj();
@@ -47,7 +47,7 @@ inline gtafits::Picture renderSource(const src::Source& s){
     std::vector<V3> pos;
     for(auto& p:s.parts){
         unsigned base=unsigned(pos.size());
-        if(f.idx.size()+p.idx.size()>3*300000)fail("Preview limit is 300,000 triangles.");
+        if(f.idx.size()+p.idx.size()>3*src::MAX_TRIANGLES)fail("Preview limit is 2,000,000 triangles.");
         for(auto v:p.pos){
             if(!std::isfinite(v[0]+v[1]+v[2])||std::max({std::abs(v[0]),std::abs(v[1]),std::abs(v[2])})>10000)
                 fail("Invalid avatar coordinates.");

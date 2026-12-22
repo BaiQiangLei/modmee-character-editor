@@ -484,8 +484,11 @@ void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Setti
     }
 
     if (const std::string why = st_hook_install(); !why.empty()) {
-        if (say)
+        static std::string said;  // it is asked for again every second: one line per reason
+        if (say && said != why) {
+            said = why;
             logf("clothes fit: cannot be applied - %s", why.c_str());
+        }
         return;
     }
     st_hook_attach();

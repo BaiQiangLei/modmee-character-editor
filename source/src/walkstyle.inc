@@ -34,6 +34,11 @@
 // Lucia or Jason aims, shoots, melees or goes into cover - and with walk_motion=1 also while a weapon is in hand or they
 // strafe - ours comes off. Also listen for attack input before those states
 // begin and wait for a quiet interval before resuming the borrowed walk.
+// GUESS (walk_hold=1, #110 "your character won't be able to turn and shoot without constantly being refreshed", at a mounted
+// machine gun): there no weapon is in hand, so between two bursts nothing said "fighting" and ours went back on after 0.85 s
+// and off again with the next burst, each time a change on the body (players' logs: up to 176 fights in a session, two in
+// five of them within 5 s after ours went back on). So once off, it stays off while they sit in a vehicle or at something
+// they are attached to, where no walk can be seen; and when one fight follows another the quiet interval gets longer.
 // Never polled back on: it goes on at the game's own events - a pick, F5 closing, a new body (model change, death, a
 // switch), a load or black screen ending, a cutscene ending, being alive again, a fight ending. A style a mission puts
 // on after ours (the field holds a third value) is left alone (GUESS: missions' own walks, T-WS7).
@@ -55,6 +60,8 @@ constexpr uint64_t IS_PED_ARMED = 0xF5C1568E3496F097ULL;                   // (P
 constexpr uint64_t IS_PED_STRAFING = 0xD21B81F61BA480DDULL;                // (Ped) -> b
 constexpr uint64_t IS_PED_DEAD_OR_DYING = 0x7736AFC7CCE82124ULL;           // (Ped) -> b
 constexpr uint64_t IS_CUTSCENE_PLAYING = 0x5729033625EDA6F2ULL;            // () -> b
+constexpr uint64_t IS_PED_IN_ANY_VEHICLE = 0xE2DA35F466854298ULL;          // (Ped) -> b
+constexpr uint64_t IS_ENTITY_ATTACHED = 0x40A63F48119529C5ULL;             // (Entity) -> b
 }  // namespace nat
 // the game's code this reads with (first bytes checked before any use; a part whose bytes differ stays off and says so)
 const Site S_RESOLVE{0x008A17A0, {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x8b, 0x9a, 0x9c, 0x00, 0x00, 0x00, 0x48, 0x89, 0xce,
@@ -444,6 +451,10 @@ struct Live {
     double motion_at = -1;   // its asset asked for at (a bounded wait, 5 s)
     bool held = false;       // taken off for a fight
     double resume_after = 0;
+    double quiet = 0.85;     // walk_hold: how long it has to be quiet before ours goes on again
+    double back_at = -1e9;   // ... when ours went on again after the last fight
+    double active_at = -1e9; // ... the last tick with an attack, aiming or cover
+    bool seat = false;       // ... said once per fight: it waits until they are up
     uint32_t left = 0;       // a third style found in the field (a mission's): left alone until the next event
     // walk_motion=1: their archetype at the loco part's +0x150 (the game's own update switches the body to it)
     uint32_t loco = 0;            // what we wrote (0 none)
@@ -765,8 +776,20 @@ void tick()
     const bool pressed = any && !open && !cut && !dead && attack_input();
     const bool active = any && !open && (pressed || (g_cfg.walk_style_fight
         ? fighting(h, g_cfg.walk_motion && want.loco) : ask(nat::IS_PED_IN_MELEE_COMBAT, h)));
-    if (active)
-        g_live.resume_after = g_now + 0.85;
+    if (active) {
+        if (!g_live.fight)  // one fight after another: wait longer each time, up to 6.8 s
+            g_live.quiet = g_cfg.walk_hold && g_now - g_live.back_at < 5 ? std::min(g_live.quiet * 2, 6.8) : 0.85;
+        g_live.resume_after = g_now + g_live.quiet;
+        g_live.active_at = g_now;
+    } else if (g_cfg.walk_hold && g_live.fight && any && !cut && !dead &&
+               // (attached to something: 30 s at most, so nothing that is always attached keeps ours off for good)
+               (ask(nat::IS_PED_IN_ANY_VEHICLE, h) || (g_now - g_live.active_at < 30 && ask(nat::IS_ENTITY_ATTACHED, h)))) {
+        g_live.resume_after = std::max(g_live.resume_after, g_now + 0.85);
+        if (!g_live.seat)
+            logf("walk style: %s sits at something - the picked walk stays off until they are up (modmee.ini walk_hold=0: back on after "
+                 "each burst)", who_name(who).c_str());
+        g_live.seat = true;
+    }
     const bool fight = any && (active || (g_live.fight && (g_now < g_live.resume_after || open || cut || dead)));
     g_live.ped = p, g_live.who = who, g_live.load = g_load_over_gen, g_live.open = open, g_live.cut = cut, g_live.dead = dead, g_live.seen = true;
     if (fight != g_live.fight) {
@@ -774,9 +797,11 @@ void tick()
         if (fight) {  // our walk off: aiming, shooting, melee and cover (and weapons in hand) are the game's own
             take_off(h, p, pressed ? "a fight began: player input" : "a fight began: player state");
             g_live.held = true;
+            g_live.seat = false;
             g_live.put = want;
             return;
         }
+        g_live.back_at = g_now;
         if (g_live.held && !why)
             why = "the fight ended";
         g_live.held = false;

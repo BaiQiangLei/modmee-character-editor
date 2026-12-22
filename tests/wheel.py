@@ -47,7 +47,7 @@ void slots(){
 }
 #include "wheel.inc"
 constexpr size_t GT_MAX=255;
-struct { bool enabled=true,body_meshes=true,dress_gate=true,f5_session_yield=true,f5_body_calm=true; }g_cfg;
+struct { bool enabled=true,body_meshes=true,dress_gate=true,f5_session_yield=true,f5_body_calm=true,slider_return=true; }g_cfg;
 enum class Stage {Ready}; Stage g_stage=Stage::Ready;
 enum class OlState {Apply,On};
 struct {uint32_t who=PERSCHAR_JASON; List items; bool kill=false; OlState st=OlState::On;}g_ol;
@@ -82,8 +82,9 @@ uint32_t g_gt_pend_gen=0;
 double g_gt_pend_at=0;
 bool g_load_had_screen=false;
 """ + section(gate,"struct StoryPending {","uint32_t g_gt_pend_gen") + section(gate,"struct MissedDress {","SRWLOCK g_gt_miss_mx") + r"""
-struct GtRegs{uintptr_t rcx=11;int given=-1;};
-""" + section(gate,"struct GtGame {","// Pin the actual complete outfit") + r"""
+struct GtRegs{uintptr_t rcx=11;int given=-1;uint64_t rdx=0;};
+""" + section(gate,"struct OriginalCheck {","void gt_hand(GtRegs* r, const uint8_t* look12)") + section(
+    gate,"struct GtGame {","// Pin the actual complete outfit") + r"""
 GtOut outfit(const List& items,uint8_t id=0){
     GtOut o;o.look[0]=id;o.want=items;return o;
 }
@@ -107,7 +108,7 @@ int gt_fits_raw(const uint8_t* look,uint64_t,uint64_t*){
 void gt_hand(GtRegs* r,const uint8_t* look){r->given=look[0];}
 std::string gt_diff(const List&,const List&){return {};}
 void gt_say(const char*,...){}
-""" + section(gate,"bool wheel_allowed(","void wheel_sample(") + section(gate,"bool wheel_answer(","// One request of the game's to dress") + r"""
+""" + section(gate,"bool wheel_allowed(","void wheel_sample(") + section(gate,"bool wheel_answer(",'#include "salon.inc"') + r"""
 struct Ped {bool valid()const{return true;}};
 Ped real_player_ped(){return {};}
 uint32_t gt_who_of(uintptr_t){return g_who_played;}
@@ -141,11 +142,11 @@ bool gt_read_raw(const uint8_t*,Item* raw,uint32_t* n){
     return *n!=0;
 }
 """ + section(gate,"Item g_gt_miss_items[GT_MAX];","std::atomic<uint32_t> g_gt_seen_seq") + section(
-    gate,"struct OriginalCheck {","void gt_hand(GtRegs* r, const uint8_t* look12)") + section(
     gate,"void gt_miss_note(","// Only the script tick creates collections.") + section(
     gate,"void gt_missed_me()","    g_wheel_picked=false;") + r"""
     pass_through=game;
 }
+void salon_keep(){}  // salon.inc: tests/salon_picks.py
 void dispatch(){
 """ + section(gate,"    if (uint32_t m = g_gt_me_missed.load();","    wheel_sample();") + r"""
     tick(); // No new equipped sample is due between these callbacks.
@@ -715,8 +716,11 @@ int main(){
     printf("PASS %d hat/mask/glasses changes, actor, load, set, reset and clothing guards\n",count);
 }
 """
-with tempfile.TemporaryDirectory() as tmp:
-    exe = Path(tmp) / "wheel"
-    subprocess.run(["clang++","-std=c++20","-O1","-fsanitize=address,undefined",
-                    "-I",src,"-x","c++","-","-o",exe],input=code,text=True,check=True)
-    subprocess.run([exe],check=True)
+def run(program, name="wheel"):
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = Path(tmp) / name
+        subprocess.run(["clang++","-std=c++20","-O1","-fsanitize=address,undefined",
+                        "-I",src,"-x","c++","-","-o",exe],input=program,text=True,check=True)
+        subprocess.run([exe],check=True)
+if __name__ == "__main__":
+    run(code)

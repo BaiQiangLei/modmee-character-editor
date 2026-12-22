@@ -29,7 +29,9 @@ with tempfile.TemporaryDirectory() as tmp:
                                                                        "modmee_language", "modmee_src_shape"))}
         assert z.read("bin/vise/plugins/modmee_core/additem-hosts.txt") == (root/"tools/clothing/app/additem-hosts.txt").read_bytes()
         assert z.read("Modmee-docs/NOTICE-vicecitystudio.md") == (root/"NOTICE-vicecitystudio.md").read_bytes()
+        assert z.read("Modmee-docs/NOTICE-vicepeds.md") == (root/"NOTICE-vicepeds.md").read_bytes()
         assert members == {"bin/vise/plugins/"+name for name in expected}
+        assert z.read("Modmee-docs/NOTICE-furrvi-viceped.md") == (root/"NOTICE-furrvi-viceped.md").read_bytes()
         for line in z.read("Modmee-docs/SHA256SUMS.txt").decode().splitlines():
             digest, name = line.split("  ")
             assert hashlib.sha256(z.read(name)).hexdigest() == digest

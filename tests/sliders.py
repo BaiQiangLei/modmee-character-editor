@@ -50,8 +50,8 @@ known = {"player_jason": 0x072B3FF4, "gcplasticbreasts": 0xB0EAE798, "gcweighbel
          "IK_L_Hand": 0xB14F571A, "PH_L_Hand": 0x3331F5D7, "SKEL_Head": 0x34C53E77, "OH_FacingDir": 0x0A0C539B}
 bad = [n for n, h in known.items() if joaat(n) != h]
 check("joaat: matches the game's player_jason, SixNG's confirmed gcplasticbreasts / gcweighbelly and 4 GTA bone names", not bad, str(bad))
-m = re.search(r"PERSCHAR_JASON = 0x([0-9A-Fa-f]{8})u", creator)
-check("joaat: creator.inc's PERSCHAR_JASON is joaat(player_jason)", m and int(m.group(1), 16) == joaat("player_jason"))
+m = re.search(r"PERSCHAR_JASON = 0x([0-9A-Fa-f]{8})u", plugin)
+check("joaat: plugin.cpp's PERSCHAR_JASON is joaat(player_jason)", m and int(m.group(1), 16) == joaat("player_jason"))
 
 # SixNG's CONTROLS (name, rig input for values above zero, for values below zero) - data, GPL-3.0
 SIXNG = {
@@ -133,7 +133,9 @@ STUB = r'''
 #include <unordered_map>
 #include <vector>
 std::filesystem::path g_dir;
-constexpr uint32_t PERSCHAR_LUCIA = 1;
+constexpr uint32_t PERSCHAR_LUCIA = 1, PERSCHAR_JASON = 0x072b3ff4u;
+#include <utility>
+#include "builtin_lists.inc"
 uint32_t g_cc_who = 0;
 struct { bool on = false; } g_pe;
 struct { bool on = false, cross = false; } g_subj;
@@ -503,7 +505,7 @@ with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / "sliders"
     (Path(tmp) / "sliders.cpp").write_text(code)
     r = subprocess.run(["clang++", "-std=c++20", "-O1", "-g", "-fsanitize=address,undefined", "-Wall", "-Wno-unused-function",
-                        "-Wno-unused-variable", "-Wno-unused-but-set-variable", str(Path(tmp) / "sliders.cpp"), "-o", str(exe)],
+                        "-Wno-unused-variable", "-Wno-unused-but-set-variable", "-I", str(ROOT / "source/src"), str(Path(tmp) / "sliders.cpp"), "-o", str(exe)],
                        capture_output=True, text=True)
     check("the real naming + measurement code builds with clang (stub game)", r.returncode == 0, r.stderr[-3000:])
     if r.returncode == 0:

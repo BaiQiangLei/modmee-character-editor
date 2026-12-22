@@ -192,9 +192,10 @@ public:
             if(!note.empty())row(4,note);
             for(const auto& msg:inspected.notes)if(msg.starts_with("Character slots "))row(4,msg);
             if(noSlot())row(4,"No free character slot. Existing characters stay intact. Remove one under Models > Your imported characters to import this one.");
-            else if(tooLarge())row(4,"Reduce the whole model to 65,535 triangles and 128 MiB or less before converting.");
+            else if(tooLarge())row(4,"This model is too large: at most 500,000 triangles and 256 MiB.");
             else if(!h_.characters_ready())row(4,"Play as needs VISE ABI 1.6 with hooks, script tick and game natives. Check the host before importing.");
             else {
+                if(triangles()>65535)row(4,"The game holds 65,535 triangles per character. Modmee brings this one down to 60,000, face and hands last.");
                 if(!bound)row(4,"No skinned parts found. Switch to auto-rig only for a full, upright A or T pose.");
                 row(0,"Skeleton",AutoRig,0,autoRig?"Auto-rig unskinned":"Use model rig");
                 row(4,"Confirm you may adapt this whole model for gameplay. Existing slots stay intact.");
@@ -732,7 +733,7 @@ private:
         for(const auto& part:inspected.parts)count+=size_t(part.triangles);
         return count;
     }
-    bool tooLarge() const{return inspected.size>(128ull<<20)||triangles()>65535;}
+    bool tooLarge() const{return inspected.size>src::MODEL_LIMIT||triangles()>src::CHARACTER_TRIANGLES;}
     bool noSlot()const{
         return std::any_of(inspected.notes.begin(),inspected.notes.end(),[](const std::string& s){
             return s.starts_with("Character slots 8/8")||s.starts_with("Character slots unavailable");
@@ -740,7 +741,7 @@ private:
     }
     bool characterFile() const{
         auto e=lower(u8(plan.source.extension()));
-        return reviewSource && !plan.credit.empty() && (e==".vrm"||e==".glb"||e==".gltf");
+        return reviewSource && !plan.credit.empty() && (e==".vrm"||e==".glb"||e==".gltf"||e==".character");
     }
     bool dirty_ = false;
     int lead_ = 0, listed_lead_ = 0;
@@ -863,11 +864,11 @@ private:
             if (!it->is_regular_file(e2))
                 continue;
             const std::string ext = lower(u8(p.extension()));
-            const bool want = browsing == For::Garment ? (ext == ".glb" || ext == ".gltf" || ext == ".vrm" || ext == ".obj" || ext == ".fbx")
+            const bool want = browsing == For::Garment ? (ext == ".glb" || ext == ".gltf" || ext == ".vrm" || ext == ".obj" || ext == ".fbx" || ext == ".stl" || ext == ".ply")
                             : browsing == For::Vicerpf ? lower(name) == "vicerpf.exe" || ext == ".exe"
                             : browsing == For::GameFolder ? lower(name) == "packs.rpf"
                                                        : false;
-            if (!want)
+            if (!want && !(browsing == For::Garment && ext == ".character" && !pending_credit.empty()))  // (VicePeds: whole characters)
                 continue;
             const uintmax_t size = it->file_size(e2);
             char b[48];

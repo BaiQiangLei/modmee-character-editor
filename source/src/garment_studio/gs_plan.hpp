@@ -17,6 +17,7 @@ struct Plan {
     Kind kind = Kind::Top;
     std::vector<int> parts;     // chosen meshes (indices of the inspected list); empty: refused
     int colours = 8;            // at most this many fabric regions (1..8)
+    bool finished = false;      // already fitted to the body: its shape stays as it is (gs_finished.hpp)
     fit::Adjust adjust;
     std::array<int, 8> region_rgb{-1, -1, -1, -1, -1, -1, -1, -1};  // player's colour per region, -1: as read from the file
     std::string label;          // the name shown in F5
@@ -39,6 +40,8 @@ struct Plan {
             s += (i ? "," : " ") + std::to_string(ps[i]);
         s += "\n";
         s += "colours " + std::to_string(colours) + "\n";
+        if (finished)
+            s += "finished 1\n";
         char b[256];
         snprintf(b, sizeof b, "size %.4f\nwidth %.4f\ndepth %.4f\nlength %.4f\noffset %.4f %.4f %.4f\nturn %.2f %.2f %.2f\n", adjust.size, adjust.width,
                  adjust.depth, adjust.length, adjust.offset[0], adjust.offset[1], adjust.offset[2], adjust.yaw, adjust.pitch, adjust.roll);
@@ -128,6 +131,10 @@ inline Plan parse_plan(const std::string& text)
             if (rest.size() != 1 || rest[0] < '1' || rest[0] > '8')
                 bad();
             p.colours = rest[0] - '0';
+        } else if (key == "finished") {
+            if (rest != "1")
+                bad();
+            p.finished = true;
         } else if (key == "size") {
             if (!parse_float(rest, 0.5f, 2.0f, p.adjust.size))
                 bad();

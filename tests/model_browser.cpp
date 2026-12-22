@@ -673,7 +673,8 @@ int main(int argc,char** argv){
     reply=list;click(Search);tick();click(Review);reply=imported;click(Character);tick();g_studio.tick();
     assert(g_studio.page==ui::Page::Avatar&&g_studio.plan.credit.find(c.source)!=string::npos);
     auto count=g_studio.inspected.parts[0].triangles;
-    g_studio.inspected.parts[0].triangles=65536;
+    // Above 65,535 triangles the converter brings a model down, so only its memory limit stops one here.
+    g_studio.inspected.parts[0].triangles=int(mgs::src::CHARACTER_TRIANGLES)+1;
     g_studio.press(ui::AvatarNew,0);assert(!g_host.avatarJob);
     g_studio.inspected.parts[0].triangles=count;
     g_studio.inspected.notes.push_back("Character slots 8/8 in use or reserved.");

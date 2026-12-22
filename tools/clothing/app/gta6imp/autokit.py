@@ -190,7 +190,7 @@ def encode(g,b):
                                 len(pos),axis=0)
                 attrs[slot]=a.tobytes()
             vb=W.encode_blob(dr.buf_bytes(r['vb']),len(pos),attrs,posq[indices],base,step)
-            ib,info=W.build_ib(dr.buf_bytes(r['ib']),tri,pos,geo['pos'],geo['tris'])
+            ib,info=W.build_ib(dr.buf_bytes(r['ib']),tri,pos)
             if info['nremap']>65535:
                 raise ValueError('u16 meshlet remap overflow')
             dr.set_geometry(gi,vb,ib,info,len(pos),pos=pos)

@@ -49,30 +49,13 @@ def scene_graph(j):
 
 
 def read_glb(path,static=False,scene=None):
-    require(path.is_file() and 32<=path.stat().st_size<=128<<20,'invalid GLB size')
-    with path.open('rb') as f:
-        require(struct.unpack('<4sII',f.read(12))==(b'glTF',2,path.stat().st_size),'expected GLB v2')
-        chunks=[]
-        for tag,limit in [(b'JSON',8<<20),(b'BIN\0',128<<20)]:
-            n,typ=struct.unpack('<I4s',f.read(8))
-            require(typ==tag and n<=limit and n%4==0,'invalid GLB chunk')
-            chunk=f.read(n)
-            require(len(chunk)==n,'truncated GLB')
-            chunks.append(chunk)
-        require(not f.read(1),'extra chunks')
-    j=json.loads(chunks[0])
-    b=chunks[1]
-    require(j['asset']['version']=='2.0' and set(j.get('extensionsRequired',[]))<={'VRMC_vrm','VRM','KHR_texture_transform',
-                'KHR_materials_pbrSpecularGlossiness','KHR_materials_unlit'},
-            'unsupported GLB version or required extensions')
+    from tools import intake
+    require(path.is_file() and 32<=path.stat().st_size<=intake.FILE_LIMIT,'invalid GLB size')
+    j,b=intake.split(path.read_bytes())
+    require(j['asset']['version']=='2.0','use glTF 2.0')
+    intake.extensions(j)
     # Bake base colour only. Preserve a supplied metallic-roughness fallback.
-    for material in j.get('materials',[]):
-        spec=material.get('extensions',{}).get('KHR_materials_pbrSpecularGlossiness',{})
-        if spec:
-            pbr=material.setdefault('pbrMetallicRoughness',{})
-            if 'baseColorTexture' not in pbr:
-                if 'diffuseTexture' in spec:pbr['baseColorTexture']=spec['diffuseTexture']
-                pbr['baseColorFactor']=spec.get('diffuseFactor',pbr.get('baseColorFactor',[1,1,1,1]))
+    intake.gloss(j)
     require(len(j.get('nodes',[]))<=8192 and len(j.get('skins',[]))<=64,'expected one armature with up to 64 skins')
     if callable(scene):scene=scene(j)
     if scene is not None:j['scene']=scene
@@ -85,20 +68,7 @@ def read_glb(path,static=False,scene=None):
     if not static:require(has_skin,'no skeleton found. Enable auto-rig only for an upright A or T pose')
     else:require(not has_skin,'this model already has a skeleton. Disable auto-rig')
     require(len(j['buffers'])==1 and 'uri' not in j['buffers'][0],'use embedded resources')
-    length=j['buffers'][0]['byteLength']
-    require(0<=len(b)-length<=3,'invalid byte length')
-    for v in j['bufferViews']:
-        a,n=v.get('byteOffset',0),v['byteLength']
-        require(v['buffer']==0 and type(a)==type(n)==int and 0<=a<a+n<=length,'bad buffer view')
-    pixels=0
-    for img in j.get('images',[]):
-        require('uri' not in img and img.get('mimeType') in ('image/png','image/jpeg'),'embed PNG or JPEG')
-        view=pick(j['bufferViews'],img['bufferView'])
-        start=view.get('byteOffset',0)
-        with Image.open(io.BytesIO(b[start:start+view['byteLength']]),formats=['PNG','JPEG']) as im:
-            pixels+=im.width*im.height
-            require(max(im.size)<=8192 and pixels<=64*1024*1024,'texture pixel budget exceeded')
-            im.verify()
+    j,b=intake.tidy(j,b)
     return j,b
 
 def read_rows(j,b,stream,count,columns,dtype,*,sparse=False):
@@ -121,7 +91,12 @@ def read_rows(j,b,stream,count,columns,dtype,*,sparse=False):
     return rows
 
 
-def unpack(j,b,idx,shape,limit=196605):
+# Read from one model; what the game takes is made from them. The import runs beside the game and may use 2 GB.
+TRIANGLES=500_000
+LIMIT=3*TRIANGLES   # points
+
+
+def unpack(j,b,idx,shape,limit=LIMIT):
     a=pick(j['accessors'],idx)
     require(isinstance(a,dict) and a.get('type')==shape,'unsupported accessor shape')
     component=a.get('componentType')
@@ -164,16 +139,7 @@ def bind_matrices(j,b,skin):
     return mats
 
 
-def rig(j,b,names,manual,graph):
-    # Extra skins may reference subsets of the same complete armature, in
-    # their own vertex space and joint order. Compare every shared bind.
-    _,parent,active=graph
-    used={node['skin'] for i,node in enumerate(j['nodes']) if i in active and 'mesh' in node and 'skin' in node}
-    require(used,'unskinned mesh: bind all objects to one armature')
-    main=max(sorted(used),key=lambda k:len(pick(j['skins'],k)['joints']))
-    skin=j['skins'][main]
-    nodes=skin['joints']
-    require(17<=len(nodes)<=512 and len(set(nodes))==len(nodes),'invalid skeleton')
+def aliases_for(names,raw):
     aliases={key(k):i for i,k in enumerate(names)}
     for side,letter in [('left','L'),('right','R')]:
         for native,src in [('UpperArm','arm'),('LowerArm','forearm'),('Hand','hand'),
@@ -185,7 +151,6 @@ def rig(j,b,names,manual,graph):
             aliases[unreal+letter.lower()]=k
     aliases.update(pelvis=0,spine0=1,spine01=1,spine03=2,upperchest=2,neck1=3,neck01=3,spine2=2)
     for i,mid in enumerate(('hips','spine','chest','neck','head')):aliases['jbipc'+mid]=i
-    raw=[pick(j['nodes'],k).get('name','') for k in nodes]
     # On the complete five-segment Unreal chain use the highest spine as the
     # chest pivot. Intermediate weights still land on the two target groups.
     long_spine=all(('spine0'+str(i)) in {key(s) for s in raw} for i in range(1,6))
@@ -194,7 +159,11 @@ def rig(j,b,names,manual,graph):
         aliases['spine02']=1 # intermediate weights follow lower spine, not a second anchor
     else:aliases['spine02']=2
     if not any(key(s) in ('chest','upperchest','spine2') for s in raw): aliases['spine1']=2
-    groups=[aliases.get(key(k)) for k in raw]
+    return aliases,long_spine
+
+
+def declared(j,nodes,raw,names,manual,aliases):
+    """What the file itself says about its joints: the humanoid table of a VRM, and the player's own choice."""
     # VRM 0.x stores a list. VRM 1.0 stores a dictionary. A source joint name
     # can be in any language because the humanoid table is keyed by node id.
     ext=j.get('extensions',{})
@@ -215,6 +184,12 @@ def rig(j,b,names,manual,graph):
     for k,v in manual.items():
         require(raw.count(k)==1 and k and v in names,'invalid or ambiguous joint override')
         specified[raw.index(k)]=names.index(v)
+    return specified
+
+
+def known(nodes,raw,names,manual,parent,aliases,long_spine,specified):
+    """Skeletons whose names we know by heart: one joint for each of the 17, the others follow what they hang on."""
+    groups=[aliases.get(key(k)) for k in raw]
     for k,group in specified.items():groups[k]=group
     anchors=[]
     for i,name in enumerate(names):
@@ -235,23 +210,104 @@ def rig(j,b,names,manual,graph):
             seen.add(node);node=parent[node]
             if node in nodes and groups[nodes.index(node)] is not None:
                 groups[k]=groups[nodes.index(node)];break
+    return groups,anchors
+
+
+def skin_load(j,b,graph,skin,count):
+    """How much skin hangs on each joint, where that skin is and which joint holds it."""
+    from tools import parts
+    load=np.zeros(count)
+    points,owner=[],[]
+    for i in sorted(graph[2]):
+        node=j['nodes'][i]
+        if 'mesh' not in node or node.get('skin')!=skin:continue
+        for m in pick(j['meshes'],node['mesh'])['primitives']:
+            a=m['attributes']
+            if 'JOINTS_0' not in a or 'WEIGHTS_0' not in a:continue
+            pos=unpack(j,b,a['POSITION'],'VEC3').astype(float)
+            idx,wt=parts.influences(j,b,a,len(pos))
+            require(idx.max()<count,'invalid skin weights')
+            np.add.at(load,idx,wt)
+            points.append(pos)
+            owner.append(idx[np.arange(len(idx)),wt.argmax(1)])
+    points=np.vstack(points) if points else np.zeros((0,3))
+    owner=np.concatenate(owner).astype(int) if owner else np.zeros(0,int)
+    step=max(1,len(points)//40000)
+    return load,points[::step],owner[::step]
+
+
+def rig(j,b,names,manual,graph):
+    # Extra skins may reference subsets of the same complete armature, in
+    # their own vertex space and joint order. Compare every shared bind.
+    _,parent,active=graph
+    used={node['skin'] for i,node in enumerate(j['nodes']) if i in active and 'mesh' in node and 'skin' in node}
+    require(used,'unskinned mesh: bind all objects to one armature')
+    first=None
+    # The largest armature is the body. Hair or clothes may have one of their own.
+    for main in sorted(sorted(used),key=lambda k:-len(pick(j['skins'],k)['joints'])):
+        try:return armature(j,b,names,manual,graph,used,main)
+        except ValueError as error:first=first or error
+    raise first
+
+
+def armature(j,b,names,manual,graph,used,main):
+    from tools import bones,parts
+    _,parent,active=graph
+    skin=j['skins'][main]
+    nodes=skin['joints']
+    require(len(nodes)<=1024 and len(set(nodes))==len(nodes) and
+            all(type(n) is int and 0<=n<len(j['nodes']) for n in nodes),'invalid skeleton')
+    raw=[str(pick(j['nodes'],k).get('name') or '') for k in nodes]
+    aliases,long_spine=aliases_for(names,raw)
     mats=bind_matrices(j,b,skin)
-    pivots=np.linalg.inv(mats[anchors])[:,:3,3]
-    require(np.isfinite(pivots).all(),'invalid bind positions')
-    mapping=np.array([-1 if x is None else x for x in groups])
+    specified=declared(j,nodes,raw,names,manual,aliases)
+    missing=[]
+    note=''
+    order={n:i for i,n in enumerate(nodes)}
+    def above(node):
+        seen=0
+        while node in parent:
+            node=parent[node];seen+=1
+            require(seen<1024,'cycle in skeleton')
+            if node in order:return order[node]
+        return -1
+    try:
+        groups,anchors=known(nodes,raw,names,manual,parent,aliases,long_spine,specified)
+        pivots=np.linalg.inv(mats[anchors])[:,:3,3]
+        require(np.isfinite(pivots).all(),'invalid bind positions')
+    except ValueError as reason:
+        # A joint nothing hangs on may carry any matrix. Only its place counts here.
+        flat=abs(np.linalg.det(mats[:,:3,:3]))<1e-18
+        safe=np.where(flat[:,None,None],np.eye(4),mats)
+        place=np.linalg.inv(safe)[:,:3,3]
+        load,points,owner=skin_load(j,b,graph,main,len(nodes))
+        line=[above(n) for n in nodes]
+        # Joints without skin far away from it (controls, floor targets) say nothing about the body.
+        hit=bones.find(raw,line,place,load,points,{names[g]:k for k,g in specified.items()},owner)
+        if hit is None:raise reason
+        _,groups,pivots,missing,note=hit
+    # A joint that hangs on nothing we know follows the nearest part of the body.
+    lost=[k for k,g in enumerate(groups) if g is None]
+    if lost:
+        safe=np.where((abs(np.linalg.det(mats[:,:3,:3]))<1e-18)[:,None,None],np.eye(4),mats)
+        place=np.linalg.inv(safe)[:,:3,3]
+        for k in lost:groups[k]=bones.nearest(pivots,place[k])
+    mapping=np.array(groups)
     tables={main:(mapping,None)}
     for i in sorted(used-{main}):
         extra=pick(j['skins'],i)
         ids=extra['joints']
-        require(0<len(ids)<=len(nodes) and len(set(ids))==len(ids) and set(ids)<=set(nodes),
-                'all skinned meshes must use one shared armature')
-        idx=np.array([nodes.index(t) for t in ids])
+        if not (0<len(ids)<=len(nodes) and len(set(ids))==len(ids) and set(ids)<=set(nodes)):
+            continue # an armature of its own: its meshes are brought over through the scene
+        idx=np.array([order[t] for t in ids])
         changes=np.linalg.inv(mats[idx])@bind_matrices(j,b,extra)
         transform=changes[0]
-        require(np.allclose(changes,transform,atol=2e-5) and np.linalg.det(transform[:3,:3])>0,
-                'incompatible bind spaces on additional skin')
-        tables[i]=(mapping[idx],transform)
-    return tables,pivots
+        if np.allclose(changes,transform,atol=2e-5) and np.linalg.det(transform[:3,:3])>0:
+            tables[i]=(mapping[idx],transform)
+    body=parts.Body(j,b,graph,main,nodes,mats,mapping)
+    body.missing=missing
+    body.note=note
+    return tables,pivots,body
 
 
 def apply_morphs(j,b,pos,targets,defaults):
@@ -262,8 +318,6 @@ def apply_morphs(j,b,pos,targets,defaults):
         require(type(weight) in (int,float) and abs(weight)<=8,'invalid morph weight')
         if weight==0 or 'POSITION' not in target:continue
         accessor=pick(j['accessors'],target['POSITION'])
-        require(accessor.get('componentType')==5126 and not accessor.get('normalized'),
-                'expected float morph offsets')
         require(accessor.get('count')==len(pos),'morph vertex count mismatch')
         delta=unpack(j,b,target['POSITION'],'VEC3')
         require(delta.shape==pos.shape,'morph vertex count mismatch')
@@ -279,9 +333,9 @@ def diffuse_uv(j,b,attributes,texture,count):
     require(isinstance(tr,dict),'invalid texture transform')
     index=tr.get('texCoord',texture.get('texCoord',0))
     require(type(index) is int and 0<=index<=255,'invalid texture coordinate index')
-    key='TEXCOORD_'+str(index)
-    require(not texture or key in attributes,'missing UVs')
-    uv=unpack(j,b,attributes[key],'VEC2') if key in attributes else np.zeros((count,2))
+    # A mesh without a layout shows the corner of its picture, as viewers draw it.
+    key=next((k for k in ('TEXCOORD_'+str(index),'TEXCOORD_0') if k in attributes),None)
+    uv=unpack(j,b,attributes[key],'VEC2') if key else np.zeros((count,2))
     require(len(uv)==count and np.max(abs(uv))<10000,'invalid UVs')
     if tr:
         uv=uv.astype(float)
@@ -293,15 +347,41 @@ def diffuse_uv(j,b,attributes,texture,count):
         angle=tr.get('rotation',0.)
         require(type(angle) in (int,float) and abs(angle)<1e6,'invalid texture rotation')
         cs,sn=np.cos(angle),np.sin(angle)
-        uv=(uv*pair('scale',[1,1]))@np.array([[cs,sn],[-sn,cs]])+pair('offset',[0,0])
+        # counter-clockwise, as in the example of the extension and as Blender and three.js do it
+        uv=(uv*pair('scale',[1,1]))@np.array([[cs,-sn],[sn,cs]])+pair('offset',[0,0])
         require(np.max(abs(uv))<10000,'UVs out of bounds after texture transform')
     return uv
 
 
-def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,garment=False,normals=None):
-    from tools import vertex_colour
+def outline(j,b,mat,limit):
+    """How much of a see-through material shows: None for all of it, else a field that is positive where it does."""
+    from tools import cutout
+    mode=mat.get('alphaMode','OPAQUE')
+    pbr=mat['pbrMetallicRoughness']
+    factor=float(pbr.get('baseColorFactor',[1]*4)[3])
+    if mode=='OPAQUE':return None,(10497,10497)
+    # BLEND shows what is at least half there. A game surface is there or it is not.
+    level=float(mat.get('alphaCutoff',.5)) if mode=='MASK' else .5
+    require(np.isfinite(level),'invalid alpha cutoff')
+    level=min(max(level,1/255),1.)
+    tex=pbr.get('baseColorTexture')
+    if not tex:return cutout.alpha_map(None,factor,level),(10497,10497)
+    texture=pick(j['textures'],tex['index'])
+    image=pick(j['images'],texture['source'])
+    view=pick(j['bufferViews'],image['bufferView'])
+    start=view.get('byteOffset',0)
+    sampler=pick(j['samplers'],texture['sampler']) if 'sampler' in texture else {}
+    with Image.open(io.BytesIO(b[start:start+view['byteLength']]),formats=['PNG','JPEG']) as im:
+        require(im.width*im.height<=limit,'texture pixel budget exceeded')
+        field=cutout.alpha_map(im,factor,level)
+    return field,(sampler.get('wrapS',10497),sampler.get('wrapT',10497))
+
+
+def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,garment=False,normals=None,finished=False,cap=None):
+    from tools import vertex_colour,cutout,parts,simplify
     j,b=read_glb(path,static,scene)
     graph=scene_graph(j)
+    body=None
     if garment and static is None:
         static=not any('skin' in j['nodes'][i] and 'mesh' in j['nodes'][i] for i in graph[2])
         if static:overrides=None
@@ -309,7 +389,13 @@ def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes
         from tools import auto_rig
         require(not overrides,'joint overrides require an existing skeleton')
         tables=auto_rig.node_transforms(j,graph)
-    else:tables,joints=rig(j,b,names,overrides or {},graph)
+    elif finished:
+        # Skinned to the game's own skeleton already: every bone keeps its name and its weights.
+        from tools import finished as native
+        require(not overrides,'a finished model needs no joint overrides')
+        tables,joints=native.tables(j,b,graph)
+        names=joints.names
+    else:tables,joints,body=rig(j,b,names,overrides or {},graph)
     from tools import model_shapes,model_palette
     if palette is not None or editor is not None:
         available=model_palette.catalog(j,graph[2])
@@ -321,12 +407,15 @@ def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes
     for node_id,node in enumerate(j['nodes']):
         if node_id not in graph[2] or 'mesh' not in node:continue
         key=node_id if static else node.get('skin')
-        require(key in tables,'unskinned mesh: bind all objects to one armature')
+        loose=None
+        if key not in tables:
+            require(body is not None,'unskinned mesh: bind all objects to one armature')
+            loose=node_id
         mesh=pick(j['meshes'],node['mesh'])
         defaults=node.get('weights',mesh.get('weights',[]))
-        require(len(prim)+len(mesh['primitives'])<=256,'too many primitives')
-        prim.extend((m,key,defaults) for m in mesh['primitives'])
-    require(0<len(prim)<=256,'invalid primitive count')
+        require(len(prim)+len(mesh['primitives'])<=1024,'too many primitives')
+        prim.extend((m,key,defaults,loose) for m in mesh['primitives'] if m.get('mode',4)==4 or not body)
+    require(0<len(prim)<=1024,'invalid primitive count')
     material=list(j.get('materials',[]))
     j['materials']=material
     fallback=len(material)
@@ -334,25 +423,39 @@ def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes
     if palette is not None:
         colours=model_palette.apply(material,available,palette)
         if colours:changes['material_colours']=colours
+    # Meshes that are not on the main skeleton come over through the scene, one object at a time.
+    guests={}
+    for node_id in sorted({p[3] for p in prim if p[3] is not None}):
+        rows=[p for p in prim if p[3]==node_id]
+        meshes=[]
+        for m,_,defaults,_ in rows:
+            pos=unpack(j,b,m['attributes']['POSITION'],'VEC3',LIMIT).astype(float)
+            meshes.append((apply_morphs(j,b,pos,m.get('targets',[]),defaults),m['attributes']))
+        title=str(j['nodes'][node_id].get('name') or j['meshes'][j['nodes'][node_id]['mesh']].get('name') or node_id)[:80]
+        got=body.bring(node_id,meshes,title)
+        for m,value in zip((r[0] for r in rows),got or [None]*len(rows)):guests[id(m),node_id]=value
     attrs=[]
     paint=[]
-    sizes=triangles=0
-    for m,skin,defaults in prim:
+    sizes=triangles=trimmed=0
+    fields={}
+    hidden=[]
+    for m,skin,defaults,loose in prim:
+        if loose is not None and guests[id(m),loose] is None:continue
         require(m.get('mode',4)==4,'triangulate first')
-        remap,matrix=tables[skin]
+        remap,matrix=tables[skin] if loose is None else (body.groups,None)
         a=m['attributes']
-        require(pick(j['accessors'],a['POSITION'])['componentType']==5126,'expected float positions')
-        pos=unpack(j,b,a['POSITION'],'VEC3').astype(float)
-        pos=apply_morphs(j,b,pos,m.get('targets',[]),defaults)
-        if matrix is not None:pos=pos@matrix[:3,:3].T+matrix[:3,3]
+        if loose is None:
+            pos=unpack(j,b,a['POSITION'],'VEC3',LIMIT).astype(float)
+            pos=apply_morphs(j,b,pos,m.get('targets',[]),defaults)
+            if matrix is not None:pos=pos@matrix[:3,:3].T+matrix[:3,3]
+        else:pos=guests[id(m),loose][0]
         require(np.max(abs(pos))<=1e7,'invalid coordinates')
         num=len(pos);sizes+=num
-        require(sizes<=196605,'vertex budget exceeded')
-        cap=262144 if large else 65535
-        indices=unpack(j,b,m['indices'],'SCALAR',cap*3).reshape(-1) if 'indices' in m else np.arange(num)
+        require(sizes<=LIMIT,'vertex budget exceeded')
+        indices=unpack(j,b,m['indices'],'SCALAR',LIMIT).reshape(-1) if 'indices' in m else np.arange(num)
         require(indices.dtype.kind in 'ui' and len(indices)%3==0 and indices.min()>=0 and indices.max()<num,'invalid triangle indices')
         triangles+=len(indices)//3
-        require(triangles<=cap,'too many triangles, reduce to %d or fewer'%cap)
+        require(triangles<=TRIANGLES,'too many triangles, reduce to %d or fewer'%TRIANGLES)
         mt=m.get('material',fallback);mat=pick(material,mt)
         mat.setdefault('name','Material_'+str(mt))
         pbr=mat.setdefault('pbrMetallicRoughness',{})
@@ -369,36 +472,89 @@ def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes
         colors=vertex_colour.read(j,b,a,num)
         used,local=np.unique(indices,return_inverse=True)
         local=local.reshape(-1,3)
+        n=None
         if normals is not None:
             n=np.zeros((len(used),3))
-            if 'NORMAL' in a:
-                authored=unpack(j,b,a['NORMAL'],'VEC3')
+            if 'NORMAL' in a and loose is None:
+                authored=unpack(j,b,a['NORMAL'],'VEC3',LIMIT)
                 require(len(authored)==num,'invalid normal count')
                 n=authored[used].astype(float)
                 if matrix is not None:n=n@np.linalg.inv(matrix[:3,:3])
-            normals.append(n)
-        paint.append(None if colors is None else colors[used])
+            elif 'NORMAL' in a:n=facing(pos[used],local)
+        colors=None if colors is None else colors[used]
+        pos,uv=pos[used],uv[used]
+        w=None
         if static:
             require(not any(k.startswith(('JOINTS_','WEIGHTS_')) for k in a),'remove residual skinning data first')
-            attrs.append((pos[used],local,uv[used],None,mt))
-            continue
-        w=np.zeros((num,len(names)))
-        require('JOINTS_0' in a and 'WEIGHTS_0' in a and 'JOINTS_2' not in a,'expected 4 or 8 weights')
-        for k in ('0','1'):
-            if 'JOINTS_'+k not in a and 'WEIGHTS_'+k not in a:continue
-            idx=unpack(j,b,a['JOINTS_'+k],'VEC4')
-            wt=unpack(j,b,a['WEIGHTS_'+k],'VEC4').astype(float)
-            require(len(idx)==len(wt)==num and idx.dtype.kind=='u' and idx.max()<len(remap) and (wt>=0).all(),'invalid skin weights')
-            g=remap[idx]
+        else:
+            idx,wt=parts.influences(j,b,a,num) if loose is None else guests[id(m),loose][1:]
+            require(idx.max()<len(remap),'invalid skin weights')
+            idx,wt=idx[used],wt[used]
+            g=np.asarray(remap)[idx]
             require(not np.any((g<0)&(wt>0)),'unmapped weighted joint')
-            np.add.at(w,(np.arange(num)[:,None],np.maximum(g,0)),wt)
-        w=w[used]
-        totals=w.sum(1,keepdims=True)
-        require(np.all((totals>1e-6)&(totals<2)),'missing or invalid weights')
-        attrs.append((pos[used],local,uv[used],w/totals,mt))
+            w=np.zeros((len(used),len(names)))
+            np.add.at(w,(np.arange(len(used))[:,None],np.maximum(g,0)),wt)
+            totals=w.sum(1,keepdims=True)
+            require(np.all(totals<2),'missing or invalid weights')
+            bare=totals[:,0]<=1e-6
+            if bare.any():
+                # Points no bone holds go with the nearest one that is held.
+                require(not bare.all(),'missing or invalid weights')
+                from scipy.spatial import cKDTree
+                _,near=cKDTree(pos[~bare]).query(pos[bare])
+                w[bare]=w[~bare][near]
+                totals=w.sum(1,keepdims=True)
+            w=w/totals
+        if mt not in fields:fields[mt]=outline(j,b,mat,1<<28)
+        field,wrap=fields[mt]
+        if field is not None:
+            before=len(local)
+            if field.shape==(1,1) and field[0,0]<0:local=local[:0]
+            else:
+                corners,share,local=cutout.cut(local,uv,field,wrap,max(2000,30000-trimmed))
+                pos,uv,w,colors,n=(cutout.mix(x,corners,share) for x in (pos,uv,w,colors,n))
+            trimmed+=max(0,len(local)-before)
+            if not len(local):
+                hidden.append(mat['name'])
+                continue
+        if normals is not None:normals.append(n)
+        paint.append(colors)
+        attrs.append((pos,local,uv,w,mt))
+    require(attrs,'nothing of this model is visible: every part is see-through')
+    for mat in material:
+        if mat.get('alphaMode','OPAQUE')!='OPAQUE':
+            mat['alphaMode']='OPAQUE'
+            pbr=mat.setdefault('pbrMetallicRoughness',{})
+            if 'baseColorFactor' in pbr:pbr['baseColorFactor']=[*pbr['baseColorFactor'][:3],1.]
+    if body is not None:
+        if body.dropped:changes['left_out']=sorted(body.dropped)[:40]
+        if body.joined:changes['brought_along']=sorted(body.joined)[:40]
+        if body.missing:changes['placed_joints']=body.missing
+        if body.note:changes['bones_found_by']=body.note
+    if hidden:changes['see_through']=sorted(set(hidden))[:40]
+    count=sum(len(a[1]) for a in attrs)
+    # Whatever fits stays as its author made it. `cap` comes from a caller whose first try did not fit.
+    if cap is None or count<cap:cap=simplify.TRIANGLES if count>simplify.POINTS else count
+    if finished:
+        # Its author chose every triangle. We do not thin it out behind their back.
+        require(count<=65535,'too many triangles, reduce to 65535 or fewer')
+        require(sum(len(a[0]) for a in attrs)<=65535,'vertex budget exceeded')
+    elif not garment and not large and (count>cap or sum(len(np.unique(a[1])) for a in attrs)>simplify.POINTS):
+        attrs,paint,normals_=simplify.reduce(attrs,paint,normals,cap)
+        if normals is not None:normals[:]=normals_
+        changes['simplified']=[count,sum(len(a[1]) for a in attrs)]
     if static and garment:joints=None
     elif static:joints,attrs=auto_rig.estimate(attrs)
     return j,b,joints,attrs,paint,changes
+
+
+def facing(pos,tri):
+    """Point normals from the triangles, for parts that came through another space."""
+    e=pos[tri[:,1:]]-pos[tri[:,:1]]
+    f=np.cross(e[:,0],e[:,1])
+    n=np.zeros_like(pos)
+    for k in range(3):np.add.at(n,tri[:,k],f)
+    return n/np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-12)
 
 
 def coordinates(pivots):
@@ -422,6 +578,40 @@ def coordinates(pivots):
             'invalid or overlapping pivots')
     require(max(p[13,2],p[16,2])<-.15 and p[11,0]>p[14,0],'invalid leg orientation')
     return lambda v:(v-pivots[0])@basis*units
+
+
+def swing(obj,start,count,at,old,new):
+    """Turn joints and the skin on them about `at`, so that the direction `old` becomes `new`."""
+    axis=np.cross(old,new)
+    size=np.linalg.norm(axis)
+    angle=np.arctan2(size,np.dot(old,new))
+    axis=axis/size if size>1e-9 else np.array([0.,1.,0.])
+    def turned(p,share):
+        q=p-at
+        a=(angle*share)[:,None]
+        return at+q*np.cos(a)+np.cross(axis,q)*np.sin(a)+axis*(q@axis)[:,None]*(1-np.cos(a))
+    obj.joints[start:start+count]=turned(obj.joints[start:start+count],np.ones(count))
+    obj.v[:]=turned(obj.v,obj.w[:,start:start+count].sum(1))
+
+
+def pose_arms(obj):
+    """Arms that hang, reach forward or are bent, straightened to the side with the model's own skin.
+    align_arms takes the poses it always took itself. Returns the joints that were turned."""
+    done=[]
+    for start,side,name in ((5,1,'L'),(8,-1,'R')):
+        a,b,c=obj.joints[start:start+3].copy()
+        d,f=b-a,c-b
+        reach,fore=np.linalg.norm(d),np.linalg.norm(f)
+        if min(reach,fore)<1e-9:continue
+        angle=np.degrees(np.arctan2(side*d[0],-d[2]))
+        if 5<=angle<=110 and abs(d[1])<reach*.45 and np.dot(d,f)>.78*reach*fore:continue
+        out=np.radians(40)
+        along=np.array([side*np.sin(out),0,-np.cos(out)])
+        # The elbow first, while the forearm still knows which way it bends.
+        swing(obj,start+1,2,b,f/fore,d/reach)
+        swing(obj,start,3,a,d/reach,along)
+        done.append('Arm_'+name)
+    return done
 
 
 def align_arms(obj):
@@ -461,13 +651,15 @@ def smoothing_groups(inv,n):
     return groups
 
 
-def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,clothes=(),reference=None,legacy_layout=False,*,surfaces=None):
+def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,clothes=(),reference=None,legacy_layout=False,*,surfaces=None,finished=False,cap=None):
     from tools import wholechar as W
     from tools import vertex_colour
-    digest=W.sha(path) if path.stat().st_size<=128<<20 else None
+    digest=W.sha(path)
     normals=[]
-    j,data,pivots,attrs,paint,changes=adapt(path,W.NAMES,overrides,static,large,scene,shapes,palette,editor,normals=normals)
-    axes=coordinates(pivots)
+    require(not finished or not (static or clothes),'a finished model takes no auto-rig and no extra layers')
+    j,data,pivots,attrs,paint,changes=adapt(path,W.NAMES,overrides,static,large,scene,shapes,palette,editor,normals=normals,finished=finished,cap=cap)
+    bones=pivots if finished else None
+    axes=bones.axes if finished else coordinates(pivots)
     groups=[0]*len(attrs)
     if clothes:
         from tools.layers import dress
@@ -498,7 +690,7 @@ def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None
     atlas=np.zeros((W.SIZE,W.SIZE,3),'u1')
     v=axes(np.vstack([a[0] for a in attrs]))
     require(np.max(abs(v))<5 and 0.6<np.ptp(v[:,2])<5,'mesh and skeleton do not share bind space')
-    origin=np.array([0.,0.,v[:,2].min()])
+    origin=np.array([0.,0.,0. if finished else v[:,2].min()])
     v-=origin
     count=skipped=0
     ids=[];faces=[]
@@ -518,7 +710,7 @@ def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None
                      modified='Retargeted, weighted, split and packed for offline evaluation.'))
     used,indices=np.unique(np.vstack(faces),return_inverse=True)
     obj=W.weld(v[used],indices.reshape(-1,3),[np.vstack([a[3] for a in attrs])[used]],
-               axes(pivots)-origin,[np.zeros((len(used),2))],labels,ids,atlas,skipped,credit,
+               bones.anchors() if finished else axes(pivots)-origin,[np.zeros((len(used),2))],labels,ids,atlas,skipped,credit,
                np.repeat(groups,[len(a[0]) for a in attrs])[used] if clothes else None)
     require(len(obj.faces)>0,'no usable triangles after welding')
     require(large or len(obj.v)<=65535,'more than 65535 distinct positions')
@@ -532,10 +724,16 @@ def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None
     if len(j.get('scenes',[]))>1:obj.credit['scene']=j.get('scene',0)
     obj.credit.update(changes)
     obj.credit['rig_source']='Estimated from geometry' if static else 'Authored skin'
+    if finished:
+        obj.credit['rig_source']='Finished model on the game skeleton'
+        obj.finished=bones
+        return obj
     if static:
         from tools.auto_rig import shoulder_blend,share_short_edges
         smooth=shoulder_blend(obj)
         smooth(.018)
+    posed=pose_arms(obj)
+    if posed:obj.credit['turned']=posed
     align_arms(obj)
     if static:
         smooth(.008)

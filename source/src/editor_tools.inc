@@ -3,14 +3,8 @@
 // Compare only. An optional VISE match never authorizes an outfit call.
 const char* cc_image_match()
 {
-#if VISE_ABI_MINOR >= 2
-    vise_target_image_info_v1 image{};
-    image.size = sizeof image;
-    if (g_host && g_host.get()->abi_major == 1 && g_host.get()->abi_minor >= 2 &&
-        g_host.target_image(&image) == VISE_OK && image.size >= sizeof image && image.base_address)
-        return image.base_address == g_base ? "same" : "different";
-#endif
-    return "unknown";
+    const uintptr_t named = vise_image_base();
+    return !named ? "unknown" : named == g_base ? "same" : "different";
 }
 void cc_local_report()
 {
@@ -20,6 +14,7 @@ void cc_local_report()
     out<<"Pool validation: "<<pool_note()<<" (image selection "<<g_image_how<<")\n";
     if (!g_pool_ok) {
         out<<"VISE target base compared with candidate: "<<cc_image_match()<<"\n";
+        if (!g_pool_found.empty()) out<<g_pool_found<<"\n";
         if (*pool_hint()) out<<pool_hint()<<"\n";
     }
     const bool ready = g_pool_ok && g_wd_extra_done && !wd_index_partial();
@@ -200,5 +195,10 @@ void cc_load_part(int n)
     }
     const auto note=std::string(saved_part::labels[part])+" from character "+std::to_string(n)+". Undo goes back.";
     if (part==saved_part::Body) { cc_touch(); g_cc_note=note; }
-    else wd_changed(note);
+    else {
+        wd_changed(note);
+        // Like a full character, a section can reselect the file's own picks
+        // while the game shows another outfit. Only the kinds are read here.
+        if (part>=saved_part::Hair) su_mark_outfit(selected);
+    }
 }

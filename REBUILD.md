@@ -1,4 +1,4 @@
-# Rebuilding Modmee 0.41.2
+# Rebuilding Modmee 0.42.0
 
 ## GTAFits
 

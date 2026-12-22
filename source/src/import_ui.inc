@@ -530,6 +530,7 @@ void iu_tick()
 void iu_shutdown()
 {
     iu::shutdown();
+    vw_shutdown();  // vise_wardrobe.inc
 }
 // wear_ui.inc: the import's rows on the Clothes page (first, above "My imports")
 void iu_rows(CcView& v, int page)

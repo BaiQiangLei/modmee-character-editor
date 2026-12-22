@@ -2,6 +2,7 @@
 // Modmee Garment Studio: the steps the hidden converter runs for F5 (inspect, fit, save, build, reference).
 // Inputs and outputs are files in one job folder; the picked garment is read in place and checked by its SHA-256.
 #pragma once
+#include "gs_finished.hpp"
 #include "gs_library.hpp"
 #include "gs_preview.hpp"
 
@@ -52,7 +53,7 @@ inline std::array<uint8_t, 3> part_colour(const src::Source& s, size_t pi)
 {
     const auto& p = s.parts[pi];
     Work w;
-    w.pos = p.pos, w.idx = p.idx, w.uv = p.uv, w.any_uv = !p.uv.empty();
+    w.pos = p.pos, w.idx = p.idx, w.uv = p.uv, w.tint = p.tint, w.any_uv = !p.uv.empty();
     w.part.assign(p.pos.size(), 0);
     colour::Input in;
     in.pictures = &s.pictures;
@@ -279,20 +280,22 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job)
     Work w;
     colour::Input in;
     in.pictures = &s.pictures;
-    w.any_uv = true;
-    for (int p : plan.parts)
-        w.any_uv &= !s.parts[size_t(p)].uv.empty();
+    bool tinted = false;
+    for (int p : plan.parts)  // (a mesh without a layout shows its colour; the others keep their pictures)
+        w.any_uv |= !s.parts[size_t(p)].uv.empty(), tinted |= !s.parts[size_t(p)].tint.empty();
     for (int pi : plan.parts) {
         const auto& p = s.parts[size_t(pi)];
         const uint32_t first = uint32_t(w.pos.size());
         const uint16_t part = uint16_t(in.picture_of_part.size());
-        in.picture_of_part.push_back(w.any_uv ? p.picture : -1);
+        in.picture_of_part.push_back(p.uv.empty() ? -1 : p.picture);
         in.colour_of_part.push_back(p.colour);
         for (size_t v = 0; v < p.pos.size(); ++v) {
             w.pos.push_back(fit::to_clothing(p.pos[v]));
             w.nrm.push_back(fit::to_clothing(p.nrm[v]));
             w.uv.push_back(p.uv.empty() ? V2{0, 0} : p.uv[v]);
             w.part.push_back(part);
+            if (tinted)
+                w.tint.push_back(p.tint.empty() ? std::array<uint8_t, 3>{255, 255, 255} : p.tint[v]);
             if (p.skinned())
                 w.sj.push_back(p.joints[v]), w.sw.push_back(p.weights[v]);
             else
@@ -309,25 +312,47 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job)
     job.step(30, "reading the colours");
     colour::refine(w, in, job);
     colour::sample(w, in);
-    job.step(45, "fitting to the body");
-    fit::Placement pl = fit::pose(w, s, b);
-    if (!pl.posed) {
-        const auto box_notes = fit::by_box(w, plan.kind, b);
-        pl.notes.insert(pl.notes.end(), box_notes.notes.begin(), box_notes.notes.end());
-        fit::limbs_by_place(w, plan.kind, b);
-    } else if (mgs::rigid(plan.kind))
-        fit::limbs_by_place(w, plan.kind, b);
+    job.step(45, plan.finished ? "checking where it sits" : "fitting to the body");
+    fit::Placement pl;
+    if (plan.finished) {
+        const auto at = finished::place(w, s, b, grid, plan.kind);
+        for (auto& p : w.pos)
+            p[2] += at.lift;
+        notes.push_back("already finished: its shape is kept as it is");
+    } else {
+        pl = fit::pose(w, s, b);
+        if (!pl.posed) {
+            const auto box_notes = fit::by_box(w, plan.kind, b);
+            pl.notes.insert(pl.notes.end(), box_notes.notes.begin(), box_notes.notes.end());
+            fit::limbs_by_place(w, plan.kind, b);
+        } else if (mgs::rigid(plan.kind))
+            fit::limbs_by_place(w, plan.kind, b);
+    }
     notes.insert(notes.end(), pl.notes.begin(), pl.notes.end());
     out.f.centre = box_of(w.pos.begin(), w.pos.end()).centre();
     fit::adjust(w.pos, w.nrm, plan.adjust);
     job.step(55, "gathering the colours");
     const auto paint = colour::paint(w, size_t(plan.colours), job);
     weld(w);
-    job.step(65, "keeping clear of the body");
-    const auto clear = fit::push_out(w, grid, plan.kind, job);
-    normals(w);
+    job.step(65, plan.finished ? "measuring the distance to the body" : "keeping clear of the body");
+    const auto clear = plan.finished ? finished::clearance(w, grid) : fit::push_out(w, grid, plan.kind, job);
+    if (!plan.finished)
+        normals(w);
     job.step(78, "binding to the body's joints");
-    auto skin = fit::weigh(w, b, grid, plan.kind, job);
+    fit::Skin skin;
+    if (plan.finished) {
+        std::vector<uint32_t> open;
+        skin = finished::own_skin(w, s, b, open);
+        pl.posed = open.empty();
+        if (!open.empty()) {
+            const auto body_skin = fit::weigh(w, b, grid, plan.kind, job);
+            for (uint32_t v : open)
+                skin.joint[v] = body_skin.joint[v], skin.weight[v] = body_skin.weight[v];
+        }
+        notes.push_back(open.empty() ? "it moves by its own weights" : open.size() == w.pos.size() ? "it moves by the body's weights (no bones with the game's names)"
+                                     : std::to_string(open.size()) + " points without a game bone move by the body's weights");
+    } else
+        skin = fit::weigh(w, b, grid, plan.kind, job);
     if (w.triangles() > TRIANGLE_BUDGET) {
         job.step(88, "making it lighter");
         const size_t before = w.triangles();

@@ -447,7 +447,7 @@ def drawable(levels, base_name, palette, streams8=False):
         while len(gfx) % 16:
             gfx.append(0)
         return at
-    struct.pack_into('<I', sys_, 0x30, joaat(base_name))  # the embedded base name hash
+    struct.pack_into('<I', sys_, 0x28, joaat(base_name))  # the embedded base name hash
     geoms = []
     boxes = []
     for li, (pos, tris, uv, jn, wt, extra) in enumerate(levels):
@@ -490,7 +490,8 @@ def drawable(levels, base_name, palette, streams8=False):
             r = float(np.linalg.norm(P - (P.min(0) + P.max(0)) / 2, axis=1).max())
             hi = int(np.frombuffer(np.array([max(r * 1.6, 1e-3)], '<f2').tobytes(), '<u2')[0])
             a = (hi << 16) | ((len(vl) - 1) & 0x7F) | (((nt - 1) & 0x7F) << 7)
-            ib += struct.pack('<IHHII', a, rs & 0xFFFF, ts & 0xFFFF, 0x007F0000, 0)
+            x, y, z = (int(math.floor(v * 8)) + 2048 for v in P.min(0) + P.max(0))
+            ib += struct.pack('<IHHII', a, rs & 0xFFFF, ts & 0xFFFF, x | y << 12, z | 0x4000 | 0x1234 << 16)  # (all face one way)
         ib += words.tobytes() + remap.tobytes()
         ib += b'\0' * (-len(ib) % 16)
         vb_off, ib_off = galloc(vb), galloc(bytes(ib))
@@ -529,6 +530,21 @@ def drawable(levels, base_name, palette, streams8=False):
     r = alloc(48)
     c = (lo + hi) / 2
     struct.pack_into('<12f', sys_, r, c[0], c[1], c[2], float(np.linalg.norm(hi - lo) / 2), lo[0], lo[1], lo[2], 0, hi[0], hi[1], hi[2], 0)
+    # the drawable itself: one level per mesh, and its extension with one tilted box per mesh
+    root, listed = alloc(0x100), alloc(16)
+    struct.pack_into('<Q', sys_, 0x30, SYS + listed)
+    struct.pack_into('<Q', sys_, listed, SYS + root)
+    ext, tilted = alloc(0x60), alloc(0x50 * len(geoms))
+    struct.pack_into('<Q', sys_, root + 0xB0, SYS + ext)
+    struct.pack_into('<QH', sys_, ext + 0x40, SYS + tilted, len(geoms))
+    for k, (rec, (lo, hi)) in enumerate(zip(geoms, boxes)):
+        level, models, model, table = alloc(16), alloc(16), alloc(0x40), alloc(16)
+        struct.pack_into('<Q', sys_, root + 0x50 + 8 * k, SYS + level)
+        struct.pack_into('<QHH', sys_, level, SYS + models, 1, 1)
+        struct.pack_into('<Q', sys_, models, SYS + model)
+        struct.pack_into('<QHH', sys_, model + 8, SYS + table, 1, 1)
+        struct.pack_into('<Q', sys_, table, SYS + rec - 8)
+        struct.pack_into('<20f', sys_, tilted + 0x50 * k, *lo, 0, *hi, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
     pm = alloc(16 + 8 * 4)
     sys_[pm + 8] = 1
     sys_[pm + 9] = 2
@@ -538,6 +554,60 @@ def drawable(levels, base_name, palette, streams8=False):
     while len(gfx) % 16:
         gfx.append(0)
     return bytes(sys_) + bytes(gfx), len(sys_)
+
+
+def far_boxes(raw):
+    """Read the tilted boxes of a written piece with nothing but offsets: [(low, high, axes)], and its points per mesh."""
+    if raw[:4] == b'RSC8':
+        v = struct.unpack_from('<I', raw, 8)[0] & 0x7ffffff0
+        raw = raw[16:]
+    else:
+        raise AssertionError('not a loose piece')
+
+    def at(o):
+        return struct.unpack_from('<Q', raw, o)[0] - SYS
+    root = at(at(0x30))
+    ext = at(root + 0xB0)
+    n = struct.unpack_from('<H', raw, ext + 0x48)[0] if ext > 0 else 0
+    boxes = np.frombuffer(raw, '<f4', 20 * n, at(ext + 0x40) if n else 0).reshape(n, 5, 4)
+    d = W.Drawable(raw, v)
+    return boxes, [d.geometry(i)['pos'] for i in range(len(d.geos))]
+
+
+def no_far_boxes(piece):
+    """The same donor piece without tilted boxes: its drawable points at no extension."""
+    piece = bytearray(piece)
+
+    def at(o):
+        return struct.unpack_from('<Q', piece, o)[0] - SYS
+    struct.pack_into('<Q', piece, at(at(0x30)) + 0xB0, 0)
+    return bytes(piece)
+
+
+def check_far_boxes(raw):
+    """From about 15 m on the game draws a mesh squeezed into its box: every one has to fit its mesh exactly."""
+    boxes, points = far_boxes(raw)
+    assert len(boxes) == len(points) > 0
+    for box, p in zip(boxes, points):
+        q = p @ box[2:, :3].T
+        assert np.abs(q.min(0) - box[0, :3]).max() < 1e-4 and np.abs(q.max(0) - box[1, :3]).max() < 1e-4, (box, q.min(0), q.max(0))
+        assert np.allclose(box[2:, :3] @ box[2:, :3].T, np.eye(3), atol=1e-5) and not box[:, 3].any()
+
+
+def check_groups(raw):
+    """The game leaves out a group of triangles whose sphere is out of sight or that faces away: the spheres have to hold
+    their triangles, and what is new has no facing (the carrier's own groups all have one here)."""
+    d = W.Drawable(raw[16:], struct.unpack_from('<I', raw, 8)[0] & 0x7ffffff0)
+    for i in range(len(d.geos)):
+        g = d.geometry(i)
+        m, tris = g['meshlets'], np.asarray(g['tris'])
+        owner = m['tris'].astype(np.int64) >> 21
+        assert m['n'] == len(m['desc']) == owner.max() + 1
+        for k, (a, _, _, c, z) in enumerate(m['desc']):
+            assert z >> 12 == 0 and c >> 24 == 0, 'a group says which way it faces'
+            at = (np.array([c & 0xFFF, c >> 12, z]) - 2047.5) / 16
+            far = np.linalg.norm(g['pos'][np.unique(tris[owner == k])] - at, axis=1).max()
+            assert far <= float(np.frombuffer(np.uint32(a).tobytes(), '<f2')[1]), 'a group lies outside its sphere'
 
 
 def vest_mesh():

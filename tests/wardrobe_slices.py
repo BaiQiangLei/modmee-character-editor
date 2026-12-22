@@ -128,6 +128,7 @@ const char* CORE_VERSION="test";
 const char* cc_image_match(){return "same";}
 const char* pool_note(){return "ok";}
 const char* pool_hint(){return "";}
+std::string g_pool_found;
 struct {void report(std::ostringstream&)const{}} g_layer_trace; // no wardrobe session in the index fixture
 std::string diagnostic(){
 ''' + part('editor_tools.inc','    std::ostringstream out;', '    const auto text=out.str();') + r'''

@@ -45,6 +45,7 @@ void wd_finish_fitting(){}
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+uint32_t g_shape_starts=0;  // plugin.cpp: fresh starts of the body sliders
 struct Item;
 bool su_uncover_dyed(int,const std::vector<Item>&){return false;}
 ''' + extract('struct Item {', 'bool g_pool_ok', plugin) + r'''
@@ -179,6 +180,7 @@ bool wd_hair_fitted(){return false;}
 void cc_menu_controls(){} void cc_ui_start(){}
 std::filesystem::path lists[3];
 std::filesystem::path cc_ctl_file(){return lists[g_cc_who];}
+#include "builtin_lists.inc"
 ''' + extract('std::string trim(', 'uint64_t parse_hex(', plugin) + extract('// the measured names','// ---- the panel:') + extract(
     'bool cg_has(', 'float cg_val(') + extract('struct CcPair {','// the "whole body" sliders:') + extract(
     'std::vector<const CcCtl*> cc_page_ctls()', '// ---- undo, redo') + r'''
@@ -342,7 +344,7 @@ std::vector<int> g_cc_undo,g_cc_redo;
 void lc_cancel(){}
 void cc_load(){} void cc_save(){assert(false);}
 std::filesystem::path cc_char_file(){return {};}
-''' + extract('void cc_who_sync()\n{', '// ---- SMOOTH') + extract(
+''' + extract('void cc_who_sync()\n{', '// The profile could not be read') + extract(
     'void cc_row_slider(', '// clothmesh.inc: no shape') + extract('std::string su_pe_save_text()', '// shop-ui: the names') + r'''
 void cc_defaults_row(CcView& v){cc_row(v,0,"Defaults",A_DEFAULTS);}
 int hat=93;

@@ -134,7 +134,9 @@ def finish(build, vise, folder, output):
     files.update({EXE: exe, MANIFEST: listing, "START HERE.txt": source["installer/START.txt"],
                   "REVISION.txt": (rev + "\n").encode()})
     for name, raw in source.items():
-        if name in ("LICENSE", "NOTICE.md", "NOTICE-worldsmith.md", "NOTICE-wardrobe.md", "NOTICE-Z-ROX.md", "NOTICE-vicecitystudio.md"):
+        if name in ("LICENSE", "NOTICE.md", "NOTICE-worldsmith.md", "NOTICE-wardrobe.md", "NOTICE-Z-ROX.md", "NOTICE-vicecitystudio.md", "NOTICE-vicepeds.md"):
+            files["Licenses/" + name] = raw
+        if name == "NOTICE-furrvi-viceped.md":
             files["Licenses/" + name] = raw
         if name.startswith(("tools/characters/", "tools/clothing/")) or name in ("tools/TattooStudio.html", "tools/README.md", "tools/prepare_character.py", "tools/material_colours.py"):
             files[name] = raw

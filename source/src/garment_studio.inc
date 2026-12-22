@@ -781,6 +781,8 @@ void contain(const char* where, const char* what)
 }
 }  // namespace gstudio
 
+void furrvi_finished();  // (furrvi_workshop.inc)
+void furrvi_export_tick();
 void gs_tick()
 {
     if (!g_cfg.additem)
@@ -791,6 +793,7 @@ void gs_tick()
         if (!g_cc.open && notes.seen)
             notes.clear();  // shown on the Clothes page while F5 was open
         gstudio::world_tick();
+        furrvi_export_tick();
         if(gstudio::browser::b.open){gstudio::browser::tick();return;}
         if (g_cc.open && gstudio::g_open && !notes.empty()) {  // in Custom clothing: its note line (0.41.1: only here)
             gstudio::g_studio.note = notes.text();
@@ -801,8 +804,10 @@ void gs_tick()
         // gameplay. With F5 closed Host::lead() is 0, which the studio would take for a change of lead and cancel the job
         // ("You can keep playing"): a job keeps running while F5 is closed - the reader thread drains its output - and is
         // collected when F5 opens again (on another lead it is cancelled then).
-        if (g_cc.open && (gstudio::g_open || gstudio::g_studio.run != mgs::ui::Run::None))
+        if (g_cc.open && (gstudio::g_open || gstudio::g_studio.run != mgs::ui::Run::None)) {
+            furrvi_finished();  // before the tick starts the next fit
             gstudio::g_studio.tick();
+        }
         if (gstudio::g_open) {
             gstudio::wheels();
             gstudio::draw_preview();
@@ -904,6 +909,7 @@ bool gs_rows(CcView& v, int page)
         if(gstudio::browser::b.open && (g_cc.page==P_MODELS)==gstudio::browser::b.direct){
             gstudio::browser::rows(v);return true;
         }
+        furrvi_finished();
         gstudio::refresh_wearing();
         const int lead = gstudio::g_host.lead();
         cc_row(v, 2, std::string(g_cc.page==P_MODELS?"MODELS   /   ":"CUSTOM CLOTHING - ") + std::string(lead == 1 ? "JASON" : lead == 2 ? "LUCIA" : "NOT AVAILABLE"));
@@ -929,6 +935,7 @@ bool gs_rows(CcView& v, int page)
             x.frac = r.frac, x.base = r.base, x.changed = r.changed, x.on = r.on, x.pic = r.pic, x.key = r.key;
             v.rows.push_back(x);
         });
+        vw_rows(v);  // vise_wardrobe.inc
     } catch (const std::exception& e) {
         v.rows.resize(first);
         gstudio::contain("rows", e.what());

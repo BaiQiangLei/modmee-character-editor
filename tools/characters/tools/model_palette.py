@@ -1,4 +1,4 @@
-"""Read and edit only the opaque base colour factors used in the active scene."""
+"""Read and edit only the base colour factors used in the active scene. Alpha stays as it is."""
 import re
 from tools.custom_rig import require,pick
 from tools.model_shapes import title
@@ -31,7 +31,7 @@ def catalog(doc,active):
         if 'mesh' not in node:continue
         mesh=pick(doc['meshes'],node['mesh'])
         total+=len(mesh['primitives'])
-        require(total<=256,'too many primitives')
+        require(total<=1024,'too many primitives')
         for primitive in mesh['primitives']:
             if 'material' not in primitive:
                 implicit=True
@@ -45,7 +45,6 @@ def catalog(doc,active):
         pbr=mat.get('pbrMetallicRoughness',{})
         factor=pbr.get('baseColorFactor',[1.]*4)
         rgb=swatch(factor)
-        require(mat.get('alphaMode','OPAQUE')=='OPAQUE' and factor[3]==1,'use opaque materials')
         rows[str(key)]=dict(name=title(mat.get('name'),'Material '+str(key+1)),
                             colour=rgb,texture='baseColorTexture' in pbr)
     if implicit:rows['default']=dict(name='Default',colour='FFFFFF',texture=False)
@@ -76,5 +75,6 @@ def apply(materials,available,edits):
             changes[key]=(index,channels,value.upper())
     for index,channels,_ in changes.values():
         pbr=materials[index].setdefault('pbrMetallicRoughness',{})
-        pbr['baseColorFactor']=channels+[1.]
+        alpha=pbr.get('baseColorFactor',[1.]*4)[3]
+        pbr['baseColorFactor']=channels+[float(alpha)]
     return {k:entry[2] for k,entry in changes.items()}

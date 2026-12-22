@@ -8,6 +8,8 @@ Part 1 (pure, production story_body.inc + orig.inc's OrigGuard and orig_rebuilt)
   (a) the played one's stored appearance record: OrigGuard rebuilds a hollow record (or one holding the chosen whole look)
       once per dress event and record state, at most 3 per actor and load; orig_rebuilt() keeps every other piece.
       Level 0 = live/main: the #54 record is never rebuilt (G2/G6).
+  (d) both_leads (#40): a record with no body and pieces of both leads is rebuilt as this character's own; every other list
+      with the other lead's pieces stays refused; both_leads=0 = before. hollow_no() names the reason of every refusal.
 Part 2 (the played one, production story_repair.inc on the tests/story_visibility.cpp fixture): a #54-style hollow mission
   outfit on the played Lucia and Jason is repaired with the own body, every garment kept, also with a look selected;
   never during a cut (the played repair stays out of cuts), right after it.
@@ -299,6 +301,142 @@ void record(uint32_t w, const List& rec, const List& lookRec, const List& stripp
     g_hollow_fix = 1;
 }
 
+// #40: no eyes, head, torso or legs, and `n` places both leads fill taken by the other lead's piece.
+bool salon(Item i) { return place(i.h) == hair || place(i.h) == colour; }  // says nothing about whose list it is
+List mixture(uint32_t w, size_t n)
+{
+    auto row = without_anatomy(parts(w));
+    const auto theirs = without_anatomy(parts(w == L ? J : L));
+    for (auto& i : row)
+        for (const auto& t : theirs)
+            if (n && place(t.h) == place(i.h) && !salon(i)) {
+                i = t;
+                --n;
+                break;
+            }
+    return row;
+}
+void both(uint32_t w, const char* n)
+{
+    const std::string who = std::string(n) + ": (d) ";
+    const uint32_t slot = 0x9d26590d, other = w == L ? J : L;
+    const auto mine = parts(w), theirs = parts(other);
+    const auto foreign = [&](const List& v) {  // pieces of the other lead, their hair and dye too
+        return std::count_if(v.begin(), v.end(), [&](Item i) { return contains(theirs, i.h) || (w == J && i.h == 0xc3705dc9); });
+    };
+    const auto twice = [&](OrigGuard& g, const List& app, uint32_t seq) {
+        const auto a = g.inspect(slot, app, mission, seq, false, false);
+        return std::make_pair(a, g.inspect(slot, app, mission, seq, false, false));
+    };
+    for (const auto& i : mine) assert(!contains(theirs, i.h));
+    // one shared place taken, about half of them, all of them, and the other lead's whole list with one piece of this one
+    auto nearly = without_anatomy(theirs);
+    nearly.push_back(*std::find_if(mine.begin(), mine.end(), [](Item i) { return !salon(i) && !essential(place(i.h)); }));
+    const List alien{{0x5e5e5e01, 0x11}, {0x18cd978d, 0x22}, {0xdc09f658, 0x1e2f0834}};  // a piece no list knows, garments
+    int k = 0;
+    for (auto rec : {mixture(w, 1), mixture(w, 6), mixture(w, 99), nearly}) {
+        const std::string at = who + "list " + std::to_string(++k) + " (" + std::to_string(foreign(rec)) + " of " +
+                               std::to_string(rec.size()) + " theirs) ";
+        rec.insert(rec.begin() + 3, alien[0]);
+        rec.push_back(alien[1]);
+        rec.push_back(alien[2]);
+        const auto no = hollow_no(w, rec);
+        check(at + "is this damage, hollow() says why not", both_leads(w, rec) && !hollow(w, rec) && no &&
+              std::string(no) == "pieces of both leads" && !bodyless(w, rec) == !stripped(w, rec));
+        const auto out = own_from_both(w, rec);
+        List kept, stay;  // what stays, in the record and in the result
+        for (const auto& i : rec) if (!contains(theirs, i.h)) kept.push_back(i);
+        for (const auto& i : out) if (contains(rec, i.h)) stay.push_back(i);
+        bool once = true;
+        for (const auto& p : mine)
+            once = once && std::count_if(out.begin(), out.end(), [&](Item i) { return place(i.h) == place(p.h); }) == 1;
+        check(at + "becomes their own: nothing of the other lead, every own place once, the rest in order and variant",
+              own(w, inspect(out)) && !foreign(out) && once && stay == kept && out.size() == mine.size() + alien.size());
+        const auto bare = own_without_body(w, rec);
+        const auto full = fill(w, bare, nullptr, true, clothing);
+        check(at + "without the body a plain hollow list, and fill() completes it", hollow(w, bare) && !both_leads(w, bare) &&
+              prefix(bare, full) && own(w, inspect(full)) && full.size() == out.size());
+        OrigGuard g;
+        g.scope(w, 0x1000, 1);
+        const auto r = twice(g, rec, 5);
+        check(at + "the record: rebuilt after two equal reads, once per dress event",
+              r.first == OrigGuard::Observe && r.second == OrigGuard::Rebuild && orig_rebuilt(w, g.good, rec) == out &&
+              g.inspect(slot, rec, mission, 5, false, false) == OrigGuard::Skip);
+        const auto r2 = twice(g, rec, 6), r3 = twice(g, rec, 7), r4 = twice(g, rec, 8);
+        check(at + "at most 3 times on this actor in this load", r2.second == OrigGuard::Rebuild &&
+              r3.second == OrigGuard::Rebuild && r4.second == OrigGuard::Skip);
+        OrigGuard h;  // a good record seen first: exactly that one goes back
+        h.scope(w, 0x1000, 1);
+        const auto good = plus(parts(w), mission);
+        const auto a = twice(h, good, 5), b = twice(h, rec, 6);
+        check(at + "after a good record: exactly the good one", a.second == OrigGuard::Remember &&
+              b.second == OrigGuard::Rebuild && orig_rebuilt(w, h.good, rec) == good);
+        OrigGuard q;  // Repair pressed: its own path, which waits for the native body
+        q.scope(w, 0x1000, 1);
+        q.request(w, 1);
+        q.scope(w, 0x1000, 1);
+        const auto c = twice(q, rec, 5);
+        const auto d = q.inspect(slot, rec, mission, 5, true, false);
+        check(at + "Repair pressed: its own path as before", c.second == OrigGuard::Skip && d == OrigGuard::Reset);
+        // the switch: nothing is touched, as in 0.41.2
+        for (const int off : {0, 1}) {
+            (off ? g_hollow_fix = 0, 0 : (g_both_leads = false, 0));
+            OrigGuard o;
+            o.scope(w, 0x1000, 1);
+            const auto x = twice(o, rec, 5), y = twice(o, good, 6), z = twice(o, rec, 7), z2 = twice(o, rec, 8);
+            check(at + (off ? "hollow_fix=0" : "both_leads=0") + ": never rebuilt; the old one-time restore after a good one",
+                  !both_leads(w, rec) && own_from_both(w, rec).empty() && x.second == OrigGuard::Skip &&
+                  y.second == OrigGuard::Remember && z.second == OrigGuard::Restore && z2.second == OrigGuard::Skip);
+            g_both_leads = true;
+            g_hollow_fix = 1;
+        }
+    }
+    // with a chosen look known: its non-garment pieces leave the record too
+    const auto rec = mixture(w, 6);
+    const List lookList{{0xe722b0a5, base}, {0x3e070a78, base}, {0x18cd978d, 0x22}};
+    const auto with = own_from_both(w, plus(rec, {{0x3e070a78, base}, {0x18cd978d, 0x22}}), &lookList);
+    check(who + "the chosen look's own pieces leave the record, its garments stay",
+          own(w, inspect(with)) && !contains(with, 0x3e070a78) && contains(with, 0x18cd978d) == is_wearable(0x18cd978d));
+    // what is no such damage: a read during a switch has a head or a body of one of them
+    bool clean = true;
+    for (const uint32_t sl : {face, head, upper, lower})
+        for (const uint32_t p : {w, other}) clean = clean && !both_leads(w, plus(rec, {stock_item(p, sl)}));
+    check(who + "a list with eyes, head, torso or legs of either lead (a read during a switch): not touched", clean);
+    clean = true;
+    for (const uint32_t sl : {face, head, upper, lower})
+        if (const auto p = baked_piece(sl)) clean = clean && !both_leads(w, plus(rec, {{p, base}}));
+    check(who + "a head or body only the people list knows: not touched", clean);
+    check(who + "one lead's pieces only, an empty piece, a child's, under 8, somebody else: not touched",
+          !both_leads(w, without_anatomy(mine)) && !both_leads(w, without_anatomy(theirs)) && !both_leads(w, plus(rec, {{0, 0}})) &&
+          !both_leads(w, plus(rec, {{zt::CHILD_ITEMS[0], base}})) && !both_leads(w, List(rec.begin(), rec.begin() + 7)) &&
+          !both_leads(0x12345678, rec));
+    // a stripped list whose garments are fine stays with the old rules
+    const auto rowN = minus(mission_row(w), {shape_piece(w)});
+    const auto says = [&](uint32_t id, const List& v, const char* text, const List* look = nullptr) {
+        const auto no = hollow_no(id, v, look);
+        const bool ok = no && std::string(no) == text && !hollow(id, v, look);
+        if (!ok) printf("  wanted '%s', got '%s'\n", text, no ? no : "(hollow)");
+        return ok;
+    };
+    const List headless{{0x18cd978d, base}};
+    List worn = rowN;
+    worn.push_back({0x3e070a78, base});
+    const List chosen{{baked_piece(head), base}, {0x18cd978d, base}};
+    bool told = !hollow_no(w, rowN) && hollow(w, rowN);
+    told &= says(0x12345678, rowN, "not Lucia or Jason");
+    told &= says(w, List(rowN.begin(), rowN.begin() + 7), "too few or too many pieces");
+    told &= says(w, List(256, rowN[0]), "too few or too many pieces");
+    told &= says(w, plus(rowN, {{0, 0}}), "an empty piece");
+    told &= says(w, plus(rowN, {{zt::CHILD_ITEMS[0], base}}), "a child's piece");
+    told &= says(w, plus(rowN, {{baked_piece(head), base}}), "a head, torso or legs of the people list");
+    told &= says(w, rec, "pieces of both leads");
+    told &= says(w, plus(rowN, {stock_item(w, head)}), "a head, torso or legs");
+    told &= says(w, plus(rowN, {{stock_item(w, face).h, 0x12345678}}), "somebody else's eyes");
+    told &= says(w, List(12, {0x18cd978d, base}), "fewer than two own pieces");
+    told &= says(w, rowN, "the chosen look has no known head", &headless);
+    check(who + "hollow_no() names every reason", told);
+}
+
 int main()
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -342,6 +480,7 @@ int main()
         // the record: the #54 shape (Lucia: the real 35 pieces; Jason: his equivalent), the whole look's record (Lucia: the
         // real 44 pieces; Jason: the donor's head, torso and legs on his outfit), a stripped record (the old rule's case)
         record(w, w == L ? row54 : rowN, w == L ? want54 : plus(rowN, donor), row, w == L ? look54 : donor, n);
+        both(w, n);
     }
     {   // finding 4 for Jason with a look that also holds non-anatomy pieces (the shared ones of the #54 look): dropped
         List extra;

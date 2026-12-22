@@ -3,6 +3,9 @@
 // ends it with the game or on Cancel, and reads its lines:  PROGRESS <pct> <text> | OK <answer> | FAIL <reason>.
 //   inspect   --job DIR                    job/source.txt (the picked file) -> job/inspect.txt
 //   fit       --job DIR --plugins DIR      job/plan.txt -> job/fit.mgf, fit.txt, preview.png
+//   finished  --job DIR --plugins DIR --sex 1|2 --kind top [--parts 0,2] [--colours 8] [--label TEXT] [--credit TEXT]
+//                                          a garment already fitted to that body, in one call: job/source.txt ->
+//                                          inspect.txt, plan.txt and the fit files, its shape kept as it is; then save
 //   save      --job DIR --plugins DIR      the fit (and its kit when the game files are set up) -> a saved garment
 //   build     --entry DIR --plugins DIR    a saved garment's kit, made again (after the game files were set up)
 //   reference --plugins DIR (--from DIR | --vicerpf EXE --game DIR) [--job DIR]
@@ -12,6 +15,8 @@
 // reference sources it is pointed at. The avatar command creates a fresh numbered character slot and module.
 // Only the Sketchfab download path persists checked provider bytes. Hub previews remain in memory.
 #include "gs_pipeline.hpp"
+#include "gs_furrvi.hpp"
+#include "gs_export.hpp"
 #include "gs_gamefiles.hpp"
 #include "../models/service.hpp"
 #include "../models/wire.hpp"
@@ -400,6 +405,8 @@ struct Args {
     }
 };
 
+#include "helper_furrvi.inc"  // characters already on the game's skeleton (FurrVI Studio, VicePeds)
+
 int run(const Args& a)
 {
     Job job;
@@ -409,6 +416,7 @@ int run(const Args& a)
         open_log(jobdir);
     log_line("modmee_garment " + a.cmd);
     try {
+        if (const int rc = furrvi_first(a, plugins, jobdir, job); rc >= 0) return rc;
         if (a.cmd=="avatar") {
             // Only the explicit character confirmation can submit this job. Hub previews never have a file.
             auto option=[](const char* key) {
@@ -439,6 +447,15 @@ int run(const Args& a)
             std::vector<std::string> args{"-IB",u8(pack),u8(src),"--rig",u8(rig),"--plugins",u8(plugins),
                 "--browser-sha",info.sha256,"--browser-job",u8(jobdir)};
             if(a.get("--rig-mode")=="static")args.push_back("--static");
+            // Already on the game's skeleton with its bone names: no bone matching and no second fit.
+            if(a.get("--rig-mode")=="finished")args.push_back("--finished");
+            // modmee.ini character_limbs=1 (GUESS, off): arms and legs on the game's own joints. Otherwise, and with the
+            // pack.py of an earlier release, they go where 0.41.2 placed them.
+            std::error_code ec;
+            std::string ini;
+            try{if(fs::is_regular_file(plugins/"modmee.ini",ec))ini=read_text(plugins/"modmee.ini",1<<20);}
+            catch(const Error&){log_line("avatar: modmee.ini not read");}
+            if(ref::ini_value(ini,"character_limbs")=="1"&&pack_takes(pack,"--limbs-on-joints"))args.push_back("--limbs-on-joints");
             int rc=run_capture(python,args,output,600,&job);
             if(rc!=0){
                 if(rc==-2)fail("Conversion timed out. Check Imported characters first, then try a simpler mesh.");
@@ -504,6 +521,37 @@ int run(const Args& a)
             write_text_atomic(jobdir / "inspect.txt", text);
             job.step(100, "done");
             say("OK", "inspect");
+            return 0;
+        }
+        if (a.cmd == "finished") {
+            const fs::path src = from_u8(trim(read_text(jobdir / "source.txt", 4096)));
+            if (lower(u8(src.extension())) == ".fbx")
+                fail("a finished garment must be a .glb, .gltf, .vrm or .obj file");
+            const std::string text = pipe::inspect(src, job);
+            write_text_atomic(jobdir / "inspect.txt", text);
+            const auto seen = pipe::parse_inspect(text);
+            Plan plan;
+            plan.source = src, plan.source_sha256 = seen.sha256, plan.source_size = seen.size;
+            plan.kind = seen.kind, plan.finished = true;
+            if (a.get("--credit").empty())
+                plan.credit = seen.credit;
+            for (const auto& p : seen.parts)
+                if (!p.mannequin)
+                    plan.parts.push_back(p.index);
+            // the caller's choices pass the plan reader's own checks (the last line of a kind counts)
+            std::string lines = plan.text();
+            lines.resize(lines.size() - 4);  // without its "end"
+            for (const char* key : {"sex", "kind", "parts", "colours", "label", "credit"})
+                if (const std::string v = a.get(std::string("--") + key); !v.empty()) {
+                    if (v.find_first_of("\r\n") != std::string::npos)
+                        fail(std::string("bad value: ") + key);
+                    lines += std::string(key) + " " + v + "\n";
+                }
+            plan = parse_plan(lines + "end\n");
+            write_text_atomic(jobdir / "plan.txt", plan.text());
+            const std::string sha = pipe::write_fit(pipe::fit(plan, plugins, job), jobdir);
+            job.step(100, "done");
+            say("OK", "fit " + sha);
             return 0;
         }
         if (a.cmd == "fit" || a.cmd == "save") {
@@ -658,7 +706,7 @@ int main(int argc, char** argv)
     std::vector<std::string> v(argv + 1, argv + argc);
 #endif
     if (v.size() == 1 && v[0] == "--version") {
-        puts("Modmee Garment Studio 1 (0.41.2)");
+        puts("Modmee Garment Studio 1 (0.42.0)");
         return 0;
     }
 #ifdef MGS_TEST_PINS

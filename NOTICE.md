@@ -10,6 +10,10 @@ kept in `NOTICE-Z-ROX.md` and applies to this mod and to anything made from it.
 It runs as a plugin of **VISE** (VI Script Extender, by letilav0, MIT licence) and adds its pages to
 the VISE trainer menu.
 
+Modmee reads files of **FurrVI Studio** and of **VicePeds** (FrosttysBots, MIT licence) and saves its own imports as files
+for FurrVI Studio. What was learned from them, and the licence text, are in `NOTICE-furrvi-viceped.md`. No code or files of
+FurrVI are included.
+
 The files `zrox_tables.hpp` and `zrox_appear.hpp` in `source/src` are generated from
 Z-ROX trainer data.
 
@@ -31,6 +35,9 @@ is used.
 
 The controller support reads the trainer page of **Z-ROX** (Zettrox's controller hold, GPL-3.0): its layout and
 its menu-open flag. No code of it is used.
+
+The importers for characters and clothes use the bone word lists of **VicePeds** by FrosttysBots (MIT) and its notes on the
+boxes and triangle groups of the game's pieces. Its notice is in `NOTICE-vicepeds.md`.
 
 The combined release is distributed under GPLv3 (see `LICENSE`). Existing GPL-3.0-or-later files retain their terms. See `NOTICE-vicecitystudio.md` for the GPL-3.0-only adaptations by Modmee from Vice City Studio by DVS-code. Public outfit data comes from [GTAFits](https://gtafits.com/) at the user’s request. No endorsement is implied. The full source is in `source/`.
 

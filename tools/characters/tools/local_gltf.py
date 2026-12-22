@@ -9,9 +9,10 @@ import struct
 import tempfile
 from urllib.parse import unquote
 
-LIMIT=128<<20
+LIMIT=256<<20
 BIN_TYPES={'application/octet-stream','application/gltf-buffer'}
-IMAGES={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg'}
+IMAGES={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.bmp':'image/bmp'}
+START={'image/png':b'\x89PNG\r\n\x1a\n','image/jpeg':b'\xff\xd8\xff','image/webp':b'RIFF','image/bmp':b'BM'}
 
 
 def check(ok,reason):
@@ -28,7 +29,7 @@ def local_file(root,uri,suffixes):
     check(len(pieces)<=32 and all(p not in ('','.','..') and p.rstrip('. ')==p
           and not PureWindowsPath(p).is_reserved() for p in pieces),'unsafe glTF path')
     ext=Path(pieces[-1]).suffix.lower()
-    check(ext in suffixes,'expected local BIN, PNG or JPEG sidecars')
+    check(ext in suffixes,'expected local BIN, PNG, JPEG or WebP sidecars')
     path=root
     for part in pieces:
         path=path/part
@@ -46,25 +47,26 @@ def resource(root,uri,image,remaining):
         header,sep,encoded=uri.partition(',')
         mime=header[5:].split(';')[0]
         check(sep and header=='data:'+mime+';base64' and mime in (set(IMAGES.values()) if image else BIN_TYPES),
-              'use a base64 BIN, PNG or JPEG resource')
-        check(len(encoded)<=4*((remaining+2)//3),'combined glTF exceeds 128 MB')
+              'use a base64 BIN, PNG, JPEG or WebP resource')
+        check(len(encoded)<=4*((remaining+2)//3),'combined glTF exceeds 256 MB')
         try:data=base64.b64decode(encoded,validate=True)
         except ValueError as e:raise ValueError('invalid glTF base64 data') from e
     else:
         path,ext=local_file(root,uri,IMAGES if image else {'.bin'})
         mime=IMAGES.get(ext)
-        check(path.stat().st_size<=remaining,'combined glTF exceeds 128 MB')
+        check(path.stat().st_size<=remaining,'combined glTF exceeds 256 MB')
         with path.open('rb') as stream:data=stream.read(remaining+1)
     check(0<len(data)<=remaining,'empty or oversized glTF resource')
     if image:
-        prefix=b'\x89PNG\r\n\x1a\n' if mime=='image/png' else b'\xff\xd8\xff'
-        check(data.startswith(prefix),'texture content does not match PNG or JPEG type')
+        # Files with the wrong ending are common. What counts is what is inside.
+        mime=next((m for m,first in START.items() if data.startswith(first)),None)
+        check(mime,'a texture is not a PNG, JPEG, WebP or BMP picture')
     return data,mime
 
 
 def pack(model,resources=None,digest=None):
     root=model.parent.resolve(strict=True)
-    check(not model.is_symlink() and model.is_file() and 0<model.stat().st_size<=LIMIT,'choose a local glTF up to 128 MB')
+    check(not model.is_symlink() and model.is_file() and 0<model.stat().st_size<=LIMIT,'choose a local glTF up to 256 MB')
     import hashlib
     original=model.read_bytes()
     if digest is not None:check(hashlib.sha256(original).hexdigest()==digest,'glTF changed after review')
@@ -101,12 +103,20 @@ def pack(model,resources=None,digest=None):
               and 0<=off<off+n<=buffers[k]['byteLength'],'view outside original glTF buffer')
         check(not view.get('extensions'),'use uncompressed glTF buffer views')
         view.update(buffer=0,byteOffset=start[k]+off)
-    for image in images:
+    from tools import intake
+    intake.textures(j)
+    intake.gloss(j)
+    wanted=intake.colour_images(j)
+    for k,image in enumerate(images):
         if 'uri' in image:
             check('bufferView' not in image,'ambiguous texture source')
             pad()
+            if k not in wanted:
+                # A character has no place for normal, roughness and other maps. They need not even be there.
+                del image['uri']
+                image.pop('mimeType',None)
+                continue
             data,mime=read(image.pop('uri'),True,LIMIT-len(raw))
-            check(image.get('mimeType',mime)==mime,'texture type mismatch')
             image.update(mimeType=mime,bufferView=len(views))
             views.append(dict(buffer=0,byteOffset=len(raw),byteLength=len(data)))
             raw.extend(data)
@@ -118,7 +128,7 @@ def pack(model,resources=None,digest=None):
     doc=json.dumps(j,sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf8')
     doc+=b' '*(-len(doc)%4)
     size=len(doc)+len(raw)+28
-    check(len(doc)<=8<<20 and size<=LIMIT,'combined model exceeds 128 MB or has excessive metadata')
+    check(len(doc)<=16<<20 and size<=LIMIT,'combined model exceeds 256 MB or has excessive metadata')
     return struct.pack('<4sIII4s',b'glTF',2,size,len(doc),b'JSON')+doc+struct.pack('<I4s',len(raw),b'BIN\0')+raw
 
 

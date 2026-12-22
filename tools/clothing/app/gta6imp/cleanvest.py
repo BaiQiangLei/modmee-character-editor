@@ -222,7 +222,7 @@ def convert(dr, V, F, wid, uv, ref, fill_fn):
     for gi, (geo, G, pos, tris, rows) in enumerate(jobs):
         q = D.encode_positions(D.model_to_slots(pos, 1), base, step)
         vb = W.encode_blob(dr.buf_bytes(geo['vb']), len(pos), rows, q, base, step)
-        ib, meta = W.build_ib(dr.buf_bytes(geo['ib']), tris, pos, G['pos'], G['tris'])
+        ib, meta = W.build_ib(dr.buf_bytes(geo['ib']), tris, pos)
         dr.set_geometry(gi, vb, ib, meta, len(pos), pos=pos)
     return info
 

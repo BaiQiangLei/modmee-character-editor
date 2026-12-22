@@ -1,6 +1,8 @@
 // The face editor updates a position stream. Prefer the renderer's range refresh API.
-// Older renderers can have the same operation behind the game's active vertex-copy
-// callback. Validate the call layout there, without identifying the runner or scanning it.
+// Other renderers have the same operation behind the game's active vertex-copy callback.
+// Validate the call there, without identifying the runner or scanning it: the builds below
+// are known byte for byte, any other is followed step by step (core/renderer_call.hpp).
+#include "core/renderer_call.hpp"
 constexpr uintptr_t ML_RVA_FILL0 = 0x9B1CC0;
 constexpr uintptr_t ML_RVA_WIN_A = 0x9E1DAC0, ML_RVA_WIN_SIZE = 0x9E1DAC8, ML_RVA_WIN_B = 0x9E1DAD0;
 namespace face_display {
@@ -158,6 +160,23 @@ static bool matchesUpdate(uintptr_t addr, const uint16_t (&layout)[N])
     uint8_t code[N]{};
     return local(addr, N, true) && safe_read(addr, code, N) && matches(code, layout);
 }
+// A build not listed above: what its callback does tells which function takes the range, and that function
+// must leave for an empty range before it does anything else. All of it lies in the runner's own code.
+static bool follow(uintptr_t hook, renderer_call::Found& f)
+{
+    using namespace renderer_call;
+    uint8_t code[0x100]{}, start[0x80]{};
+    if (!local(hook, sizeof code, true) || !safe_read(hook, code, sizeof code)) return false;
+    const auto slot = [](uintptr_t at) {
+        uint64_t to = 0;
+        if (!local(at, 8, false) || !safe_read(at, &to, 8)) return Name::Unknown;
+        return to == g_base + ML_RVA_WIN_A ? Name::SlotA : to == g_base + ML_RVA_WIN_SIZE ? Name::SlotSize :
+               to == g_base + ML_RVA_WIN_B ? Name::SlotB : Name::Unknown;
+    };
+    if (!Walk::callback(code, sizeof code, hook, slot, f) || (f.note && !local(f.note, 16, true))) return false;
+    return local(f.filled, sizeof start, true) && safe_read(f.filled, start, sizeof start) &&
+           Walk::filled(start, sizeof start, !f.note);
+}
 } // namespace face_display
 struct MlWindows {
     uint64_t cpu, size, gpu;
@@ -166,6 +185,7 @@ int g_ml_direct = 0;  // 0 not checked (or looked at again later), 1 usable, -1 
 std::string g_ml_direct_why;
 uintptr_t g_ml_direct_fn = 0;
 uintptr_t g_ml_note_fn = 0;  // nonzero only for the split ABI
+bool g_ml_followed = false;  // found by what the callback does, not by a layout known byte for byte
 double g_ml_direct_again = 0;  // a check that failed for a reason that may pass later (the detour / window globals not in place yet)
 bool ml_direct_ok()
 {
@@ -203,25 +223,35 @@ bool ml_direct_ok()
         memcpy(&hook, r + 6, 8);
     }
     uint8_t v[std::size(splitCopy)]{};
+    const auto other = [&](const char* why) {  // no layout known byte for byte
+        renderer_call::Found f;
+        if (!g_cfg.face_any_runner || !follow(hook, f)) return no(why);
+        g_ml_note_fn = f.note;
+        g_ml_direct_fn = f.filled;
+        g_ml_followed = true;
+        g_ml_direct = 1;
+        g_ml_direct_why.clear();
+        return true;
+    };
     const bool combined = local(hook, std::size(vertexCopy), true) &&
                           safe_read(hook, v, std::size(vertexCopy)) && matches(v, vertexCopy);
     if (!combined && (!local(hook, sizeof v, true) || !safe_read(hook, v, sizeof v) || !matches(v, splitCopy)))
-        return no("renderer has no compatible vertex-copy callback or refresh API");
+        return other("renderer has no compatible vertex-copy callback or refresh API");
     const size_t first = combined ? 0x56 : 0x54;
     const uintptr_t globals = target(hook, v, first);
     if (!local(globals, 24, false) || target(hook, v, first + 10) != globals + 8 || target(hook, v, first + 20) != globals + 16)
-        return no("renderer window layout differs");
+        return other("renderer window layout differs");
     const uintptr_t filled = target(hook, v, combined ? 0x82 : 0x96);
     uintptr_t note = 0;
     if (combined) {
         if (!matchesUpdate(filled, update) && !matchesUpdate(filled, updateWithRbx) &&
             !matchesUpdate(filled, updateWithR15) && !matchesUpdate(filled, update077) &&
             !matchesUpdate(filled, update081))
-            return no("renderer range update has a different calling sequence");
+            return other("renderer range update has a different calling sequence");
     } else {
         note = target(hook, v, 0x8a);
         if (!matchesUpdate(note, noteWindows) || !matchesUpdate(filled, updatePieces))
-            return no("renderer split window/range update has a different calling sequence");
+            return other("renderer split window/range update has a different calling sequence");
     }
     uint64_t wg[3] = {};
     if (!safe_read(globals, wg, sizeof wg) || wg[0] != g_base + ML_RVA_WIN_A || wg[1] != g_base + ML_RVA_WIN_SIZE || wg[2] != g_base + ML_RVA_WIN_B)
@@ -336,7 +366,8 @@ static void check_layout()
 {
     if (checked) return;
     if (ml_refresh_ready() == 1)
-        report(api ? "layout ready (renderer API)" : g_ml_note_fn ? "layout ready (split)" : "layout ready (combined)");
+        report(std::string(api ? "layout ready (renderer API)" : g_ml_note_fn ? "layout ready (split)" : "layout ready (combined)") +
+               (g_ml_followed ? ", found by following the callback" : ""));
     else
         report(std::string(g_ml_direct < 0 ? "refresh disabled: " : "refresh pending: ") + g_ml_direct_why);
 }

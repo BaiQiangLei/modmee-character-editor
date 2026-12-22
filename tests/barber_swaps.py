@@ -31,7 +31,7 @@ bool g_game_cut,g_load_now,g_load_screen,g_bs_on,g_wear_cross,g_gt_test,g_story_
 bool g_gt_on=true,g_ol_bare,g_wheel_picked,saving;
 bool story_saving(){return saving;}
 struct {bool on=false,open=false;} g_subj,g_cc,g_pe;
-struct {bool dress_v2=false,custom_looks=true,enabled=true,body_meshes=true,glasses=true,skip_noise=false;
+struct {bool dress_v2=false,salon_picks=true,custom_looks=true,enabled=true,body_meshes=true,glasses=true,skip_noise=false;
     uint64_t src_model;std::unordered_set<unsigned> skip,remove;} g_cfg;
 enum class Stage {Ready}; Stage g_stage=Stage::Ready;
 struct OlState {enum State {Hold,On} st=On;unsigned who=PERSCHAR_JASON;uint64_t model,cloth_model;Row items,own,own_cloth;} g_ol;
@@ -65,7 +65,7 @@ const Row* story_look(uint32_t w){  // story_repair.inc (hollow_fix): the played
     if(w==PERSCHAR_JASON && g_ol.who==w && ol_on() && !g_ol.items.empty()) return &g_ol.items;
     return nullptr;
 }
-struct {Row outfit;}g_activity;
+struct {Row outfit,asked;uint32_t who=0;}g_activity;
 bool keep_whole_layers(unsigned,const Row&,const Row&){return false;}
 const Row& person_cloth(uint64_t){static const Row v;return v;}
 Row gt_game_cloth(unsigned){return {};}
@@ -164,9 +164,11 @@ int main(){
             assert(tick(tick(both))==tick(both));
             auto direct=[&](const Row& incoming){Row out=base;gt_whole_hair(who,incoming,out);return out;};
             for(auto flag:{&g_game_cut,&g_load_now,&g_load_screen,&g_bs_on,&g_wear_cross,&g_gt_test,&g_story_manual,
-                           &g_story_editor_hide,&g_cc.open,&g_subj.on,&g_pe.on,&loading,&saving}){
+                           &g_story_editor_hide,&g_cc.open,&g_subj.on,&g_pe.on,&loading}){
                 *flag=true; assert(direct(both)==base); *flag=false;
             }
+            // The game saves a few seconds after a purchase: the new cut stays on (#125).
+            saving=true; assert(direct(both)==both && tick(both)==both); saving=false;
             g_cfg.custom_looks=false;assert(direct(both)==base);g_cfg.custom_looks=true;
             auto other=both;
             std::erase_if(other,[](auto i){return story_body::place(i.h)==story_body::head;});
@@ -292,7 +294,7 @@ int main(){
                         };
                         blocked(actor);
                         blocked(replace(verified,31,{chosen.h,99}));
-                        for(auto flag:{&g_game_cut,&loading,&g_load_now,&g_cc.open,&g_subj.on,&saving}){
+                        for(auto flag:{&g_game_cut,&loading,&g_load_now,&g_cc.open,&g_subj.on}){
                             *flag=true;blocked(verified);*flag=false;
                         }
                         g_cfg.skip.insert(chosen.h);blocked(verified);g_cfg.skip.clear();

@@ -240,8 +240,13 @@ inline unsigned long long copyface_model(const std::vector<std::string>& body, b
 // When no copied face stays on the character, the face shape from before the copy goes back into the face slider lines
 // (is_face_key: the sliders a copy brings, facecopy::face_key), as Restore original face does in the editor: the own
 // body's set's 'before' when it had a face, else the other set's. true: a face was taken off.
-inline bool strip_copyface(std::vector<std::string>& body, int sets, const std::function<bool(const std::string&)>& is_face_key)
+// is_head_key (facecopy::head_key): a copy made with head_bones=1 also rested the character's head size, ear and teeth
+// sliders under the copied head and marked its 'before' with the key "head_" (face_copy_ui.inc FC_HEAD_MARK). With that
+// mark those sliders come back from it as well, as Restore does (fc_sliders_put); without it they stay as the lines have them.
+inline bool strip_copyface(std::vector<std::string>& body, int sets, const std::function<bool(const std::string&)>& is_face_key,
+                           const std::function<bool(const std::string&)>& is_head_key = nullptr)
 {
+    const auto is_head = [&](const std::string& k) { return is_head_key && is_head_key(k); };
     std::vector<std::pair<std::string, std::string>> before[2];
     std::vector<std::string> kept;
     bool had[2] = {false, false};
@@ -257,7 +262,7 @@ inline bool strip_copyface(std::vector<std::string>& body, int sets, const std::
         else if (rest.rfind("copyfacebefore ", 0) == 0) {
             const std::string kv = trim(rest.substr(15));
             const size_t s = kv.find(' ');
-            if (s != std::string::npos && is_face_key(kv.substr(0, s)))
+            if (s != std::string::npos && (is_face_key(kv.substr(0, s)) || is_head(kv.substr(0, s))))
                 before[x].emplace_back(kv.substr(0, s), trim(kv.substr(s + 1)));
         }
     }
@@ -267,18 +272,20 @@ inline bool strip_copyface(std::vector<std::string>& body, int sets, const std::
     if (copyface_model(body, false) || copyface_model(body, true))
         return true;  // (a face stays: its face shape too)
     const auto& back = had[0] ? before[0] : before[1];
+    const bool head = std::any_of(back.begin(), back.end(), [](const auto& b) { return b.first == "head_"; });
+    const auto restored = [&](const std::string& k) { return is_face_key(k) || (head && is_head(k)); };
     std::vector<std::string> out;
     for (const std::string& l : body) {
         if (l.rfind("face ", 0) == 0) {
             const std::string kv = trim(l.substr(5));
-            if (is_face_key(kv.substr(0, kv.find(' '))))
-                continue;  // (the copy's face shape: replaced below)
+            if (restored(kv.substr(0, kv.find(' '))))
+                continue;  // (the copy's face shape, and with the mark the head's sliders under it: replaced below)
         }
         out.push_back(l);
     }
     for (const auto& [k, v] : back) {
         const float f = strtof(v.c_str(), nullptr);
-        if (std::isfinite(f) && f != 0)
+        if (restored(k) && std::isfinite(f) && f != 0)
             out.push_back("face " + k + " " + v);
     }
     body.swap(out);

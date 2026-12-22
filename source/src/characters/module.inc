@@ -35,7 +35,7 @@ void VISE_CALL on_tick(void*, double dt)
             }
             return;
         }
-        g_pool_ok = site_ok(S_OUTFIT_LOOKUP) && site_ok(S_LOCK_ENTER) && site_ok(S_LOCK_LEAVE);
+        g_pool_ok = editor_pool_ok();
         g_req_ok = site_ok(S_OUTFIT_REQUEST);
         g_shape_ok = site_ok(S_ENTITY_FROM_ID) && site_ok(S_SET_FLOAT_PARAM);
         g_wear_ok = site_ok(S_ARCHETYPE_FROM_HASH) && site_ok(S_MODEL_REQUEST) && site_ok(S_MODEL_REQUEST_LOADED) && site_ok(S_PED_OUTFIT_LIST) &&
@@ -43,8 +43,7 @@ void VISE_CALL on_tick(void*, double dt)
         logf("model+outfit request %s", g_wear_ok ? "ok" : "MISMATCH (falls back to the plain model request)");
         g_spawn_ok = site_ok(S_TASK_PIN) && site_ok(S_TASK_UNPIN) && site_ok(S_ENTITY_TO_GUID);
         logf("ped spawn %s", g_spawn_ok ? "ok" : "MISMATCH");
-        logf("game image at %p (found by its %s); outfit pool %s, outfit request %s, body controls %s, handle->entity %s", reinterpret_cast<void*>(g_base),
-             g_image_how == 2 ? "code" : g_image_how == 3 ? "largest image, each feature checks its own data" : "header",
+        logf("game image at %p (found by %s); outfit pool %s, outfit request %s, body controls %s, handle->entity %s", reinterpret_cast<void*>(g_base), image_how(),
              g_pool_ok ? "ok" : "MISMATCH", g_req_ok ? "ok" : "MISMATCH", g_shape_ok ? "ok" : "MISMATCH", site_ok(S_HANDLE_TO_ENTITY) ? "ok" : "MISMATCH");
         g_lucia_model = vise::game::model_hash64("player_lucia");
         g_copy_models = {g_lucia_model, 0x6B13B6B43F959856ull};
@@ -55,7 +54,7 @@ void VISE_CALL on_tick(void*, double dt)
         }
         logf("player_lucia model hash %016llx, source model %016llx", (unsigned long long)g_lucia_model, (unsigned long long)g_cfg.src_model);
         if (!g_pool_ok) {
-            logf("outfit pool code differs from 1.0.2.1 - stopping");
+            logf("outfit pool code differs from 1.0.2.1 (%s) - stopping: %s", pool_note(), g_pool_found.c_str());
             g_stage = Stage::Broken;
             return;
         }

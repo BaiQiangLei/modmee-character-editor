@@ -612,8 +612,10 @@ public:
             put<uint16_t>(sys, g.holder + 0x0A, uint16_t(c.ntri));
             put<uint32_t>(sys, g.holder + 0x0C, c.nremap << 8);
         }
-        if (!changes.empty())
+        if (!changes.empty()) {
             update_bounds(sys, old_boxes);
+            write_tilted(sys);
+        }
         std::vector<uint8_t> out = std::move(sys);
         const size_t virt = out.size();
         out.insert(out.end(), gfx.begin(), gfx.end());
@@ -670,6 +672,59 @@ public:
         if ((T2 & 0xFFFF0000u) == B)
             return {offs, T2};
         return {seq, align(T, 0x10000)};
+    }
+    // Mesh -> where its tilted box lies: {low x y z 0, high x y z 0, three axes x y z 0}, 0x50 bytes. The drawable's
+    // extension (+0xB0) points at them (+0x40) and holds their number (u16 +0x48), in the order of the levels and their
+    // models. A corner is the least or greatest of axis . point. From about 15 m on the game draws a mesh squeezed into
+    // its box, so the carrier's own box would fold up sleeves and skirts. Layout and the effect in game: VicePeds (MIT,
+    // NOTICE-vicepeds.md); the rule holds on our carrier and body files within 0.01 mm.
+    std::map<size_t, size_t> tilted_boxes() const
+    {
+        const Bytes s = r.S();
+        using Spot = std::optional<size_t>;
+        auto at = [&](Spot o) -> Spot {
+            if (!o || *o + 8 > r.sys.size())
+                return {};
+            return r.sys_off(s.u64(*o));
+        };
+        auto plus = [](Spot o, size_t n) { return o ? Spot(*o + n) : o; };
+        auto u16 = [&](size_t o) { return o + 2 <= r.sys.size() ? size_t(s.u16(o)) : size_t(0); };
+        const Spot root = at(at(size_t(0x30))), ext = at(plus(root, 0xB0)), first = at(plus(ext, 0x40));
+        if (!first)
+            return {};
+        const size_t many = u16(*ext + 0x48);
+        if (*first + many * 0x50 > r.sys.size())
+            return {};
+        std::map<size_t, size_t> out;
+        size_t k = 0;
+        for (size_t lod = 0x50; lod < 0x70; lod += 8) {
+            const Spot level = at(*root + lod), models = at(level);
+            for (size_t i = 0; models && i < u16(*level + 8); ++i) {
+                const Spot model = at(*models + 8 * i), table = at(plus(model, 8));
+                if (!table)
+                    return {};
+                for (size_t j = 0; j < u16(*model + 0x10); ++j, ++k) {
+                    const Spot g = at(*table + 8 * j);
+                    size_t gi = 0;
+                    while (gi < geos.size() && !(g && geos[gi].record == *g + 8))
+                        ++gi;
+                    if (gi == geos.size())
+                        return {};
+                    out[gi] = *first + 0x50 * k;
+                }
+            }
+        }
+        return k == many ? out : std::map<size_t, size_t>{};
+    }
+    void write_tilted(std::vector<uint8_t>& sys) const
+    {
+        const auto where = tilted_boxes();
+        for (const auto& [gi, c] : changes)
+            if (const auto it = where.find(gi); it != where.end()) {
+                const float box[20] = {c.box.lo[0], c.box.lo[1], c.box.lo[2], 0, c.box.hi[0], c.box.hi[1], c.box.hi[2], 0,
+                                       1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+                memcpy(&sys[it->second], box, sizeof box);
+            }
     }
     // grow (never shrink) every stored box covering a changed geometry; also the drawable record (writer.py update_bounds)
     void update_bounds(std::vector<uint8_t>& sys, const std::vector<Box>& old) const

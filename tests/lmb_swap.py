@@ -253,6 +253,8 @@ GtCopy* gt_copy_of(uintptr_t, bool) { return nullptr; }
 struct GtPerson { uintptr_t ptr = 0; int cur = -1; };
 std::vector<GtPerson> g_gt_people;
 int gt_out_of_look(const uint8_t*) { return 1; }
+redress::Echo g_gt_echo;  // the game's second call for what was just put on (0.42.0; tests/dress_echo.py)
+std::atomic<uint32_t> g_gt_echoes{0};
 bool gt_lock_wait() { return false; }
 int answered = 0, missed = 0, bodies = 0;
 void gt_miss_note(uintptr_t, const uint8_t*, uint32_t) { ++missed; }

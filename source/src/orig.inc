@@ -264,9 +264,10 @@ struct OrigGuard {
         // most 3 times on this actor in this load - also when no good record was seen on this actor first and after an
         // earlier one-time Restore (#54: the record a whole look left, recaptured before the guard saw a good one, gave
         // every new actor a hollow body). An explicit request keeps its own path below; a record with the other lead's
-        // pieces (a switch read) keeps the old rule.
-        if (!asked && story_body::g_hollow_fix > 0 && !body.mixed(who) &&
-            (story_body::bodyless(who, app) || selectedLook)) {
+        // pieces (a switch read) keeps the old rule, unless it has no body at all (both_leads, #40: that is the damage).
+        if (!asked && story_body::g_hollow_fix > 0 &&
+            (story_body::both_leads(who, app) ||
+             (!body.mixed(who) && (story_body::bodyless(who, app) || selectedLook)))) {
             uint64_t k = 1469598103934665603ull ^ dresses;
             for (const auto& i : app) k = (k ^ ((uint64_t(i.h) << 32) | i.v)) * 1099511628211ull;
             if (k == hollowKey) return Skip;
@@ -702,6 +703,7 @@ std::vector<Item> orig_rebuilt(uint32_t who, const std::vector<Item>& good, cons
                                const std::vector<Item>* look = nullptr)
 {
     if (!good.empty() && story_body::own(who, story_body::inspect(good))) return good;
+    if (story_body::both_leads(who, record)) return story_body::own_from_both(who, record, look);
     return story_body::own_anatomy(who, record, look);
 }
 // hollow_fix GUESS H-OFF (hollow_fix=2, private build, T-H4): with dress_gate=0 (#54's whole session) gt_why_not answers
@@ -782,13 +784,14 @@ void orig_other_tick()
     }
     o.due = false;
     const auto seen = story_body::inspect(body);
-    if (story_body::own(o.who, seen) || seen.mixed(o.who) || !story_body::bodyless(o.who, body)) return;
+    if (story_body::own(o.who, seen) ||
+        (!story_body::both_leads(o.who, body) && (seen.mixed(o.who) || !story_body::bodyless(o.who, body)))) return;
     uint64_t k = 1469598103934665603ull;
     for (const auto& i : body) k = (k ^ ((uint64_t(i.h) << 32) | i.v)) * 1099511628211ull;
     if (k == o.key) return;
     o.key = k;
     ++o.tries;
-    const auto intended = story_body::own_anatomy(o.who, body, story_look(o.who));
+    const auto intended = orig_rebuilt(o.who, {}, body, story_look(o.who));
     const bool done = !intended.empty() &&
                       orig_store_repair(o.who, body, intended, actor, o.load, g_story_dresses.load(), slot, clothes, true);
     logf("hollow fix: GUESS H-REC2 - %s (not played) had a stored game appearance with no own anatomy (%zu pieces); own "
@@ -837,12 +840,13 @@ void orig_store_tick()
         logf("original check: %08x stored body verified (%zu parts), wardrobe %08x (%zu items), explicit=%d",
              who,body.size(),slot,clothes.size(),asked);
     if (action == OrigGuard::Rebuild) {  // hollow_fix (a)
+        const bool both = story_body::both_leads(who, body);  // #40
         const bool bare = story_body::bodyless(who, body);
         const auto intended = orig_rebuilt(who, guard.good, body, story_look(who));  // the chosen look's pieces go too
         const bool done = !intended.empty() && orig_store_repair(who, body, intended, actor, guard.load, seq, slot, clothes);
         guard.last.clear();
         logf("hollow fix: %s's stored game appearance %s (%zu pieces) - %s stored instead (%zu pieces), verified=%d (%d of 3)",
-             orig_name(who), bare ? "had no own anatomy" : "held the chosen whole look", body.size(),
+             orig_name(who), both ? "had pieces of both leads and no body" : bare ? "had no own anatomy" : "held the chosen whole look", body.size(),
              intended.empty() ? "nothing safe" : intended == guard.good ? "the good record of this actor" : "the own anatomy",
              intended.size(), done, guard.hollowTries);
         return;

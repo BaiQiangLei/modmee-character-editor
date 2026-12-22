@@ -643,7 +643,8 @@ bool ix_rec_ensure(const ix::File& f, uint64_t look, std::string& why)
 }
 // Copy face: a shared saved character's copied faces, checked as every face is - the person's record on this PC, or the
 // one the file brings, through the adults-only check (ix_rec_ensure). A face that does not pass is taken off the
-// character (its face shape from before the copy back) and said so; the rest of the character still comes in.
+// character (its face shape from before the copy back, with head_bones its head size, ear and teeth sliders too) and
+// said so; the rest of the character still comes in.
 std::string ix_face_recs(ix::File& f)
 {
     int bad = 0;
@@ -661,7 +662,8 @@ std::string ix_face_recs(ix::File& f)
         why_all = why.empty() ? "no record of that person" : why;
         logf("impex: the copied face (model %016llx%s) is left out - %s", static_cast<unsigned long long>(m), x ? ", other body's set" : "", why_all.c_str());
     }
-    if (!bad || !ix::strip_copyface(f.body, bad, [](const std::string& k) { return facecopy::face_key(k.c_str()); }))
+    if (!bad || !ix::strip_copyface(f.body, bad, [](const std::string& k) { return facecopy::face_key(k.c_str()); },
+                                     [](const std::string& k) { return facecopy::head_key(k.c_str()); }))
         return {};
     return " Its copied face was left out (" + why_all + "): it keeps its own face.";
 }

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Modmee Garment Studio: PNG and baseline JPEG decoding for garment textures, a small picture for colour
+// Modmee Garment Studio: PNG, JPEG, TGA, BMP and DDS decoding for garment textures, a small picture for colour
 // sampling (as Vice City Studio's garment_source.rs Picture: only the colours are wanted), and a PNG writer
-// for previews. Progressive JPEG and other formats are reported as unsupported; the caller then uses the
-// material colour and says so.
+// for previews. Any other format is reported as unsupported; the caller then uses the material colour and
+// says so.
 #pragma once
 #include "gs_inflate.hpp"
 
 namespace mgs::image {
 
-constexpr uint32_t MAX_SIDE = 8192;
-constexpr uint64_t MAX_PIXELS = 4096ull * 4096ull;
+constexpr uint32_t MAX_SIDE = 16384;
+constexpr uint64_t MAX_PIXELS = 8192ull * 8192ull;
+constexpr uint64_t MAX_RAW = 420ull << 20;  // the unpacked rows of a PNG (8192 x 8192 in 16 bit colour)
 
 struct Rgba {
     uint32_t w = 0, h = 0;
@@ -59,7 +60,7 @@ inline Rgba png(const uint8_t* p, size_t n)
         at += size_t(len) + 12;
     }
     if (!head || !w || !h || w > MAX_SIDE || h > MAX_SIDE || uint64_t(w) * h > MAX_PIXELS)
-        fail("a PNG texture is too large or empty (at most 4096 x 4096)");
+        fail("a PNG texture is too large or empty (at most 8192 x 8192)");
     int channels = 0;
     switch (type) {
     case 0: channels = 1; break;
@@ -89,6 +90,8 @@ inline Rgba png(const uint8_t* p, size_t n)
             if (pw && ph)
                 raw_size += (row_bytes(pw) + 1) * ph;
         }
+    if (raw_size > MAX_RAW)
+        fail("a PNG texture is too large (at most 8192 x 8192)");
     auto raw = inflate::zlib(idat.data(), idat.size(), size_t(raw_size));
     if (raw.size() != raw_size)
         fail("a PNG texture has the wrong amount of image data");
@@ -205,7 +208,7 @@ inline std::vector<uint8_t> png_write(uint32_t w, uint32_t h, const uint8_t* rgb
     return out;
 }
 
-// ---------------------------------------------------------------- JPEG (baseline, Huffman)
+// ---------------------------------------------------------------- JPEG (Huffman: baseline, progressive, separate scans)
 class Jpeg {
 public:
     Jpeg(const uint8_t* p, size_t n) : p_(p), n_(n) {}
@@ -215,10 +218,14 @@ public:
             fail("a texture is not a JPEG");
         at_ = 2;
         for (;;) {
+            if (scanned_ && !more())
+                break;  // (cut off after the picture: some exporters leave the end mark out)
             const int m = marker();
             if (m == 0xD9)
                 break;
             if (m == 0xDA) {
+                if (++scans_ > 200)  // (real files have 1 to 20; each one goes over the whole picture)
+                    fail("a JPEG texture has too many scans: export it as a usual JPEG or PNG");
                 scan();
                 continue;
             }
@@ -232,16 +239,19 @@ public:
                 dqt(end);
             else if (m == 0xC4)
                 dht(end);
-            else if (m == 0xC0 || m == 0xC1)
-                sof(end);
+            else if (m == 0xC0 || m == 0xC1 || m == 0xC2)
+                progressive_ = m == 0xC2, sof(end);
             else if (m == 0xDD)
                 restart_ = u16();
-            else if ((m >= 0xC2 && m <= 0xC3) || (m >= 0xC5 && m <= 0xCF && m != 0xC8 && m != 0xCC))
-                fail("this JPEG texture is progressive or lossless (unsupported): export it as a baseline JPEG or PNG");
+            else if (m == 0xEE && len >= 14 && !memcmp(p_ + at_, "Adobe", 5))
+                adobe_ = p_[at_ + 11];
+            else if (m == 0xC3 || (m >= 0xC5 && m <= 0xCF && m != 0xC8 && m != 0xCC))
+                fail("this JPEG texture is of a rare kind (lossless or arithmetic, unsupported): export it as a usual JPEG or PNG");
             at_ = end;
         }
         if (!frame_)
             fail("a JPEG texture has no image");
+        settle();
         return colour();
     }
 
@@ -249,7 +259,11 @@ private:
     struct Comp {
         int id = 0, h = 1, v = 1, tq = 0, td = 0, ta = 0, dc = 0;
         uint32_t bw = 0, bh = 0;  // blocks across/down (padded to the MCU)
+        uint32_t cw = 0, ch = 0;  // blocks across/down the component itself fills (a scan of its own holds only these)
+        bool have_q = false;
+        uint16_t q[64] = {};
         std::vector<uint8_t> data;
+        std::vector<int16_t> coef;  // 64 per block, when the scans only add up to the picture
     };
     struct Huff {
         std::array<uint8_t, 17> counts{};
@@ -262,12 +276,18 @@ private:
     Huff dc_[4], ac_[4];
     std::vector<Comp> comp_;
     uint32_t w_ = 0, h_ = 0, mcux_ = 0, mcuy_ = 0;
-    int hmax_ = 1, vmax_ = 1;
-    unsigned restart_ = 0;
-    bool frame_ = false, scanned_ = false;
+    int hmax_ = 1, vmax_ = 1, adobe_ = -1, scans_ = 0;
+    unsigned restart_ = 0, eobrun_ = 0;
+    bool frame_ = false, scanned_ = false, progressive_ = false;
     uint32_t bits_ = 0;
     int nbits_ = 0;
 
+    static const uint8_t* zigzag()
+    {
+        static const uint8_t zz[64] = {0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+                                       35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
+        return zz;
+    }
     uint32_t u16()
     {
         if (at_ + 2 > n_)
@@ -275,6 +295,13 @@ private:
         const uint32_t v = uint32_t(p_[at_]) << 8 | p_[at_ + 1];
         at_ += 2;
         return v;
+    }
+    bool more() const  // is there another marker
+    {
+        for (size_t i = at_; i + 1 < n_; ++i)
+            if (p_[i] == 0xFF && p_[i + 1] != 0 && p_[i + 1] != 0xFF)
+                return true;
+        return false;
     }
     int marker()
     {
@@ -297,10 +324,8 @@ private:
             ++at_;
             if (tq > 3 || at_ + (pq ? 128 : 64) > end)
                 fail("a JPEG texture has a bad quantisation table");
-            static const uint8_t zz[64] = {0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
-                                           35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
             for (int i = 0; i < 64; ++i) {
-                q_[tq][zz[i]] = pq ? uint16_t(p_[at_] << 8 | p_[at_ + 1]) : p_[at_];
+                q_[tq][zigzag()[i]] = pq ? uint16_t(p_[at_] << 8 | p_[at_ + 1]) : p_[at_];
                 at_ += pq ? 2 : 1;
             }
         }
@@ -335,9 +360,9 @@ private:
         w_ = uint32_t(p_[at_ + 3]) << 8 | p_[at_ + 4];
         const int nc = p_[at_ + 5];
         at_ += 6;
-        if (precision != 8 || !w_ || !h_ || w_ > MAX_SIDE || h_ > MAX_SIDE || uint64_t(w_) * h_ > MAX_PIXELS || (nc != 1 && nc != 3) ||
+        if (precision != 8 || !w_ || !h_ || w_ > MAX_SIDE || h_ > MAX_SIDE || uint64_t(w_) * h_ > MAX_PIXELS || (nc != 1 && nc != 3 && nc != 4) ||
             end - at_ < size_t(nc) * 3)
-            fail("a JPEG texture is too large or of an unsupported kind (at most 4096 x 4096, 8 bit)");
+            fail("a JPEG texture is too large or of an unsupported kind (at most 8192 x 8192, 8 bit)");
         comp_.resize(size_t(nc));
         for (auto& c : comp_) {
             c.id = p_[at_], c.h = p_[at_ + 1] >> 4, c.v = p_[at_ + 1] & 15, c.tq = p_[at_ + 2];
@@ -350,7 +375,8 @@ private:
         mcuy_ = (h_ + 8 * vmax_ - 1) / (8 * vmax_);
         for (auto& c : comp_) {
             c.bw = mcux_ * c.h, c.bh = mcuy_ * c.v;
-            c.data.assign(size_t(c.bw) * 8 * c.bh * 8, 128);
+            const uint32_t cw = (w_ * uint32_t(c.h) + uint32_t(hmax_) - 1) / uint32_t(hmax_), ch = (h_ * uint32_t(c.v) + uint32_t(vmax_) - 1) / uint32_t(vmax_);
+            c.cw = (cw + 7) / 8, c.ch = (ch + 7) / 8;
         }
         frame_ = true;
     }
@@ -402,31 +428,16 @@ private:
         }
         fail("a JPEG texture has a bad code");
     }
-    void block(Comp& c, uint32_t bx, uint32_t by)
+    int dc_step(Comp& c)
     {
-        static const uint8_t zz[64] = {0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
-                                       35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
-        float coef[64] = {};
         const int t = decode(dc_[c.td]);
         if (t > 11)
             fail("a JPEG texture has a bad value");
-        c.dc += extend(receive(t), t);
-        coef[0] = float(c.dc) * q_[c.tq][0];
-        for (int k = 1; k < 64;) {
-            const int rs = decode(ac_[c.ta]), r = rs >> 4, s = rs & 15;
-            if (!s) {
-                if (r != 15)
-                    break;
-                k += 16;
-                continue;
-            }
-            k += r;
-            if (k > 63)
-                fail("a JPEG texture has a bad block");
-            coef[zz[k]] = float(extend(receive(s), s)) * q_[c.tq][zz[k]];
-            ++k;
-        }
-        // separable float IDCT
+        return c.dc += extend(receive(t), t);
+    }
+    // one block into the picture: a separable float IDCT
+    static void place(Comp& c, uint32_t bx, uint32_t by, const float* coef)
+    {
         static const auto cosines = [] {
             std::array<float, 64> t{};
             for (int x = 0; x < 8; ++x)
@@ -451,6 +462,100 @@ private:
                 c.data[(size_t(by) * 8 + y) * size_t(c.bw) * 8 + size_t(bx) * 8 + x] = uint8_t(std::clamp(v, 0, 255));
             }
     }
+    // a whole block of a scan that holds everything (baseline)
+    void block(Comp& c, uint32_t bx, uint32_t by)
+    {
+        float coef[64] = {};
+        coef[0] = float(dc_step(c)) * c.q[0];
+        for (int k = 1; k < 64;) {
+            const int rs = decode(ac_[c.ta]), r = rs >> 4, s = rs & 15;
+            if (!s) {
+                if (r != 15)
+                    break;
+                k += 16;
+                continue;
+            }
+            k += r;
+            if (k > 63)
+                fail("a JPEG texture has a bad block");
+            coef[zigzag()[k]] = float(extend(receive(s), s)) * c.q[zigzag()[k]];
+            ++k;
+        }
+        place(c, bx, by, coef);
+    }
+    // a part of a block: a baseline scan of some colours, or one step of a progressive picture
+    struct Step {
+        int ss = 0, se = 63, ah = 0, al = 0;
+    };
+    void piece(Comp& c, size_t at, const Step& s)
+    {
+        int16_t* co = &c.coef[at * 64];
+        const uint8_t* zz = zigzag();
+        if (!progressive_ || (!s.ss && !s.ah))
+            co[0] = int16_t(dc_step(c) * (1 << s.al));
+        else if (!s.ss) {
+            if (bit())
+                co[0] = int16_t(co[0] | (1 << s.al));
+        }
+        if (progressive_ && !s.ss)
+            return;
+        const int from = std::max(1, s.ss);
+        if (!s.ah) {
+            if (eobrun_) {
+                --eobrun_;
+                return;
+            }
+            for (int k = from; k <= s.se;) {
+                const int rs = decode(ac_[c.ta]), r = rs >> 4, n = rs & 15;
+                if (!n) {
+                    if (r != 15) {
+                        eobrun_ = progressive_ ? (1u << r) - 1 + unsigned(r ? receive(r) : 0) : 0;
+                        break;
+                    }
+                    k += 16;
+                    continue;
+                }
+                k += r;
+                if (k > 63)
+                    fail("a JPEG texture has a bad block");
+                co[zz[k]] = int16_t(extend(receive(n), n) * (1 << s.al));
+                ++k;
+            }
+            return;
+        }
+        const int up = 1 << s.al;
+        auto closer = [&](int16_t& v) {  // one more bit of a value that is there already
+            if (bit() && !(v & up))
+                v = int16_t(v + (v >= 0 ? up : -up));
+        };
+        int k = from;
+        if (!eobrun_)
+            for (; k <= s.se; ++k) {
+                const int rs = decode(ac_[c.ta]), n = rs & 15;
+                int r = rs >> 4, value = 0;
+                if (n)
+                    value = bit() ? up : -up;
+                else if (r != 15) {
+                    eobrun_ = (1u << r) + unsigned(r ? receive(r) : 0);
+                    break;
+                }
+                for (; k <= s.se; ++k) {
+                    int16_t& v = co[zz[k]];
+                    if (v)
+                        closer(v);
+                    else if (!r--)
+                        break;
+                }
+                if (value && k <= s.se)
+                    co[zz[k]] = int16_t(value);
+            }
+        if (eobrun_) {
+            for (; k <= s.se; ++k)
+                if (int16_t& v = co[zz[k]]; v)
+                    closer(v);
+            --eobrun_;
+        }
+    }
     void scan()
     {
         if (!frame_)
@@ -459,70 +564,335 @@ private:
         if (len < 6 || at_ + len - 2 > n_)
             fail("a JPEG texture has a bad scan");
         const int ns = p_[at_];
-        if (ns != int(comp_.size()))
-            fail("this JPEG texture has separate scans per colour (unsupported): export it as a baseline JPEG or PNG");
+        if (ns < 1 || ns > int(comp_.size()) || len < 6 + size_t(ns) * 2)
+            fail("a JPEG texture has a bad scan");
+        std::vector<Comp*> in;
         for (int i = 0; i < ns; ++i) {
             const int id = p_[at_ + 1 + i * 2], tables = p_[at_ + 2 + i * 2];
             auto it = std::find_if(comp_.begin(), comp_.end(), [&](const Comp& c) { return c.id == id; });
-            if (it == comp_.end() || (tables >> 4) > 3 || (tables & 15) > 3)
+            if (it == comp_.end() || (tables >> 4) > 3 || (tables & 15) > 3 || std::find(in.begin(), in.end(), &*it) != in.end())
                 fail("a JPEG texture has a bad scan");
-            it->td = tables >> 4, it->ta = tables & 15;
+            it->td = tables >> 4, it->ta = tables & 15, it->dc = 0;
+            if (!it->have_q)
+                memcpy(it->q, q_[it->tq], sizeof it->q), it->have_q = true;
+            in.push_back(&*it);
+        }
+        const uint8_t* s = p_ + at_ + 1 + ns * 2;
+        Step step;
+        if (progressive_) {
+            step = {s[0], s[1], s[2] >> 4, s[2] & 15};
+            if (step.ss > step.se || step.se > 63 || step.al > 13 || (step.ss && ns != 1) || (!step.ss && step.se))
+                fail("a JPEG texture has a bad scan");
         }
         at_ += len - 2;
-        bits_ = 0, nbits_ = 0;
+        bits_ = 0, nbits_ = 0, eobrun_ = 0;
+        const bool whole = !progressive_ && ns == int(comp_.size()) && comp_[0].coef.empty() && (ns > 1 || (comp_[0].h == 1 && comp_[0].v == 1));
+        for (Comp* c : in) {
+            const size_t blocks = size_t(c->bw) * c->bh;
+            if (whole)
+                c->data.assign(blocks * 64, 128);
+            else if (c->coef.empty())
+                c->coef.assign(blocks * 64, 0);
+        }
         unsigned left = restart_;
-        for (uint32_t my = 0; my < mcuy_; ++my)
-            for (uint32_t mx = 0; mx < mcux_; ++mx) {
-                if (restart_ && !left) {
-                    // the next marker must be RSTn: reset the predictors and the bit buffer
-                    nbits_ = 0;
-                    while (at_ + 1 < n_ && !(p_[at_] == 0xFF && p_[at_ + 1] >= 0xD0 && p_[at_ + 1] <= 0xD7))
-                        ++at_;
-                    if (at_ + 1 >= n_)
-                        fail("a JPEG texture ends early");
-                    at_ += 2;
-                    for (auto& c : comp_)
-                        c.dc = 0;
-                    left = restart_;
-                }
+        auto next = [&] {  // the next marker must be RSTn: reset the predictors and the bit buffer
+            if (!restart_)
+                return;
+            if (!left) {
+                nbits_ = 0;
+                while (at_ + 1 < n_ && !(p_[at_] == 0xFF && p_[at_ + 1] >= 0xD0 && p_[at_ + 1] <= 0xD7))
+                    ++at_;
+                if (at_ + 1 >= n_)
+                    fail("a JPEG texture ends early");
+                at_ += 2;
                 for (auto& c : comp_)
-                    for (int v = 0; v < c.v; ++v)
-                        for (int h = 0; h < c.h; ++h)
-                            block(c, mx * c.h + h, my * c.v + v);
-                if (restart_)
-                    --left;
+                    c.dc = 0;
+                eobrun_ = 0;
+                left = restart_;
             }
+            --left;
+        };
+        if (!whole && ns == 1) {
+            Comp& c = *in[0];
+            for (uint32_t y = 0; y < c.ch; ++y)
+                for (uint32_t x = 0; x < c.cw; ++x)
+                    next(), piece(c, size_t(y) * c.bw + x, step);
+        } else
+            for (uint32_t my = 0; my < mcuy_; ++my)
+                for (uint32_t mx = 0; mx < mcux_; ++mx) {
+                    next();
+                    for (Comp* c : in)
+                        for (int v = 0; v < c->v; ++v)
+                            for (int h = 0; h < c->h; ++h) {
+                                const uint32_t bx = mx * c->h + h, by = my * c->v + v;
+                                if (whole)
+                                    block(*c, bx, by);
+                                else
+                                    piece(*c, size_t(by) * c->bw + bx, step);
+                            }
+                }
         scanned_ = true;
         nbits_ = 0;
     }
-    Rgba colour()
+    // what the scans added up to, as a picture
+    void settle()
     {
         if (!scanned_)
             fail("a JPEG texture has no image data");
+        for (auto& c : comp_) {
+            if (!c.coef.empty()) {
+                c.data.assign(size_t(c.bw) * c.bh * 64, 128);
+                for (uint32_t y = 0; y < c.bh; ++y)
+                    for (uint32_t x = 0; x < c.bw; ++x) {
+                        const int16_t* co = &c.coef[(size_t(y) * c.bw + x) * 64];
+                        float f[64];
+                        for (int k = 0; k < 64; ++k)
+                            f[k] = float(co[k]) * c.q[k];
+                        place(c, x, y, f);
+                    }
+                std::vector<int16_t>().swap(c.coef);
+            } else if (c.data.empty())
+                c.data.assign(size_t(c.bw) * c.bh * 64, 128);  // (its scan is missing)
+        }
+    }
+    Rgba colour()
+    {
         Rgba out;
         out.w = w_, out.h = h_;
         out.px.assign(size_t(w_) * h_ * 4, 255);
+        const size_t nc = comp_.size();
+        const bool plain = nc == 3 && (adobe_ == 0 || (adobe_ < 0 && comp_[0].id == 'R' && comp_[1].id == 'G' && comp_[2].id == 'B'));
         for (uint32_t y = 0; y < h_; ++y)
             for (uint32_t x = 0; x < w_; ++x) {
-                float v[3] = {0, 0, 0};
-                for (size_t k = 0; k < comp_.size(); ++k) {
+                float v[4] = {0, 0, 0, 0};
+                for (size_t k = 0; k < nc; ++k) {
                     const Comp& c = comp_[k];
                     const uint32_t cx = x * uint32_t(c.h) / uint32_t(hmax_), cy = y * uint32_t(c.v) / uint32_t(vmax_);
                     v[k] = c.data[size_t(cy) * c.bw * 8 + cx];
                 }
                 uint8_t* o = &out.px[(size_t(y) * w_ + x) * 4];
-                if (comp_.size() == 1)
+                if (nc == 1)
                     o[0] = o[1] = o[2] = uint8_t(v[0]);
+                else if (plain)
+                    o[0] = uint8_t(v[0]), o[1] = uint8_t(v[1]), o[2] = uint8_t(v[2]);
                 else {
-                    const float Y = v[0], cb = v[1] - 128.f, cr = v[2] - 128.f;
-                    o[0] = uint8_t(std::clamp(int(std::lround(Y + 1.402f * cr)), 0, 255));
-                    o[1] = uint8_t(std::clamp(int(std::lround(Y - 0.344136f * cb - 0.714136f * cr)), 0, 255));
-                    o[2] = uint8_t(std::clamp(int(std::lround(Y + 1.772f * cb)), 0, 255));
+                    float c[3] = {v[0], v[1], v[2]};
+                    if (nc == 3 || adobe_ == 2) {
+                        const float Y = v[0], cb = v[1] - 128.f, cr = v[2] - 128.f;
+                        c[0] = Y + 1.402f * cr, c[1] = Y - 0.344136f * cb - 0.714136f * cr, c[2] = Y + 1.772f * cb;
+                    }
+                    if (nc == 4)  // printing colours: Adobe writes them turned round (255 = no ink)
+                        for (float& q : c)
+                            q = adobe_ >= 0 ? (adobe_ == 2 ? 255.f - std::clamp(q, 0.f, 255.f) : q) * v[3] / 255.f : (255.f - q) * (255.f - v[3]) / 255.f;
+                    for (int k = 0; k < 3; ++k)
+                        o[k] = uint8_t(std::clamp(int(std::lround(c[k])), 0, 255));
                 }
             }
         return out;
     }
 };
+
+// ---------------------------------------------------------------- the plain formats older models come with
+inline uint32_t le16(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8; }
+inline uint32_t le32(const uint8_t* p) { return le16(p) | le16(p + 2) << 16; }
+inline Rgba blank(uint32_t w, uint32_t h, const char* what)
+{
+    if (!w || !h || w > MAX_SIDE || h > MAX_SIDE || uint64_t(w) * h > MAX_PIXELS)
+        fail(std::string("a ") + what + " texture is too large or empty (at most 8192 x 8192)");
+    Rgba r;
+    r.w = w, r.h = h;
+    r.px.assign(size_t(w) * h * 4, 255);
+    return r;
+}
+
+inline Rgba bmp(const uint8_t* p, size_t n)
+{
+    if (n < 54 || p[0] != 'B' || p[1] != 'M')
+        fail("a texture is not a BMP");
+    const uint32_t at = le32(p + 10), head = le32(p + 14), bits = le16(p + 28), pack = le32(p + 30);
+    const int32_t sw = int32_t(le32(p + 18)), sh = int32_t(le32(p + 22));
+    if (head < 40 || sw <= 0 || sh == 0 || sh == INT32_MIN || (bits != 8 && bits != 24 && bits != 32) || !(pack == 0 || (pack == 3 && bits == 32)))
+        fail("a BMP texture is of an unsupported kind: export it as PNG");
+    const uint32_t w = uint32_t(sw), h = uint32_t(sh < 0 ? -sh : sh);
+    Rgba r = blank(w, h, "BMP");
+    const uint64_t row = (uint64_t(w) * bits + 31) / 32 * 4;
+    const uint32_t table = 14 + head;
+    const uint32_t colours = bits == 8 ? (le32(p + 46) ? std::min<uint32_t>(256, le32(p + 46)) : 256) : 0;
+    if (at > n || row * h > n - at || uint64_t(table) + uint64_t(colours) * 4 > n)
+        fail("a BMP texture ends early");
+    bool clear = true;  // (32 bit files often leave the last byte at nought)
+    for (uint32_t y = 0; y < h; ++y) {
+        const uint8_t* s = p + at + row * (sh < 0 ? y : h - 1 - y);
+        uint8_t* o = &r.px[size_t(y) * w * 4];
+        for (uint32_t x = 0; x < w; ++x, o += 4) {
+            const uint8_t* c = bits == 8 ? p + table + std::min<uint32_t>(s[x], colours - 1) * 4 : s + size_t(x) * (bits / 8);
+            o[0] = c[2], o[1] = c[1], o[2] = c[0];
+            if (bits == 32)
+                o[3] = c[3], clear &= !c[3];
+        }
+    }
+    if (bits == 32 && clear)
+        for (size_t i = 3; i < r.px.size(); i += 4)
+            r.px[i] = 255;
+    return r;
+}
+
+inline bool tga_head(const uint8_t* p, size_t n)  // (a TGA has no mark at its start: is this a head that makes sense)
+{
+    if (n < 18)
+        return false;
+    const int map = p[1], type = p[2], bits = p[16];
+    if (map > 1 || !(type == 1 || type == 2 || type == 3 || type == 9 || type == 10 || type == 11) || !le16(p + 12) || !le16(p + 14))
+        return false;
+    if ((type & 7) == 1)
+        return map == 1 && bits == 8 && le16(p + 5) && (p[7] == 24 || p[7] == 32);
+    return (type & 7) == 3 ? bits == 8 : bits == 24 || bits == 32 || bits == 16 || bits == 15;
+}
+inline Rgba tga(const uint8_t* p, size_t n)
+{
+    if (!tga_head(p, n))
+        fail("a texture is not a TGA");
+    const uint32_t w = le16(p + 12), h = le16(p + 14), bits = p[16], type = p[2], first = le16(p + 3), colours = le16(p + 5), deep = p[7] / 8;
+    Rgba r = blank(w, h, "TGA");
+    const size_t bpp = (bits + 7) / 8, table = 18 + size_t(p[0]);
+    size_t at = table + (p[1] ? size_t(colours) * ((p[7] + 7u) / 8u) : 0);
+    if (at > n)
+        fail("a TGA texture ends early");
+    const bool down = p[17] & 0x20, left = p[17] & 0x10;
+    bool clear = true;
+    auto put = [&](uint64_t i, const uint8_t* s) {
+        const uint32_t x = uint32_t(i % w), y = uint32_t(i / w);
+        uint8_t* o = &r.px[(size_t(down ? y : h - 1 - y) * w + (left ? w - 1 - x : x)) * 4];
+        if ((type & 7) == 1) {
+            const uint32_t k = s[0];
+            if (k < first || k - first >= colours)
+                return;
+            s = p + table + size_t(k - first) * deep;
+            o[0] = s[2], o[1] = s[1], o[2] = s[0];
+            if (deep == 4)
+                o[3] = s[3], clear &= !s[3];
+        } else if (bpp == 1)
+            o[0] = o[1] = o[2] = s[0];
+        else if (bpp == 2) {
+            const uint32_t v = le16(s);
+            o[0] = uint8_t((v >> 10 & 31) * 255 / 31), o[1] = uint8_t((v >> 5 & 31) * 255 / 31), o[2] = uint8_t((v & 31) * 255 / 31);
+        } else {
+            o[0] = s[2], o[1] = s[1], o[2] = s[0];
+            if (bpp == 4)
+                o[3] = s[3], clear &= !s[3];
+        }
+    };
+    const uint64_t total = uint64_t(w) * h;
+    if (!(type & 8)) {
+        if (total * bpp > n - at)
+            fail("a TGA texture ends early");
+        for (uint64_t i = 0; i < total; ++i)
+            put(i, p + at + i * bpp);
+    } else
+        for (uint64_t i = 0; i < total;) {
+            if (at >= n)
+                fail("a TGA texture ends early");
+            const uint32_t c = p[at++], many = (c & 127) + 1, read = c & 128 ? 1 : many;
+            if (uint64_t(read) * bpp > n - at)
+                fail("a TGA texture ends early");
+            for (uint32_t k = 0; k < many && i < total; ++k, ++i)
+                put(i, p + at + (c & 128 ? 0 : k * bpp));
+            at += read * bpp;
+        }
+    if ((bpp == 4 || ((type & 7) == 1 && deep == 4)) && clear)
+        for (size_t i = 3; i < r.px.size(); i += 4)
+            r.px[i] = 255;
+    return r;
+}
+
+// DDS as other games keep their textures: plain, or in blocks (BC1 to BC3, once DXT1 to DXT5)
+inline Rgba dds(const uint8_t* p, size_t n)
+{
+    if (n < 128 || memcmp(p, "DDS ", 4))
+        fail("a texture is not a DDS");
+    const uint32_t h = le32(p + 12), w = le32(p + 16), flags = le32(p + 80), bits = le32(p + 88);
+    size_t at = 128;
+    int bc = 0;
+    if (flags & 4) {
+        const uint32_t four = le32(p + 84);
+        auto is = [&](const char* s) { return !memcmp(p + 84, s, 4); };
+        bc = is("DXT1") ? 1 : is("DXT2") || is("DXT3") ? 2 : is("DXT4") || is("DXT5") ? 3 : 0;
+        if (four == 0x30315844 && n >= 148) {  // "DX10"
+            const uint32_t f = le32(p + 128);
+            bc = f >= 70 && f <= 72 ? 1 : f >= 73 && f <= 75 ? 2 : f >= 76 && f <= 78 ? 3 : 0;
+            at = 148;
+        }
+        if (!bc)
+            fail("a DDS texture is packed in a newer way (unsupported): save it as PNG");
+    } else if (!(flags & 0x40) || (bits != 24 && bits != 32))
+        fail("a DDS texture is of an unsupported kind: save it as PNG");
+    Rgba r = blank(w, h, "DDS");
+    if (!bc) {
+        const uint32_t mask[4] = {le32(p + 92), le32(p + 96), le32(p + 100), flags & 1 ? le32(p + 104) : 0};
+        const size_t bpp = bits / 8;
+        if (uint64_t(w) * h * bpp > n - at)
+            fail("a DDS texture ends early");
+        auto shift = [](uint32_t m) {
+            int s = 0;
+            while (s < 24 && m && !(m >> s & 1))
+                ++s;
+            return s;
+        };
+        const int sh[4] = {shift(mask[0]), shift(mask[1]), shift(mask[2]), shift(mask[3])};
+        for (size_t i = 0; i < size_t(w) * h; ++i) {
+            const uint8_t* s = p + at + i * bpp;
+            const uint32_t v = le16(s) | uint32_t(s[2]) << 16 | (bpp == 4 ? uint32_t(s[3]) << 24 : 0);
+            for (int k = 0; k < 4; ++k)
+                if (mask[k])
+                    r.px[i * 4 + size_t(k)] = uint8_t((v & mask[k]) >> sh[k]);
+        }
+        return r;
+    }
+    const size_t size = bc == 1 ? 8 : 16, across = (w + 3) / 4, down = (h + 3) / 4;
+    if (uint64_t(across) * down * size > n - at)
+        fail("a DDS texture ends early");
+    for (size_t by = 0; by < down; ++by)
+        for (size_t bx = 0; bx < across; ++bx) {
+            const uint8_t* b = p + at + (by * across + bx) * size;
+            const uint8_t* c = bc == 1 ? b : b + 8;
+            const uint32_t c0 = le16(c), c1 = le16(c + 2), pick = le32(c + 4);
+            uint8_t col[4][4] = {};
+            for (int e = 0; e < 2; ++e) {
+                const uint32_t v = e ? c1 : c0;
+                col[e][0] = uint8_t((v >> 11 & 31) * 255 / 31), col[e][1] = uint8_t((v >> 5 & 63) * 255 / 63), col[e][2] = uint8_t((v & 31) * 255 / 31);
+                col[e][3] = 255;
+            }
+            const bool four = bc != 1 || c0 > c1;
+            for (int k = 0; k < 3; ++k) {
+                const int a = col[0][k], z = col[1][k];
+                col[2][k] = uint8_t(four ? (2 * a + z) / 3 : (a + z) / 2);
+                col[3][k] = uint8_t(four ? (a + 2 * z) / 3 : 0);
+            }
+            col[2][3] = 255, col[3][3] = uint8_t(four ? 255 : 0);
+            uint8_t alpha[8] = {b[0], b[1]};
+            uint64_t ab = 0;
+            if (bc == 3) {
+                for (int k = 2; k < 8; ++k)
+                    ab |= uint64_t(b[k]) << (8 * (k - 2));
+                for (int k = 1; k < (b[0] > b[1] ? 7 : 5); ++k)
+                    alpha[k + 1] = uint8_t(b[0] > b[1] ? ((7 - k) * b[0] + k * b[1]) / 7 : ((5 - k) * b[0] + k * b[1]) / 5);
+                if (b[0] <= b[1])
+                    alpha[6] = 0, alpha[7] = 255;
+            }
+            for (int i = 0; i < 16; ++i) {
+                const size_t x = bx * 4 + size_t(i & 3), y = by * 4 + size_t(i >> 2);
+                if (x >= w || y >= h)
+                    continue;
+                uint8_t* o = &r.px[(y * w + x) * 4];
+                memcpy(o, col[pick >> (2 * i) & 3], 4);
+                if (bc == 2)
+                    o[3] = uint8_t((b[i / 2] >> (i & 1 ? 4 : 0) & 15) * 17);
+                else if (bc == 3)
+                    o[3] = alpha[ab >> (3 * i) & 7];
+            }
+        }
+    return r;
+}
 
 inline Rgba decode(const uint8_t* p, size_t n)
 {
@@ -530,7 +900,15 @@ inline Rgba decode(const uint8_t* p, size_t n)
         return png(p, n);
     if (n >= 3 && p[0] == 0xFF && p[1] == 0xD8)
         return Jpeg(p, n).run();
-    fail("a texture is neither PNG nor JPEG (unsupported)");
+    if (n >= 12 && !memcmp(p, "RIFF", 4) && !memcmp(p + 8, "WEBP", 4))
+        fail("a WebP picture (unsupported): export the model with PNG or JPEG textures");
+    if (n >= 4 && !memcmp(p, "DDS ", 4))
+        return dds(p, n);
+    if (n >= 54 && p[0] == 'B' && p[1] == 'M')
+        return bmp(p, n);
+    if (tga_head(p, n))
+        return tga(p, n);
+    fail("a texture is of a kind Modmee cannot read (PNG, JPEG, TGA, BMP and DDS work)");
 }
 
 // ---------------------------------------------------------------- the small picture

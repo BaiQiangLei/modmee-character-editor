@@ -13,16 +13,20 @@ struct FmBlob {
     float base[3] = {}, step[3] = {};
     uint64_t nrm8 = 0;  // first 8 bytes of the normal stream (names the head)
 };
+struct FmRange {
+    uintptr_t lo = 0, hi = 0;
+};
 struct FmFind {
     std::atomic<int> state{0};  // 0 idle, 1 running, 2 done
     HANDLE th = nullptr;
     std::vector<FmBlob> found;
+    std::vector<FmRange> ranges;  // the allocations they lie in
     double gb = 0, secs = 0;
     bool say = false;  // asked by the command: list what was found
 };
 FmFind g_fmf;
 std::vector<FmBlob> g_fm_blobs;
-uint64_t g_fm_scan = 0;
+std::vector<FmRange> g_fm_ranges;  // the game's resource memory, as far as heads were found in it: whole allocations
 
 const char* fm_name(uint64_t nrm8)
 {
@@ -79,9 +83,27 @@ DWORD WINAPI fm_find_thread(void*)
     uintptr_t a = 0x10000;
     MEMORY_BASIC_INFORMATION mbi{};
     uint64_t total = 0;
-    while (VirtualQuery(reinterpret_cast<const void*>(a), &mbi, sizeof mbi) == sizeof mbi && J.found.size() < 64 && !g_fm_stopping) {
+    // The allocation a head lies in is measured on the way, by this thread. (The game's thread asked for it after every
+    // search until 0.41.2: one question per region of some 20 GB, a hitch of 20-60 ms each time - #123.)
+    FmRange alloc;
+    bool holds = false;
+    const auto close = [&] {
+        if (holds)
+            J.ranges.push_back(alloc);
+        holds = false;
+    };
+    while (VirtualQuery(reinterpret_cast<const void*>(a), &mbi, sizeof mbi) == sizeof mbi && !g_fm_stopping) {
         const uintptr_t base = reinterpret_cast<uintptr_t>(mbi.BaseAddress), end = base + mbi.RegionSize;
-        const bool ok = mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && (mbi.Protect & 0xFF) != 0;
+        const uintptr_t owner = mbi.State == MEM_FREE ? 0 : reinterpret_cast<uintptr_t>(mbi.AllocationBase);
+        if (owner != alloc.lo) {
+            close();
+            alloc.lo = owner;
+        }
+        alloc.hi = end;
+        const bool full = J.found.size() >= 64;
+        if (full && !holds)
+            break;  // enough heads, and the allocation of the last one is measured
+        const bool ok = !full && mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && (mbi.Protect & 0xFF) != 0;
         if (ok)
             for (uintptr_t p = (base + 0xFFFF) & ~uintptr_t(0xFFFF); p + 0x80 <= end; p += 0x10000) {
                 if (g_fm_stopping) break;
@@ -96,13 +118,16 @@ DWORD WINAPI fm_find_thread(void*)
                 if (!ReadProcessMemory(me, reinterpret_cast<const void*>(p), hdr, sizeof hdr, &got) || got != sizeof hdr)
                     continue;
                 FmBlob b;
-                if (fm_parse(p, hdr, b))
+                if (fm_parse(p, hdr, b)) {
                     J.found.push_back(b);
+                    holds = true;
+                }
             }
         if (end <= a)
             break;
         a = end;
     }
+    close();
     QueryPerformanceCounter(&t1);
     J.gb = total / 1073741824.0;
     J.secs = double(t1.QuadPart - t0.QuadPart) / double(qf.QuadPart);
@@ -205,6 +230,7 @@ void fm_find_start(bool say)
     if (g_fm_stopping || g_fmf.state.load() != 0)
         return;
     g_fmf.found.clear();
+    g_fmf.ranges.clear();
     g_fmf.say = say;
     g_fmf.state.store(1);
     fm_join(g_fmf.th);
@@ -214,6 +240,17 @@ void fm_find_start(bool say)
     else
         g_fmf.state.store(0);
 }
+// What one model of a piece led to when it was last followed (fm_ped_head below). A head is named by a cell of the model
+// itself, or by a cell of an object the model names (Lucia's: model +0xb0, then +0x368). While those cells hold what they
+// held, it still is the model's head. Following every pointer of every piece again took a thousand reads and more, several
+// times a second for the played one and once for every other person of the model.
+struct FmRoot {
+    uintptr_t cell = 0, object = 0;  // where the model names the object (0: it names the head itself)
+    uintptr_t cell2 = 0, head = 0;   // where the head is named; head 0: the model led to none
+    double since = 0, looked = 0;    // first seen, last followed
+    bool had = false;                // it led to a head once: followed at every look while it leads to none
+};
+std::unordered_map<uintptr_t, FmRoot> g_fm_roots;
 void fm_walk_tick();
 void fm_tick()
 {
@@ -225,7 +262,16 @@ void fm_tick()
     for (size_t i = 0; !changed && i < g_fm_blobs.size(); ++i)
         changed = g_fm_blobs[i].at != g_fmf.found[i].at;
     g_fm_blobs = g_fmf.found;
-    ++g_fm_scan;
+    // An allocation stays the game's while it runs, so an earlier one is kept when this search saw no head in it.
+    for (const FmRange& r : g_fmf.ranges) {
+        if (std::any_of(g_fm_ranges.begin(), g_fm_ranges.end(), [&](const FmRange& x) { return x.lo == r.lo && x.hi == r.hi; }))
+            continue;
+        g_fm_ranges.erase(std::remove_if(g_fm_ranges.begin(), g_fm_ranges.end(), [&](const FmRange& x) { return x.lo < r.hi && r.lo < x.hi; }), g_fm_ranges.end());
+        g_fm_ranges.push_back(r);
+        g_fm_roots.clear();  // what the models led to was judged by the memory known before
+    }
+    if (g_fm_ranges.size() > 64)
+        g_fm_ranges.erase(g_fm_ranges.begin(), g_fm_ranges.end() - 64);
     if (g_fmf.say || changed) {
         logf("fm find: %zu heads of the protagonists' kind in %.1f s", g_fm_blobs.size(), g_fmf.secs);
         for (size_t i = 0; i < g_fm_blobs.size(); ++i) {
@@ -263,15 +309,12 @@ struct FmWalk {
     double secs = 0;
 };
 FmWalk g_fmw;
-bool fm_copy(void* dst, uintptr_t src, size_t n)
-{
-    __try {
-        memcpy(dst, reinterpret_cast<const void*>(src), n);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
+// A read that may meet memory the game has let go of. The system copies it and answers false there. (Until 0.41.2 this was
+// a memcpy in a __try block. That is no cheap question: the runners look at every access violation first, before our
+// __except does - Vodka and LMB print the registers and a full stack walk for each, LMB then waits until its log is
+// written - and a page that was only reserved is given memory by some of them. With a few dozen dead pointers on a body
+// that was 40-600 ms a second, for minutes: #123.)
+bool fm_copy(void* dst, uintptr_t src, size_t n) { return fm_read(src, dst, n); }
 DWORD WINAPI fm_walk_thread(void*)
 {
     FmWalk& W = g_fmw;
@@ -478,91 +521,180 @@ struct FmOurs {
 };
 std::map<uintptr_t, FmOurs> g_fm_ours;
 #include "face_display.inc"
-// the game's resource memory: the whole reservation a listed head lies in (found once)
+// the game's resource memory: the whole allocation a listed head lies in, as the search measured it
 bool fm_res_range(uintptr_t seed, uintptr_t& lo, uintptr_t& hi)
 {
-    static uintptr_t slo = 0, shi = 0;
-    static uint64_t cached_scan = 0;
-    if (cached_scan != g_fm_scan || !(seed >= slo && seed < shi)) {
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (!seed || VirtualQuery(reinterpret_cast<const void*>(seed), &mbi, sizeof mbi) != sizeof mbi || !mbi.AllocationBase)
-            return false;
-        const uintptr_t ab = reinterpret_cast<uintptr_t>(mbi.AllocationBase);
-        uintptr_t a = ab;
-        MEMORY_BASIC_INFORMATION m2{};
-        for (int guard = 0; guard < 400000 && VirtualQuery(reinterpret_cast<const void*>(a), &m2, sizeof m2) == sizeof m2 && reinterpret_cast<uintptr_t>(m2.AllocationBase) == ab; ++guard)
-            a = reinterpret_cast<uintptr_t>(m2.BaseAddress) + m2.RegionSize;
-        slo = ab, shi = a, cached_scan = g_fm_scan;
+    for (const FmRange& r : g_fm_ranges)
+        if (seed >= r.lo && seed < r.hi) {
+            lo = r.lo, hi = r.hi;
+            return true;
+        }
+    return false;
+}
+// Only resources in an allocation that held a head are followed. Never bridge the gaps between them.
+bool fm_covered(uint64_t v)
+{
+    return !(v & 7) && std::any_of(g_fm_ranges.begin(), g_fm_ranges.end(), [v](const FmRange& r) { return v >= r.lo && v < r.hi; });
+}
+// what a pointer names: 2 a head of the protagonists' kind, 1 another mesh blob, 0 neither
+int fm_blob_kind(uint64_t v)
+{
+    uint64_t sig = 0;
+    if (!v || (v & 0xFFFF) || !fm_covered(v) || !fm_read(v, &sig, 8))
+        return 0;
+    return sig == FM_SIG_L0 ? 2 : static_cast<uint32_t>(sig) == 0x4042 ? 1 : 0;
+}
+size_t fm_object(uintptr_t at, uint64_t* out)  // up to 0x400 bytes of an object; not past the end of its page when the next cannot be read
+{
+    if (fm_read(at, out, 0x400))
+        return 0x400 / 8;
+    const size_t len = std::min<size_t>(0x1000 - (at & 0xFFF), 0x400) & ~size_t(7);
+    return len >= 8 && len < 0x400 && fm_read(at, out, len) ? len / 8 : 0;
+}
+// Follows one model of a piece: the head it names itself, or one of its objects names (two steps, proven 12-10).
+void fm_follow(uintptr_t model, FmRoot& r, std::unordered_set<uint64_t>& seen)
+{
+    r.cell = r.object = r.cell2 = r.head = 0;
+    r.looked = g_now;
+    uint64_t a[128], b[128];
+    seen.insert(model);
+    const size_t na = fm_object(model, a);
+    for (size_t i = 0; i < na; ++i) {
+        const int kind = fm_blob_kind(a[i]);
+        if (kind == 2) {
+            r.cell2 = model + i * 8, r.head = a[i];
+            return;
+        }
+        if (kind || !fm_covered(a[i]) || seen.size() > 8000 || !seen.insert(a[i]).second)
+            continue;
+        const size_t nb = fm_object(a[i], b);
+        for (size_t k = 0; k < nb; ++k)
+            if (fm_blob_kind(b[k]) == 2) {
+                r.cell = model + i * 8, r.object = a[i], r.cell2 = a[i] + k * 8, r.head = b[k];
+                return;
+            }
     }
-    lo = slo, hi = shi;
-    return shi > slo;
+}
+bool fm_still_named(const FmRoot& r)  // the cells still lead to that head, and it is one
+{
+    uint64_t v = 0;
+    if (r.cell && (!fm_read(r.cell, &v, 8) || v != r.object))
+        return false;
+    return fm_read(r.cell2, &v, 8) && v == r.head && fm_blob_kind(r.head) == 2;
+}
+bool fm_blob_there(const FmBlob& b)
+{
+    FmHead h;
+    h.at = b.at, h.n = b.n;
+    memcpy(h.base, b.base, 12), memcpy(h.step, b.step, 12);
+    return fm_head_there(h);
+}
+// A head a body names that the last search did not see (it came into memory since) is listed as the search would have.
+bool fm_list(uintptr_t at)
+{
+    const auto listed = [&](const FmBlob& x) { return x.at == at; };
+    if (const auto it = std::find_if(g_fm_blobs.begin(), g_fm_blobs.end(), listed); it != g_fm_blobs.end()) {
+        if (fm_blob_there(*it))
+            return true;
+        g_fm_blobs.erase(it);  // another head was loaded there
+    }
+    uint8_t hdr[0x80];
+    FmBlob b;
+    if (!fm_read(at, hdr, sizeof hdr) || !fm_parse(at, hdr, b))
+        return false;
+    if (g_fm_blobs.size() >= 64)
+        g_fm_blobs.erase(g_fm_blobs.begin());
+    g_fm_blobs.push_back(b);
+    logf("fm: %p  %u vertices, normals %016llx = %s: named by a body, came into memory after the last search", reinterpret_cast<void*>(at), b.n,
+         static_cast<unsigned long long>(b.nrm8), fm_name(b.nrm8));
+    return true;
+}
+// After a load or a switch. Once the game's resource memory is known, the body itself names its head (fm_ped_head), so the
+// whole memory is not searched again: the listed heads that are gone are dropped. false: nothing is known yet.
+bool fm_relist()
+{
+    if (g_fm_ranges.empty())
+        return false;
+    g_fm_blobs.erase(std::remove_if(g_fm_blobs.begin(), g_fm_blobs.end(), [](const FmBlob& b) { return !fm_blob_there(b); }), g_fm_blobs.end());
+    fm_assign_heads();
+    return true;
+}
+// The list of the pieces a person shows (fm_ped_head below), 10 words a piece. Empty: none, or not readable.
+std::vector<uint64_t> fm_ped_pieces(uintptr_t ped)
+{
+    const auto plain = [](uint64_t v) { return v >= 0x10000 && v < 0x00007FFFFFFFFFFFull && !(v & 7); };
+    uint64_t handler = 0, app = 0, arr = 0;
+    uint32_t cnt = 0;
+    if (!ped || !fm_copy(&handler, ped + 0x28, 8) || !plain(handler) || !fm_copy(&app, handler + 0x150, 8) || !plain(app))
+        return {};
+    if (!fm_copy(&cnt, app + 0x28, 4) || !fm_copy(&arr, app + 0x30, 8) || cnt == 0 || cnt > 64 || !plain(arr))
+        return {};
+    std::vector<uint64_t> el(size_t(cnt) * 10);
+    if (!fm_copy(el.data(), arr, el.size() * 8))
+        return {};
+    return el;
+}
+// Which models a person shows that lie outside the memory known here, as one number (0: none).
+uint64_t fm_ped_unknown(uintptr_t ped)
+{
+    uint64_t mark = 0;
+    const auto el = fm_ped_pieces(ped);
+    for (size_t e = 0; e < el.size(); e += 10)
+        for (size_t l = 0; l < 3; ++l)
+            if (const uint64_t m = el[e + l * 3]; m >= 0x10000 && !(m & 7) && !fm_covered(m))
+                mark += (m ^ (m >> 29)) * 0x9E3779B97F4A7C15ull;
+    return mark;
 }
 // The head of the story kind the person wears: 0 when they wear none (a head of another kind, or nothing found).
 // A person's entity +0x28 is the draw handler, handler +0x150 the appearance; appearance +0x28 the count and +0x30 the
 // list of the pieces they show, 0x50 bytes each with up to three models (one per level of detail, 0x18 apart, the
 // model's address first). A model and what it points to lie in the resource memory, and its vertex blob is one or two
-// steps away. Reads only; game thread (about a millisecond).
+// steps away. Reads only; game thread. What a model led to is kept (g_fm_roots): asking again takes about ten small reads.
 uintptr_t fm_ped_head(uintptr_t ped)
 {
-    if (!ped || g_fm_blobs.empty())
+    if (!ped || g_fm_ranges.empty())
         return 0;
-    // A search can find heads in different allocations. Only follow resources in
-    // allocations containing a listed head. Never bridge the gaps between them.
-    struct Range { uintptr_t lo, hi; };
-    static std::vector<Range> ranges;
-    static uint64_t scan = 0;
-    const auto covered = [](uintptr_t v) {
-        return std::any_of(ranges.begin(), ranges.end(), [v](const Range& r) { return v >= r.lo && v < r.hi; });
-    };
-    if (scan != g_fm_scan || ranges.empty()) {
-        ranges.clear();
-        for (const FmBlob& b : g_fm_blobs) {
-            uintptr_t lo = 0, hi = 0;
-            if (!covered(b.at) && fm_res_range(b.at, lo, hi) && b.at >= lo && b.at < hi)
-                ranges.push_back({lo, hi});
-        }
-        scan = g_fm_scan;
-    }
-    const auto in_res = [&](uint64_t v) { return !(v & 7) && covered(v); };
-    const auto is_head = [&](uint64_t v) { return std::any_of(g_fm_blobs.begin(), g_fm_blobs.end(), [&](const FmBlob& x) { return x.at == v; }); };
-    const auto plain = [](uint64_t v) { return v >= 0x10000 && v < 0x00007FFFFFFFFFFFull && !(v & 7); };
-    uint64_t handler = 0, app = 0, arr = 0;
-    uint32_t cnt = 0;
-    if (!fm_copy(&handler, ped + 0x28, 8) || !plain(handler) || !fm_copy(&app, handler + 0x150, 8) || !plain(app))
-        return 0;
-    if (!fm_copy(&cnt, app + 0x28, 4) || !fm_copy(&arr, app + 0x30, 8) || cnt == 0 || cnt > 64 || !plain(arr))
-        return 0;
-    std::vector<uint64_t> el(size_t(cnt) * 10);
-    if (!fm_copy(el.data(), arr, el.size() * 8))
-        return 0;
-    const auto node = [](uintptr_t at, uint64_t* out) -> size_t {  // up to 0x400 bytes of an object; never past the end of its page when the next cannot be read
-        if (fm_copy(out, at, 0x400))
-            return 0x400 / 8;
-        const size_t len = std::min<size_t>(0x1000 - (at & 0xFFF), 0x400) & ~size_t(7);
-        return len >= 8 && fm_copy(out, at, len) ? len / 8 : 0;
-    };
-    uint64_t a[128], b[128];
-    // A model previously read as a child was checked only for direct head
-    // pointers. As a root it still needs its own second step.
-    std::unordered_set<uint64_t> roots, seen;
+    const std::vector<uint64_t> el = fm_ped_pieces(ped);
+    const auto cnt = static_cast<uint32_t>(el.size() / 10);
+    if (g_fm_roots.size() > 4096)
+        g_fm_roots.clear();
+    std::unordered_set<uint64_t> seen;
+    std::vector<std::pair<uintptr_t, FmRoot*>> none;  // models that led to no head when they were last followed
     for (uint32_t e = 0; e < cnt; ++e)
         for (int l = 0; l < 3; ++l) {
-            const uint64_t res = el[size_t(e) * 10 + size_t(l) * 3];
-            if (!in_res(res) || !roots.insert(res).second)
+            const uint64_t model = el[size_t(e) * 10 + size_t(l) * 3];
+            if (!fm_covered(model))
                 continue;
-            seen.insert(res);
-            const size_t na = node(res, a);
-            for (size_t i = 0; i < na; ++i) {
-                if (is_head(a[i]))
-                    return a[i];
-                if (!in_res(a[i]) || seen.size() > 8000 || !seen.insert(a[i]).second)
-                    continue;
-                const size_t nb = node(a[i], b);
-                for (size_t k = 0; k < nb; ++k)
-                    if (is_head(b[k]))
-                        return b[k];
+            const auto [it, fresh] = g_fm_roots.try_emplace(model);
+            FmRoot& r = it->second;
+            if (fresh)
+                r.since = g_now;
+            // a new model, one whose head was exchanged or taken away, one that may still be loading (its first 10 s)
+            if (fresh || (r.head ? !fm_still_named(r) : r.looked != g_now && (r.had || g_now - r.since < 10.0)))
+                fm_follow(model, r, seen);
+            if (r.head) {
+                r.had = true;
+                if (fm_list(r.head))
+                    return r.head;
+                r.head = 0;
             }
+            if (r.looked != g_now)
+                none.push_back({model, &r});
         }
+    // Nothing known names a head. The game can load another model where one was: a few are followed again at every look,
+    // the longest ago first.
+    std::partial_sort(none.begin(), none.begin() + std::min<size_t>(none.size(), 6), none.end(),
+                      [](const auto& x, const auto& y) { return x.second->looked < y.second->looked; });
+    for (size_t i = 0; i < none.size() && i < 6; ++i) {
+        fm_follow(none[i].first, *none[i].second, seen);
+        FmRoot& r = *none[i].second;
+        if (r.head) {
+            r.had = true;
+            if (fm_list(r.head))
+                return r.head;
+            r.head = 0;
+        }
+    }
     return 0;
 }
 // ---- headmesh (12-15): the head a person wears, of ANY kind, read off the person ------------------------------------
@@ -598,7 +730,7 @@ struct FmWorn {
     bool deep = false;     // found three pointer steps from its piece (GUESS T-HM1b), not two
     std::string why;       // nothing found: why
 };
-// The reservation `seed` lies in (no cache: fm_res_range's cache stays the listed heads' for clothmesh.inc and fm_ped_head)
+// The reservation `seed` lies in (asked of the system: fm_res_range only knows the allocations a listed head lies in)
 bool fm_reservation(uintptr_t seed, uintptr_t& lo, uintptr_t& hi)
 {
     MEMORY_BASIC_INFORMATION mbi{};

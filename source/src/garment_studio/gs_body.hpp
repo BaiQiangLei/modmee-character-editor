@@ -37,6 +37,7 @@ struct Body {
     std::vector<std::array<float, 4>> weight;    // sum 1
     Joints joints;
     std::vector<uint32_t> palette;  // every joint id the body uses, sorted
+    std::vector<uint32_t> known;    // every joint id its tables list, sorted (also the ones no point of it uses)
     Box box;
     float floor = 0, top = 0, neck = 0, shoulder_hw = 0, chest_hw = 0, hip_hw = 0;
     int limb(size_t v) const { return limb_of(region[v], pos[v][0]); }
@@ -225,6 +226,9 @@ inline void finish(Body& b)
             if (b.weight[v][size_t(k)] > 0)
                 ids.insert(b.joint[v][size_t(k)]);
     b.palette.assign(ids.begin(), ids.end());
+    ids.insert(b.known.begin(), b.known.end());
+    ids.erase(0);
+    b.known.assign(ids.begin(), ids.end());
     b.floor = b.box.lo[2], b.top = b.box.hi[2];
     auto j = [&](int joint, int side) { auto it = b.joints.find({joint, side}); return it == b.joints.end() ? V3{0, 0, 0} : it->second; };
     b.neck = j(Neck, 0)[2];
@@ -447,6 +451,7 @@ inline Body from_pieces(int sex, const std::vector<Piece>& pieces)
         if (pal.empty())
             fail("a body reference has no joint table");
         const auto table = pc.d->palette_values(pal[0]);
+        b.known.insert(b.known.end(), table.begin(), table.end());
         const uint32_t first = uint32_t(b.pos.size());
         const auto* w0 = G.stream(6);
         const auto* w1 = G.stream(7);

@@ -13,7 +13,7 @@ layers = gate[gate.index("std::vector<Item> retain_layers("):].split("\n}", 1)[0
 shower = gate[gate.index("struct ShowerOutfit {"):gate.index("ShowerOutfit g_shower;")]
 native = gate[gate.index("std::vector<Item> story_restore("):gate.index("std::string gt_diff(")]
 copy = gate[gate.index("std::vector<Item> gt_copy_want("):gate.index("bool activity_answer(")]
-miss = gate.index("    const auto want = gt_want(who, game);", gate.index("void gt_missed_me()"))
+miss = gate.index("    auto want = gt_want(who, game);", gate.index("void gt_missed_me()"))
 replay = gate[miss:gate.index("    const char* name =", miss)]
 fixture = (root / "tests/story_visibility.cpp").read_text().split("int main()")[0]
 state = look[look.index("struct OlState {"):look.index("void ol_word_drop(")]
@@ -83,6 +83,11 @@ bool g_wear_cross=false,g_gt_test=false;
 int g_wear;
 struct { List preview(uintptr_t,uint32_t,const List&,const List& selected,int,uint32_t){return selected;} } g_native_style;
 """ + native + copy + r"""
+""" + ("""struct {int shown;} g_salon;  // the shops' choices: tests/salon_picks.py
+constexpr bool bought=false;
+bool salon_lay(uint32_t,List&,int,uint64_t){return false;}
+void salon_bought(uint32_t){}
+""" if "salon_lay(" in replay else "") + r"""
 // Stop at the decision to build a replacement after a missed player callback.
 bool would_replay(const List& game,const List& shown){
     const auto who=PERSCHAR_JASON;

@@ -13,6 +13,8 @@ wear = (src/'wear_ui.inc').read_text()
 other = (src/'other_look.inc').read_text()
 outfits = (src/'outfitlib.inc').read_text()
 gate = (src/'dressgate.inc').read_text()
+features = (src/'editor_tools.inc').read_text()
+fits = (src/'gtafits_ui.inc').read_text()
 
 
 def part(text, start, stop):
@@ -27,7 +29,7 @@ def fn(text, start):
 fixture = (root/'tests/story_visibility.cpp').read_text().split('int main()')[0]
 fixture = fixture.replace('bool wd_piece_of_item(uint32_t) { return false; }','const Item* wd_piece_of_item(uint32_t) { return nullptr; }')
 fixture = fixture.replace('struct WdExact {};','struct WdExact {uint32_t who=0,gen=0,load=0;double at=0;uintptr_t actor=0;List items,before;};')
-fixture = fixture.replace('body_meshes=true;', 'body_meshes=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
+fixture = fixture.replace('body_meshes=true;', 'body_meshes=true,skin_owner=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
 fixture = fixture.replace('List items; uint64_t model=0;', 'List items,settled,own,own_cloth; uint64_t model=0,cloth_model=0; bool loaded=true,kill=false;struct {uintptr_t actor; unsigned load; List source;} played;')
 fixture = fixture.replace('uint32_t real_who=0;', '''uint32_t real_who=0,who=0;
     void changed(){assert(false);} bool tick=true,cross=false,look_in=true; double since=1;''')
@@ -102,6 +104,12 @@ double g_cc_save_at=0;
 std::filesystem::path cc_char_file(){return "live.txt";}
 bool MoveFileExW(const char* a,const char* b,int){return can_move && std::rename(a,b)==0;}
 FILE* _wfopen(const char* p,const wchar_t* mode){return fopen(p,*mode=='r'?"rb":"wb");}
+using DWORD=unsigned long;
+constexpr DWORD ERROR_FILE_NOT_FOUND=2,ERROR_ACCESS_DENIED=5,ERROR_SHARING_VIOLATION=32,ERROR_LOCK_VIOLATION=33,ERROR_FILE_EXISTS=80,ERROR_ALREADY_EXISTS=183;
+DWORD GetLastError(){return ERROR_FILE_NOT_FOUND;}
+FILE* open_held(const std::filesystem::path& p){return fopen(p.c_str(),"rb");}  // tests/settings_file.py runs the real one
+void cc_cmp(bool){}  // Compare: tests/profile_safe.py
+bool cc_ui3_on(){return false;}
 const std::filesystem::path g_dir=".";
 float src_stature(uintptr_t){return 0;}
 """ + part(plugin,'constexpr float SRC_MIN_STATURE', '// People the adult check refused') + fn(plugin,'bool person_load(') + r"""
@@ -113,6 +121,7 @@ struct WearSet {
     std::map<int,List> kinds,was,base; List tattoo_off; facecopy::Face face;
     bool empty() const{return kinds.empty() && was.empty() && !face.on();}
     bool has(int k)const{return kinds.count(k);}
+    void forget(int k){if(k==38)tattoo_off.clear();kinds.erase(k);}
 }g_wear,g_wear_alt;
 std::string trim(std::string s);
 """ + part(editor,'struct CpyFrom {','uint32_t g_full_edit') + r"""
@@ -364,6 +373,111 @@ void saved_wardrobe(){
         assert(game_layers(who));
     }
     puts("PASS full saved character wardrobe at F5 close, changed and reselected, both leads");
+}
+// Load from saved character with one section selected, through the shipped section loader.
+saved_part::Options g_section;
+saved_part::Options& cc_options(){return g_section;}
+bool cc_saved_ready(){return true;}
+struct WdExtra{uint32_t h=0,v=0;int kind=0;};
+std::vector<WdExtra> g_wd_extra;
+constexpr int WD_XARG=1<<20;
+const WdExtra* wd_extra(uint32_t){return nullptr;}
+int wd_clothing_body(){return sex;}
+int wd_garment_arg(int arg,int){return arg;}  // the saved cut fits this body
+int wd_arg_kind(int a){return wd::PIECES[a].cat;}
+Item wd_arg_item(int a){return {wd::PIECES[a].h,WD_BASE};}
+void wd_note_was(WearSet&,int){}  // no game outfit has been read in this fixture
+""" + fn(catalog,'inline Item wd_catalog_item(') + fn(features,'void cc_start_step(') + \
+    fn(features,'bool cc_prepare_items(') + fn(features,'void cc_load_part(int n)') + r"""
+void saved_sections(){
+    Item shirt{};
+    for(const auto& p:wd::PIECES)if(p.cat==0){shirt=wd_catalog_item(p.h);break;}
+    const Item ink{0x384ff72eu,WD_BASE};
+    assert(shirt.h && wd_find(shirt.h)->cat==0);
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})for(int section:{int(saved_part::Clothes),int(saved_part::Cosmetics)}){
+        g_cc_who=g_who_played=g_game_open_who=g_subj.real_who=g_subj.who=who;
+        g_cc.open=g_subj.on=true;g_subj.cross=g_wear_cross=false;
+        g_gt_on=true;g_game_layers={};g_wd_changed_in_subj=false;clear_outfit_pick();
+        sex=who==PERSCHAR_JASON?2:1;
+        g_wd_copy_settled=1;
+        g_game_open_full=g_full_model=0;g_wear={};
+        // The section's saved pick is already in the character file while the
+        // game shows another outfit. Selecting it again is the only change.
+        const bool clothes=section==saved_part::Clothes;
+        const int k=clothes?0:38;
+        const Item item=clothes?shirt:ink;
+        g_wear.kinds[k]={item};
+        g_game_open_set=g_wear.kinds;g_game_open_tattoo_off=g_wear.tattoo_off;g_game_open_clothes=wardrobe_clothes();
+        char row[64];
+        snprintf(row,sizeof row,"wear %d %08x:%08x\n",k,item.h,item.v);
+        std::ofstream("slot.txt")<<row;
+        assert(game_layers(who));
+        g_section.part=section;
+        for(int i=0;i<2;++i){
+            cc_load_part(1);
+            assert(g_wd_changed_in_subj && g_wear.kinds==g_game_open_set && g_wear.tattoo_off.empty());
+        }
+        close_visit(who);
+        if(clothes)assert(g_game_layers.edited && !game_layers(who));
+        else assert(g_game_layers.style && !g_game_layers.edited && game_layers(who));
+    }
+    g_section={};
+    puts("PASS saved character Clothes and Cosmetics sections reselected at F5 close, both leads");
+}
+// GTAFits Try on selected, through the shipped review picks and try-on transaction.
+bool wd_replace_conflicts(WearSet&,int,Item){return false;}  // no other garment in these sets
+""" + fn(editor,'void su_put(WearSet& w, int k, std::vector<Item> v)') + r"""
+constexpr int P_WD=-7;
+namespace sharing { bool guard(){return true;} }
+// The catalogue has been read, every kit is present and each piece fits the lead.
+bool g_wd_unavailable=false;
+bool wd_kits_ready(){return true;}
+bool wd_usable(const wd::Piece&){return true;}
+bool wd_fits(const wd::Piece&,int){return true;}
+bool wd_hidden_fit(uint32_t){return false;}
+// Layered outfits and separate layers do not occur in these sets.
+bool wd_outer_eligible(Item){return false;}
+bool wd_separate_layers(int,Item,int,Item){return false;}
+""" + fn(catalog,'uint64_t wd_blocked_layers(const WearSet& w)') + r"""
+namespace gf { List wd_places(uint32_t h){return {{h,WD_BASE}};} }  // one place per piece; the outer stub stays unused
+#include "gtafits.hpp"
+""" + part(wear,'template <class Picks>\nvoid wd_drop_stand_in(','// Resolve explicit choices') + part(fits,'namespace gf {','void jump(') + part(fits,'bool compatible()','bool rows(CcView& v)') + r"""}
+void gtafits_tryon(){
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})for(int back:{0,1}){
+        g_cc_who=g_who_played=g_game_open_who=g_subj.real_who=g_subj.who=who;
+        g_cc.open=g_subj.on=true;g_subj.cross=g_wear_cross=false;g_cc.page=P_WD-3;
+        g_gt_on=true;g_game_layers={};g_wd_changed_in_subj=false;clear_outfit_pick();
+        sex=who==PERSCHAR_JASON?2:1;
+        g_wd_copy_settled=1;
+        g_game_open_full=g_full_model=0;g_wear={};
+        const int lead=who==PERSCHAR_JASON?1:2;
+        int arg=-1,other=-1;
+        for(int i=0;i<int(std::size(wd::PIECES));++i){
+            const auto& p=wd::PIECES[i];
+            if(p.cat!=0||!p.name||(p.sex&&p.sex!=lead))continue;
+            if(arg<0)arg=i;else{other=i;break;}
+        }
+        assert(arg>=0 && other>=0 && wd::PIECES[arg].h!=wd::PIECES[other].h);
+        // The outfit's piece is already in the editor's set while the game
+        // shows another outfit. With back, another shirt was tried first.
+        g_wear.kinds[0]={wd_arg_item(arg)};
+        g_wear.kinds[38]={{0x384ff72eu,WD_BASE}};
+        g_game_open_set=g_wear.kinds;g_game_open_tattoo_off=g_wear.tattoo_off;g_game_open_clothes=wardrobe_clothes();
+        assert(game_layers(who));
+        if(back){g_wear.kinds[0]={wd_arg_item(other)};wd_changed("Shirt changed.");}
+        gf::ui={};gf::ui.open=true;gf::ui.detail="3015";
+        gf::ui.outfit={"3015","Fixture",lead,{{gf::fullName(wd::PIECES[arg]),wd::PIECES[arg].h}}};
+        gf::match();
+        assert(gf::ui.lead==lead && gf::count()==1 && gf::ui.picks[0].arg==arg);
+        gf::apply();
+        assert(g_wear.kinds==g_game_open_set);
+        close_visit(who);
+        assert(g_game_layers.edited && !g_game_layers.style && !game_layers(who));
+        // Only the chosen category is claimed, not the rest of the set.
+        assert(g_outfit_pick.includes(0) && !g_outfit_pick.includes(38) && !g_style_pick.kinds);
+    }
+    gf::ui={};g_cc.page=0;
+    puts("PASS GTAFits pieces already in the set tried on at F5 close, both leads");
 }
 namespace bp=body_preset;
 using namespace story_body;
@@ -746,6 +860,8 @@ int main(){
         ++routes;
     }
     saved_wardrobe();
+    saved_sections();
+    gtafits_tryon();
     printf("PASS %d delayed slot handoffs and %d missing or duplicate mesh refusals\n",routes,4*routes);
     printf("Whole-look control (game layers off, no preset) omitted %d unrelated entries across 8 compositions\n",dropped);
     printf("After body changes, %d/%d whole-look rebuilds differ from exact live items\n",missed,protected_cases);

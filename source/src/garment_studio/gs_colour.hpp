@@ -40,12 +40,28 @@ inline const image::Picture* picture(const Work& w, const Input& in, uint32_t v)
     return p >= 0 && w.any_uv && in.pictures && size_t(p) < in.pictures->size() ? &(*in.pictures)[size_t(p)] : nullptr;
 }
 
+// what the points of a triangle are painted, at a place inside it (white: not painted)
+inline V3 tint_at(const Work& w, const uint32_t* T, const float* b)
+{
+    V3 c{0, 0, 0};
+    for (int i = 0; i < 3; ++i)
+        for (int k = 0; k < 3; ++k)
+            c[size_t(k)] += b[i] * w.tint[T[i]][size_t(k)] / 255.f;
+    return c;
+}
+
 // the colour of a triangle from its picture at seven places (with alpha: see-through texels lend no colour)
 inline std::array<uint8_t, 3> colour_of(const Work& w, const Input& in, size_t t)
 {
     const uint32_t a = w.idx[t * 3];
-    const auto& base = in.colour_of_part[w.part[a]];
+    auto base = in.colour_of_part[w.part[a]];
     const image::Picture* pic = picture(w, in, a);
+    if (!w.tint.empty()) {
+        static const float MIDDLE[3] = {1.f / 3, 1.f / 3, 1.f / 3};
+        const V3 c = tint_at(w, &w.idx[t * 3], MIDDLE);
+        for (int k = 0; k < 3; ++k)
+            base[size_t(k)] = uint8_t(std::clamp(int(std::lround(base[size_t(k)] * c[size_t(k)])), 0, 255));
+    }
     if (!pic)
         return base;
     static const float AT[7][3] = {{0.34f, 0.33f, 0.33f}, {0.6f, 0.2f, 0.2f}, {0.2f, 0.6f, 0.2f}, {0.2f, 0.2f, 0.6f},
@@ -71,7 +87,7 @@ inline std::array<uint8_t, 3> colour_of(const Work& w, const Input& in, size_t t
 // Split the triangles over which the picture changes (a colour is a whole triangle's), an edge for both its sides.
 inline void refine(Work& w, const Input& in, const Job& job, size_t most = 36000)
 {
-    if (!w.any_uv)
+    if (!w.any_uv && w.tint.empty())
         return;
     const Box b = box_of(w.pos.begin(), w.pos.end());
     const float least = b.most() / 200.f;
@@ -95,7 +111,7 @@ inline void refine(Work& w, const Input& in, const Job& job, size_t most = 36000
         for (size_t t = 0; t < w.triangles() && left; ++t) {
             const uint32_t* T = &w.idx[t * 3];
             const image::Picture* pic = picture(w, in, T[0]);
-            if (!pic)
+            if (!pic && w.tint.empty())
                 continue;
             auto long_edge = [&](int a, int c) { return len(sub(w.pos[T[a]], w.pos[T[c]])) > least; };
             if (!(long_edge(0, 1) || long_edge(1, 2) || long_edge(2, 0)))
@@ -107,7 +123,12 @@ inline void refine(Work& w, const Input& in, const Job& job, size_t most = 36000
                 float u = 0, v = 0;
                 for (int i = 0; i < 3; ++i)
                     u += w.uv[T[i]][0] * AT[s][i], v += w.uv[T[i]][1] * AT[s][i];
-                const auto c = pic->at(u, v);
+                auto c = pic ? pic->at(u, v) : std::array<uint8_t, 4>{255, 255, 255, 255};
+                if (!w.tint.empty()) {
+                    const V3 x = tint_at(w, T, AT[s]);
+                    for (int k = 0; k < 3; ++k)
+                        c[size_t(k)] = uint8_t(std::clamp(int(std::lround(c[size_t(k)] * x[size_t(k)])), 0, 255));
+                }
                 some[s] = seen({c[0], c[1], c[2]});
             }
             bool differs = false;
@@ -132,6 +153,12 @@ inline void refine(Work& w, const Input& in, const Job& job, size_t most = 36000
             w.nrm.push_back(unit(mid(w.nrm[a], w.nrm[c])));
             w.uv.push_back({(w.uv[a][0] + w.uv[c][0]) / 2, (w.uv[a][1] + w.uv[c][1]) / 2});
             w.part.push_back(w.part[a]);
+            if (!w.tint.empty()) {
+                std::array<uint8_t, 3> x;
+                for (int k = 0; k < 3; ++k)
+                    x[size_t(k)] = uint8_t((w.tint[a][size_t(k)] + w.tint[c][size_t(k)] + 1) / 2);
+                w.tint.push_back(x);
+            }
             if (w.skinned) {
                 std::array<uint16_t, 8> j{};
                 std::array<float, 8> x{};

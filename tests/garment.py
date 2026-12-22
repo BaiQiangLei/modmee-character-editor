@@ -3338,7 +3338,8 @@ Handle playedBody;
 Handle player_ped(){return playedBody;}
 bool bs_body_ours_now(){return true;}
 bool ol_on(){return false;}
-bool ol_clothing(uint32_t){return false;}
+bool g_ol_clothing=false;  // copy_over_one_piece: a piece someone wears counts as clothing
+bool ol_clothing(uint32_t){return g_ol_clothing;}
 bool un_manual_on(){return false;}
 bool game_style_due(uint32_t){return false;}
 void wd_cross_was_fix(uint32_t){}
@@ -4742,6 +4743,224 @@ void separate_layers(){
     g_stack_clothes=layered;simulateSlot=slots;g_wd_seen=seen;g_cc_who=who;g_who_played=played;sex=body;
     printf("PASS %u separate-layer cases: bra under tops, jacket over one-pieces, bodysuit or coverall with bottoms, bikini or leggings under bottoms, shorts over pants; shared places and unlisted pairs still one or the other\n",cases);
 }
+""" + section('outfitlib.inc','constexpr int SU_OUTFIT_PAGES[]','\n') + section(
+    'outfitlib.inc','bool su_outfit_kind(int k)\n{','// The file checked whole first') + section(
+    'creator.inc','void su_put(WearSet& w, int k, std::vector<Item> v)\n{','// one random piece of kind k') + section(
+    'creator.inc','void su_mark_outfit(const WearSet& picks)\n{','void cc_slot_wardrobe(int n)') + r"""
+// GTAFits review picks and Try on selected, on this file's wardrobe.
+namespace sharing { bool guard(){return true;} }
+bool g_wd_unavailable=false;
+bool wd_kits_ready(){return true;}
+#include "gtafits.hpp"
+namespace gf { using Outfit=gtafits::Outfit; }  // this file's Outfit is a worn list
+""" + section('gtafits_ui.inc','namespace gf {','void jump(') + section('gtafits_ui.inc','bool compatible()','bool rows(CcView& v)') + r"""}
+// A GTAFits look tried over a one-piece the game put on. The look's top
+// splits it and brings the default outfit's bottom for the legs. The look's
+// own bottom must take its place, also where the two could be worn as
+// separate layers. A look without a bottom keeps the default one, and a
+// bottom picked before stays under the look's as a separate layer.
+void look_over_one_piece(){
+    const bool layered=g_stack_clothes,slots=simulateSlot,done=g_wd_slots_done;
+    const auto seen=g_wd_seen;const auto who=g_cc_who,played=g_who_played;const int body=sex;
+    const auto wear=g_wear;const auto dflt=defaults;const auto subj=g_subj;const auto cc=g_cc;
+    simulateSlot=g_wd_slots_done=true;g_stack_clothes=false;
+    g_wd_kits.resize(std::size(wd::PIECES));
+    for(size_t i=0;i<g_wd_kits.size();++i)g_wd_kits[i].items={wd::PIECES[i].h};
+    sex=1;g_cc_who=g_who_played=PERSCHAR_LUCIA;
+    g_pe.on=g_cc.cmp=g_wear_cross=g_subj.cross=false;
+    g_subj.on=g_cc.open=true;g_subj.real_who=g_cc_who;g_subj.ptr=123;g_cc.page=P_WD-3;
+    auto piece=[](int k){
+        for(const auto& p:wd::PIECES)
+            if(p.cat==k && p.name && p.sex!=1 && wd_kind_of(p.h)==k && wd_slot(p.h)==p.h)return Item{p.h,WD_BASE};
+        return Item{};
+    };
+    // The game's one-piece, the look's top, the default bottom, the look's
+    // bottom (-1 none) and that bottom's kind in the set before: 0 not
+    // picked, 1 None, 2 the same bottom picked.
+    struct Case {int one,top,stand,bottom,held;};
+    const Case looks[]={{8,0,10,11,0},{8,0,10,14,0},{8,0,10,13,0},{8,0,14,12,0},{8,0,13,11,0},{7,1,10,11,0},
+                        {9,3,10,11,0},{8,0,10,11,1},{8,0,10,11,2},{8,0,10,12,0},{8,0,10,-1,0}};
+    unsigned cases=0,apart=0;
+    for(auto [kone,ktop,kstand,kbottom,held]:looks){
+        const Item one=piece(kone),top=piece(ktop),stand=piece(kstand),bottom=kbottom<0?Item{}:piece(kbottom);
+        if(!one.h || !top.h || !stand.h || (kbottom>=0 && !bottom.h)){
+            printf("FAIL no piece for kinds %d %d %d %d\n",kone,ktop,kstand,kbottom);assert(false);
+        }
+        defaults={};defaults.deflt={stand};
+        g_wear={};g_wd_seen={one};
+        if(held)g_wear.kinds[kstand]=held==2?std::vector<Item>{stand}:std::vector<Item>{};
+        const auto before=g_wear;
+        gf::ui={};gf::ui.open=true;gf::ui.detail="1";
+        gf::ui.outfit={"1","Look",2,{{gf::fullName(*wd_find(top.h)),top.h}}};
+        if(bottom.h)gf::ui.outfit.tags.push_back({gf::fullName(*wd_find(bottom.h)),bottom.h});
+        gf::match();
+        assert(gf::count()==int(gf::ui.outfit.tags.size()));
+        gf::apply();
+        const auto out=wd_merge(g_wd_seen,g_wear,false);
+        const bool layer=bottom.h && wd_separate_layers(kbottom,bottom,kstand,stand);
+        apart+=layer;
+        const bool shown=!bottom.h || (held==2 && layer);
+        if(!contains(out,top.h) || (bottom.h && !contains(out,bottom.h)) || contains(out,one.h) || contains(out,stand.h)!=shown){
+            printf("FAIL the game's kind %d, look kinds %d %d, default bottom kind %d, held %d:",kone,ktop,kbottom,kstand,held);
+            for(auto x:out)printf(" kind %d",wd_kind_of(x.h));
+            printf("\n");fflush(stdout);
+            assert(false);
+        }
+        // Without the stand-in that kind is as it was, its notes included.
+        if(layer && held!=2)
+            assert(g_wear.kinds.count(kstand)==before.kinds.count(kstand) && (!held || g_wear.kinds.at(kstand).empty()) &&
+                   !g_wear.was.count(kstand) && !g_wear.base.count(kstand));
+        ++cases;
+    }
+    assert(apart==9);
+    gf::ui={};g_wear=wear;defaults=dflt;g_subj=subj;g_cc=cc;g_wd_seen=seen;g_wd_slots_done=done;
+    g_stack_clothes=layered;simulateSlot=slots;g_cc_who=who;g_who_played=played;sex=body;
+    printf("PASS %u GTAFits looks over the game's dress, bodysuit or coverall: the look's own bottom replaces the default one, also as a separate layer; a look without a bottom keeps it, a bottom picked before stays\n",cases);
+}
+// A separate layer picked in F5 over a one-piece the game put on (a shop's,
+// not a pick): the split leaves the one-piece whole, so it must stay on under
+// the layer. Neither half of the body may end up bare. A shared place or an
+// unlisted pair still swaps the one-piece for the other half.
+void live_one_piece(){
+    const bool layered=g_stack_clothes,slots=simulateSlot;
+    const auto seen=g_wd_seen;const auto who=g_cc_who,played=g_who_played;const int body=sex;
+    const auto wear=g_wear;const auto dflt=defaults;const auto subj=g_subj;const auto cc=g_cc;
+    simulateSlot=true;g_stack_clothes=false;
+    g_wd_kits.resize(std::size(wd::PIECES));
+    for(size_t i=0;i<g_wd_kits.size();++i)g_wd_kits[i].items={wd::PIECES[i].h};
+    sex=1;g_cc_who=g_who_played=PERSCHAR_LUCIA;
+    g_pe.on=g_cc.cmp=g_wear_cross=g_subj.cross=false;
+    g_subj.on=g_cc.open=true;g_subj.real_who=g_cc_who;g_subj.ptr=123;
+    auto piece=[](int k){
+        for(const auto& p:wd::PIECES)
+            if(p.cat==k && p.name && p.sex!=1 && wd_kind_of(p.h)==k && wd_slot(p.h)==p.h)return Item{p.h,WD_BASE};
+        return Item{};
+    };
+    const Item tee=piece(0),shorts=piece(11),pants=piece(10);
+    defaults={};defaults.deflt={shorts,tee};
+    struct Case {int one,layer;bool listed;};
+    // (The catalog has no women's Vests.)
+    const Case pairs[]={{8,4,true},{7,4,true},{9,4,true},{9,10,true},{7,12,true},{7,14,true},{9,11,true},
+                        {8,0,false},{8,10,false}};
+    unsigned cases=0;
+    for(auto [kone,klayer,listed]:pairs)for(bool shared:{false,true}){
+        const Item one=piece(kone),layer=piece(klayer);
+        if(!one.h || !layer.h){printf("FAIL no piece for kinds %d %d\n",kone,klayer);assert(false);}
+        g_shared_place=shared?std::vector<uint32_t>{one.h,layer.h}:std::vector<uint32_t>{};
+        const bool apart=listed && !shared;
+        assert(wd_separate_layers(klayer,layer,kone,one)==apart);
+        g_wear={};g_wd_seen={one};
+        wd_press(A_WD_PIECE,int(wd_find(layer.h)-wd::PIECES),-1);
+        const auto out=wd_merge(g_wd_seen,g_wear,false);
+        const bool upper=klayer<7;
+        const bool half=std::any_of(out.begin(),out.end(),[&](Item x){
+            const int k=wd_kind_of(x.h);return wd_top_bottom(k) && k!=klayer && (upper ? k>=10 : k<10);
+        });
+        if(!contains(out,layer.h) || contains(out,one.h)!=apart || half==apart){
+            printf("FAIL one-piece kind %d (the game's), pick kind %d, apart %d:",kone,klayer,apart);
+            for(auto x:out)printf(" kind %d",wd_kind_of(x.h));
+            printf("\n");fflush(stdout);
+            assert(false);
+        }
+        assert(!g_wear.has(kone) && wd_satisfied(out,g_wear,false));
+        ++cases;
+    }
+    // Another pick that rules the one-piece out still takes it off.
+    {
+        const Item dress=piece(8),jacket=piece(4);
+        g_shared_place.clear();
+        WearSet w;w.kinds[4]={jacket};w.kinds[10]={pants};
+        const auto out=wd_merge({dress},w,false);
+        assert(contains(out,jacket.h) && contains(out,pants.h) && !contains(out,dress.h));
+        ++cases;
+    }
+    g_shared_place.clear();g_wear=wear;g_wd_outer={};g_wd_fitting={};defaults=dflt;g_subj=subj;g_cc=cc;
+    g_stack_clothes=layered;simulateSlot=slots;g_wd_seen=seen;g_cc_who=who;g_who_played=played;sex=body;
+    printf("PASS %u one-piece cases: a jacket or bottom picked over the game's own dress, bodysuit or coverall keeps it on; a shared place, an unlisted pair or another pick still swaps it for the other half\n",cases);
+}
+// Copy -> Clothes and Everything (lc_put) read a person; these are their game reads.
+namespace zt { constexpr uint32_t HEADS[]={0xfffffff0u}, BARE_LAYERS[]={0xfffffff1u}, PUBIC[]={0xfffffff2u}; }
+bool is_body_mesh(uint32_t){return false;}
+bool g_copy_v2=false;
+bool dv2_on(){return g_copy_v2;}
+int dv2_kind_any(uint32_t){return -1;}
+int dv2_extra_add(uint32_t,uint32_t,uint64_t,int,const std::string&){return -1;}
+void wd_sex_sync(){}
+bool cc_other(){return g_cc_who!=PERSCHAR_LUCIA;}
+bool ol_cross(){return false;}
+bool src_default(){return false;}
+bool src_clothes(){return false;}
+struct PersonRead{uint64_t model=0;std::vector<Item> items;};
+bool person_load(uint64_t,PersonRead&){return false;}
+""" + section('creator.inc','void lc_put(uint64_t model','// Explicit clothing-only copy.') + r"""
+// Copy -> Clothes onto Lucia while the game shows a dress, bodysuit or
+// coverall. The person's top splits it and brings the default outfit's
+// bottom for the legs. With dress_v2=0 their pieces go over hers and the
+// kinds they lack stay hers, so that stand-in is not taken off: their own
+// bottom must replace it, also where the two could be worn as separate
+// layers. Without a bottom of theirs it stays, and a bottom picked before
+// stays under theirs. Everything (their clothes too) and dress_v2=1 take
+// off the Clothes kinds they lack, so only their pieces are worn there.
+void copy_over_one_piece(){
+    const bool layered=g_stack_clothes,slots=simulateSlot,done=g_wd_slots_done,clothing=g_ol_clothing;
+    const auto seen=g_wd_seen;const auto who=g_cc_who,played=g_who_played;const int body=sex;
+    const auto wear=g_wear;const auto dflt=defaults;const auto subj=g_subj;const auto cc=g_cc;const auto items=g_src_items;
+    simulateSlot=g_wd_slots_done=g_ol_clothing=true;g_stack_clothes=false;
+    g_wd_kits.resize(std::size(wd::PIECES));
+    for(size_t i=0;i<g_wd_kits.size();++i)g_wd_kits[i].items={wd::PIECES[i].h};
+    sex=1;g_cc_who=g_who_played=PERSCHAR_LUCIA;
+    g_pe.on=g_cc.cmp=g_wear_cross=g_subj.cross=false;
+    g_subj.on=g_cc.open=true;g_subj.real_who=g_cc_who;g_subj.ptr=123;
+    auto piece=[](int k){
+        for(const auto& p:wd::PIECES)
+            if(p.cat==k && p.name && p.sex!=1 && wd_kind_of(p.h)==k && wd_slot(p.h)==p.h)return Item{p.h,WD_BASE};
+        return Item{};
+    };
+    // The game's one-piece, their top, the default bottom, their bottom (-1
+    // none) and that default bottom's kind in the set before: 0 not picked,
+    // 1 None, 2 the same bottom picked.
+    struct Case {int one,top,stand,bottom,held;};
+    const Case copies[]={{8,0,10,11,0},{8,0,10,14,0},{8,0,10,13,0},{8,0,14,12,0},{8,0,13,11,0},{7,1,10,11,0},
+                         {9,3,10,11,0},{8,0,10,11,1},{8,0,10,11,2},{8,0,10,12,0},{8,0,10,-1,0}};
+    const char* paths[]={"Copy clothes","Everything","Copy clothes with dress_v2=1"};
+    unsigned cases=0,apart=0;
+    for(int path=0;path<3;++path)for(auto [kone,ktop,kstand,kbottom,held]:copies){
+        if(path && (held || kbottom<0))continue;  // these take off the Clothes kinds they lack
+        const Item one=piece(kone),top=piece(ktop),stand=piece(kstand),bottom=kbottom<0?Item{}:piece(kbottom);
+        if(!one.h || !top.h || !stand.h || (kbottom>=0 && !bottom.h)){
+            printf("FAIL no piece for kinds %d %d %d %d\n",kone,ktop,kstand,kbottom);assert(false);
+        }
+        g_copy_v2=path==2;
+        defaults={};defaults.deflt={stand};
+        g_wear={};g_wd_seen={one};
+        if(held)g_wear.kinds[kstand]=held==2?std::vector<Item>{stand}:std::vector<Item>{};
+        const auto before=g_wear;
+        std::vector<Item> theirs{top};
+        if(bottom.h)theirs.push_back(bottom);
+        g_src_items=theirs;
+        if(path==1)lc_put(0x1234,"Alicia");
+        else lc_put(0x1234,"Alicia",&theirs);
+        const auto out=wd_merge(g_wd_seen,g_wear,false);
+        const bool layer=bottom.h && wd_separate_layers(kbottom,bottom,kstand,stand);
+        apart+=layer && !path;
+        const bool shown=!bottom.h || (held==2 && layer);
+        if(!contains(out,top.h) || (bottom.h && !contains(out,bottom.h)) || contains(out,one.h) || contains(out,stand.h)!=shown){
+            printf("FAIL %s, the game's kind %d, their kinds %d %d, default bottom kind %d, held %d:",paths[path],kone,ktop,kbottom,kstand,held);
+            for(auto x:out)printf(" kind %d",wd_kind_of(x.h));
+            printf("\n");fflush(stdout);
+            assert(false);
+        }
+        // Without the stand-in that kind is as it was, its notes included.
+        if(!path && layer && held!=2)
+            assert(g_wear.kinds.count(kstand)==before.kinds.count(kstand) && (!held || g_wear.kinds.at(kstand).empty()) &&
+                   !g_wear.was.count(kstand) && !g_wear.base.count(kstand));
+        ++cases;
+    }
+    assert(cases==27 && apart==9);
+    g_wear=wear;defaults=dflt;g_subj=subj;g_cc=cc;g_wd_seen=seen;g_wd_slots_done=done;g_src_items=items;g_copy_v2=false;
+    g_stack_clothes=layered;simulateSlot=slots;g_ol_clothing=clothing;g_cc_who=who;g_who_played=played;sex=body;
+    printf("PASS %u copied outfits over the game's dress, bodysuit or coverall: their own bottom replaces the default one, also as a separate layer; without one it stays, a bottom picked before stays; Everything and dress_v2=1 as before\n",cases);
+}
 void shared_slot(){
     simulateSlot=true;
     unsigned cases=0;
@@ -5148,6 +5367,9 @@ int main(int argc,char**){
     activity_fit();
     split_fittings();
     checked_fittings();
+    look_over_one_piece();
+    live_one_piece();
+    copy_over_one_piece();
 }
 """
 with TemporaryDirectory() as d:

@@ -89,7 +89,7 @@ void live_tick()
     auto pieces=jason ? ol_pieces(all,r.model) : all;
     if (pieces.size()<3) return stop();
     if (!jason) complete_look_legs(r.model,pieces);
-    PersonRead read{r.model,src_stature(r.ptr),frame_of(r.ptr),all,dofs,true};
+    PersonRead read{r.model,src_stature(r.ptr),frame_of(r.ptr),all,dofs,true,r.kit};
     if (!same() || !internal_request(hold)) return stop();
     // No more donor or model-only reads from this point. A new pick or
     // editor transition before this line has changed no persisted state.
@@ -103,6 +103,7 @@ void live_tick()
         if (o.st!=OlState::Find || o.model!=read.model) {lc_cancel();return stop();}
         o.pin_clothes(all);
         o.items=pieces;
+        o.kit=kit;
         o.dofs=dofs;
         o.merged.clear();
         ol_drop(o.hold);
@@ -130,7 +131,10 @@ void live_tick()
         g_shape_tried=true;
         g_capture_done=g_cfg.capture_shape;
         g_hold=hold;
-        request_model(read.model);
+        // The model alone is not enough: the game gives this person's pieces only while the outfit they come from is in
+        // memory. Asked for with it (source_kit above), as after a restart. (0.41.2 asked for the model only: once the
+        // person had walked off her head and hair were refused, for up to 85 s at a time in a player's log.)
+        wait_model_step();
         save_shape();
         look_save();
         g_stage=Stage::Ready;

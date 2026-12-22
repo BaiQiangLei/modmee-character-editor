@@ -78,7 +78,13 @@ void scan()
             Card c;
             c.path=it->path();
             c.external=external;
-            const auto ext=c.path.extension();
+            auto ext=c.path.extension();
+            if (external) {
+                // Match clipboard import without changing the path used to read the file.
+                auto suffix=ext.native();
+                for (auto& ch:suffix) if (ch>='A' && ch<='Z') ch+='a'-'A';
+                ext=suffix;
+            }
             if (ext==L".slot" && !external) {
                 c.who=c.path.filename().wstring().starts_with(L"Jason-")?PERSCHAR_JASON:PERSCHAR_LUCIA;
                 if (c.who!=g_cc_who || g_pe.on) continue;
@@ -216,7 +222,7 @@ struct Request {
 void tick()
 {
     if (!pending.model) return;
-    if (!g_cc.open || g_load_screen || g_load_now || pending.generation!=g_load_over_gen || g_now>pending.until) {
+    if (!g_cc.open || g_load_screen || g_load_now || pending.generation!=g_load_over_gen || g_now>pending.until+(variants::ui.find.on?variants::Search::limit:0)) {
         if (g_cc.open && !pending.waiting && pending.revision==variants::ui.revision &&
             variants::ui.page==variants::Browser::Preview) variants::back();
         pending={};
@@ -266,6 +272,7 @@ void tick()
         return;
     }
     if (!ui.checked || !ui.equipped || !g_pe.base_ok || ui.session<=0 || ui.session!=g_pe.session) return;
+    pending.draft.base.kit=ui.target.kit;  // the outfit their clothes were found in (npc_variants.inc, search_done)
     g_cc_note=apply(pending.draft);
     pending={};
     ui.show(variants::Browser::Closed);

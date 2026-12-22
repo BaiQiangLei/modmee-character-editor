@@ -1,4 +1,6 @@
 #pragma once
+#include "furrvi_files.hpp"  // FurrVI Studio's saved looks and projects: the other source of this page (furrvi_studio.inc)
+#include "garment_studio/gs_furrvi.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstdint>

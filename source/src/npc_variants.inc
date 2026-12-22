@@ -86,6 +86,17 @@ struct Candidate {
     Look snapshot;
     float distance=0, alignment=-1;
 };
+// Outfits brought into memory one after another until the game takes every saved piece (below, search_step).
+struct Search {
+    struct Outfit { uint64_t model=0; uint32_t kit=0; bool ours=false; };  // ours: asked for by this search
+    static constexpr double limit=60.0;
+    std::vector<Outfit> left, held;  // still to try; those that brought pieces along: kept in memory
+    Outfit now;
+    size_t tried=0, all=0;
+    int refused=0;                   // pieces the game still refuses
+    double since=0, at=0;
+    bool on=false;
+};
 struct Browser {
     std::vector<Candidate> crowd;
     int suggested=-1, selected=-1;
@@ -104,6 +115,9 @@ struct Browser {
     Look target,captured;
     bool checked=false, matched=false, equipped=false;
     double next=0;
+    Search find;
+    int differ=0;      // saved pieces the game left off the dressed copy
+    std::string why;   // why the last person could not be loaded, for the player
     unsigned revision=1;
     int invalid=0;
     bool loading() const { return page==Preview && !session; }
@@ -164,21 +178,118 @@ void scan()
     std::sort(ui.entries.begin(),ui.entries.end(),[](auto& a,auto& b){return a.id<b.id;});
     ++ui.revision;
 }
+// Saved pieces that are not on the body (-1: another body, so another person). A person saved with one list for both
+// reads (from the list, or with somebody's look: no appearance list) has them in either read.
+int missing(const Look& x,const Look& got)
+{
+    const auto on=x.appearance.empty() ? got.pieces() : got.outfit;
+    if (!npc_same_body(x.outfit,on)) return -1;
+    int n=0;
+    for (const auto& i:x.outfit) n+=!contains(on,i.h);
+    return n;
+}
+bool wears(const Look& x,const Look& got)
+{
+    return Look::same_items(x.outfit,got.outfit) ||
+        (x.appearance.empty() && Look::same_items(x.outfit,got.pieces()));
+}
+// The outfit the copy is made in. A saved person brings their own pieces along: if the game does not get that outfit
+// into memory within hold_outfit's 8 s, the copy is made all the same and the pieces are seen to on it.
+bool outfit_ready(uint64_t model,uint32_t kit)
+{
+    const int in=kit?hold_outfit(model,kit):2;
+    return in==2 || (in==1 && !ui.target.outfit.empty());
+}
+// #113. The game takes a person's pieces only while the outfit they come from is in memory. A saved person can name
+// another one: up to 0.41.2 a person picked from the list was saved with the pieces of their record beside the outfit
+// of the editor's fresh copy, and one in somebody's look without any. The game then refused pieces and the load ended
+// without a word. So the outfits the refused pieces can come from are brought into memory one after another, each
+// piece's own person first, and those that bring pieces along stay. False: nothing is left to try.
+bool search_step(const Look& x,const std::vector<uint32_t>& refused)
+{
+    auto& s=ui.find;
+    const int n=int(refused.size());
+    if (!s.on) {
+        s.on=true;
+        s.since=g_now;
+        s.refused=n;
+        std::vector<uint64_t> people;
+        for (auto h:refused)
+            if (const auto m=outfit_owner(h); m && std::find(people.begin(),people.end(),m)==people.end()) people.push_back(m);
+        if (std::find(people.begin(),people.end(),x.model)==people.end()) people.push_back(x.model);
+        std::vector<Search::Outfit> rest;
+        for (auto m:people) {
+            bool first=true;
+            for (auto [kit,pick]:modmee::npc::enumerate(model_outfits(m))) {
+                if (m!=x.model || kit!=g_npc.worn_kit) (first ? s.left : rest).push_back({m,kit});
+                first=false;
+            }
+        }
+        s.left.insert(s.left.end(),rest.begin(),rest.end());
+        s.all=s.left.size();
+        logf("person edit: %d of the %zu saved pieces of model %016llx are refused while outfit %08x is in memory - trying the %zu outfits they can come from",
+             n,x.pieces().size(),static_cast<unsigned long long>(x.model),g_npc.worn_kit,s.all);
+    } else if (s.now.model) {
+        if (n<s.refused) {
+            logf("person edit: outfit %08x of model %016llx brings %d of the refused pieces, %d left",s.now.kit,
+                 static_cast<unsigned long long>(s.now.model),s.refused-n,n);
+            s.refused=n;
+            s.held.push_back(s.now);
+        } else if (s.now.ours) hold_drop(s.now.model,s.now.kit);
+        s.now={};
+    }
+    if (s.left.empty() || g_now-s.since>Search::limit) return false;
+    s.now=s.left.front();
+    s.left.erase(s.left.begin());
+    s.now.ours=!hold_known(s.now.model,s.now.kit);
+    s.at=g_now;
+    ++s.tried;
+    return true;
+}
+// Every outfit in use stays asked for. False: the one being tried is still on its way.
+bool search_loaded(uint64_t model)
+{
+    auto& s=ui.find;
+    if (!s.on) return true;
+    if (g_npc.worn_kit) hold_outfit(model,g_npc.worn_kit);
+    for (const auto& o:s.held) hold_outfit(o.model,o.kit);
+    return !s.now.model || hold_outfit(s.now.model,s.now.kit)!=0 || g_now-s.at>4.0;
+}
+// All pieces are in: the outfit of their own that brought them is the person's from now on (their file, and the world).
+void search_done(Look& x)
+{
+    auto& s=ui.find;
+    if (!s.on) return;
+    if (s.now.model) s.held.push_back(s.now), s.now={};
+    for (const auto& o:s.held)
+        if (o.model==x.model) x.kit=g_npc.worn_kit=o.kit;
+    logf("person edit: every saved piece of model %016llx is taken after %zu of %zu outfits, %.1f s (outfit %08x)",
+         static_cast<unsigned long long>(x.model),s.tried,s.all,g_now-s.since,x.kit);
+}
 // Prepare the still-invisible F5 stand-in. A stock kit is one addressed
 // spawn, verified before reveal. A preset always sends its own pieces.
 enum class Result { Waiting, Ready, Failed };
+Result fail(std::string why)
+{
+    ui.why=std::move(why);
+    return Result::Failed;
+}
 Result prepare(CcDoll& d)
 {
     auto& x=ui.target;
-    if (!g_cc.open || !d.want || ui.load!=g_load_over_gen || !available() ||
-        d.model!=x.model || g_now-d.at>15.0) return Result::Failed;
+    if (!g_cc.open || !d.want || d.model!=x.model) return fail("");  // the player's own doing
+    if (ui.load!=g_load_over_gen || !available()) return fail("A loading screen came in between. Load this person again.");
+    if (g_now-d.at>(ui.find.on?Search::limit+15.0:15.0))
+        return fail(d.mir==3 ? "The game put other clothes on this person than the saved ones. Nothing changed." :
+            x.outfit.empty() ? "The game gave this person another outfit than the chosen one. Nothing changed." :
+            "The game did not finish loading this person. Wait a moment, then load them again.");
     if (g_now-d.at<0.6) return Result::Waiting;
     if (!d.ptr) d.ptr=ped_ptr_by_handle(d.h);
     const auto p=d.ptr;
     if (!p) return Result::Waiting;
     const auto current=entity_guid(p);
     if (p==real_player_ptr() || entity_model(d.h)!=x.model || !current.valid() ||
-        current.lo!=d.h.lo || current.hi!=d.h.hi) return Result::Failed;
+        current.lo!=d.h.lo || current.hi!=d.h.hi) return fail("The game took this person's copy away. Load them again.");
     if (d.mir==2) {
         if (!request_loaded(d.req)) return Result::Waiting;
         bool complete=false;
@@ -188,11 +299,12 @@ Result prepare(CcDoll& d)
         d.coll=0xFFFFFFFF;
         d.mir=3;
         d.mir_at=g_now;
-        return ok ? Result::Waiting : Result::Failed;
+        return ok ? Result::Waiting : fail("The game did not put the saved clothes on this person. Load them again.");
     }
     if (d.mir==3 && g_now-d.mir_at<0.35) return Result::Waiting;
     if (g_now<ui.next) return Result::Waiting;
     ui.next=g_now+0.15;
+    if (!search_loaded(x.model)) return Result::Waiting;
     Look got;
     if (!read(d.h,p,d.model,got)) return Result::Waiting;
     if (x.outfit.empty()) {
@@ -205,14 +317,29 @@ Result prepare(CcDoll& d)
         g_npc.fresh_kit=got.kit;
         d.mirror=x.pieces();
         d.coll=coll_new();
-        if (!coll_valid(d.coll)) return Result::Failed;
+        if (!coll_valid(d.coll)) return fail("The game did not answer. Load this person again.");
         int bad=0;
-        insert_items(d.coll,d.mirror,&bad,nullptr);
-        if (bad || !stream_start(d.coll,d.req)) return Result::Failed;
+        std::vector<uint32_t> refused;
+        insert_items(d.coll,d.mirror,&bad,nullptr,&refused);
+        if (bad) {
+            coll_release(d.coll);
+            d.coll=0xFFFFFFFF;
+            if (search_step(x,refused)) return Result::Waiting;
+            return fail("The game refuses "+std::to_string(bad)+" of the "+std::to_string(d.mirror.size())+
+                " saved clothes and body parts. Nothing changed.");
+        }
+        search_done(x);
+        if (!stream_start(d.coll,d.req)) return fail("The game did not load the saved clothes. Load this person again.");
         d.mir=2;
         return Result::Waiting;
-    } else if (!Look::same_items(x.outfit,got.outfit)) {
-        return Result::Waiting;
+    } else if (!wears(x,got)) {
+        // The game may leave a piece off a dressed body (hair under a hat). 4 s after the put-on that is how they look:
+        // the person is loaded, and the player is told how many pieces differ.
+        const int n=missing(x,got);
+        if (d.mir!=3 || g_now-d.mir_at<4.0 || n<0 || size_t(n)*10>x.outfit.size()) return Result::Waiting;
+        ui.differ=n+1;
+        logf("person edit: %d of the %zu saved pieces of model %016llx are not on the copy 4 s after they went on - shown as they are",
+             n,x.outfit.size(),static_cast<unsigned long long>(x.model));
     }
     d.mir=0;
     d.mirror.clear();
@@ -255,7 +382,7 @@ void check()
     Look result;
     ui.checked=true;
     ui.equipped=read(g_doll.h,g_doll.ptr,ui.target.model,result) &&
-        Look::same_items(ui.target.outfit,result.outfit);
+        (wears(ui.target,result) || (ui.differ && unsigned(missing(ui.target,result))<unsigned(ui.differ)));
     ui.matched=ui.equipped && ui.target.matches(result);
 }
 } // namespace variants

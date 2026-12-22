@@ -9,7 +9,7 @@ struct Pick {
     bool adapted=false,conflict=false,chosen=false,named=false,idOnly=false,failed=false;
 };
 struct Screen {
-    bool open=false,loading=false;
+    bool open=false,loading=false,studio=false;   // studio: FurrVI Studio's saved looks (furrvi_studio.inc)
     int filter=0,page=0,saved=1,lead=0;
     std::string detail,error,query;
     std::vector<size_t> hits;
@@ -138,7 +138,18 @@ void match(){
     }
 }
 void jump(int sel=1){++revision;++g_cc.top;g_cc.sel=sel;}
+void studioClose();
+// furrvi_workshop.inc: opens a FurrVI Studio project or a VicePeds character in the importer (none: the player chooses the
+// file there). The answer: what to say about it.
+std::string studioImport(const mgs::studio::Project*);
+// The same file, the other way: a saved garment ("--garment", "lucia/<id>") or an imported character ("--character", "<slot>")
+// as a .glb in one of the player's own folders. studioExporting: how far it is in percent, -1 when nothing is being saved.
+std::vector<std::string> studioPlaces();
+std::string studioExport(const std::string& name,const std::string& what,const std::string& id,const std::string& place);
+int studioExporting(std::string& name);
+void studioExportStop();
 void close(){
+    if(ui.studio)studioClose();
     if(ui.open){g_cc.search.clear();gtafits::cancel();ui={};++revision;}
 }
 void photos(){
@@ -192,6 +203,7 @@ std::string clipboard(){
     CloseClipboard();
     return gtafits::link(View(ascii,len));
 }
+#include "furrvi_studio.inc"
 bool compatible(){return ui.lead && (ui.outfit.lead==ui.lead||ui.outfit.lead==3);}
 int count(){return int(std::count_if(ui.picks.begin(),ui.picks.end(),[](auto& p){return p.chosen;}));}
 void apply(){
@@ -216,17 +228,24 @@ void apply(){
     for(auto a:args)rows[wd_arg_kind(a)].push_back(wd_arg_item(a));
     auto next=g_wear;
     for(const auto& [k,row]:rows)su_put(next,k,row);
+    wd_drop_stand_in(next,g_wear,rows);
     const auto blocked=wd_blocked_layers(next);
     for(const auto& [k,row]:rows)if(!next.has(k)||next.kinds.at(k)!=row||(blocked&wd_bit(k))){
         g_cc_note="These pieces cannot be combined. Nothing applied.";return;
     }
-    if(next.kinds==g_wear.kinds && next.tattoo_off==g_wear.tattoo_off){g_cc_note="Already selected.";return;}
+    // Like a saved outfit, the pieces can already be in the set while the game
+    // shows another outfit. Mark the chosen categories for F5 close.
+    WearSet picked;
+    for(const auto& [k,row]:rows)picked.kinds[k]=row;
+    const bool same=next.kinds==g_wear.kinds && next.tattoo_off==g_wear.tattoo_off;
     g_wear=std::move(next);
-    wd_changed("Trying "+std::to_string(args.size())+" pieces. Undo before closing F5 to revert.");
+    wd_changed(same?"Already selected.":"Trying "+std::to_string(args.size())+" pieces. Undo before closing F5 to revert.");
+    su_mark_outfit(picked);
     ++revision;
 }
 bool rows(CcView& v){
     if(!ui.open)return false;
+    if(ui.studio)return studio::rows(v);
     if(ui.detail.empty()&&ui.query!=g_cc.search){
         ui.query=g_cc.search;
         ui.hits=matches(ui.cards,ui.query);
@@ -310,12 +329,15 @@ bool press(const CcRow& r,int chip){
     if(!g_cc.open||g_cc.cmp||g_pe.on||g_wear_cross||g_cc.page!=P_WD-3)return true;
     if(r.act==Open){
         if(!ui.open){
-            su_prev_back("GTAFits");g_cc.search.clear();g_cc_note.clear();
-            ui.open=true;request();
+            su_prev_back(r.arg?"FurrVI Studio":"GTAFits");g_cc.search.clear();g_cc_note.clear();
+            ui.open=true;ui.studio=r.arg==1;
+            if(ui.studio){studio::read();jump();}
+            else request();
         }
         return true;
     }
     if(!ui.open||r.transaction!=revision)return true;
+    if(ui.studio){studio::press(r,chip);return true;}
     switch(r.act){
     case Filter:
         ui.filter=chip>=0&&chip<3?chip:(ui.filter+1)%3;

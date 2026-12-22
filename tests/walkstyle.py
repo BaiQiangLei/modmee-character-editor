@@ -84,7 +84,8 @@ nat = {"SET_PED_WALK_STYLE": "0x8FF7D24E3A0C8899", "CLEAR_PED_WALK_STYLE": "0xBA
        "REQUEST_MOTION_TYPE_ASSET": "0x656E61FC0815DAF4", "HAS_MOTION_TYPE_ASSET_LOADED": "0x5E332FCB7AB4364E",
        "IS_PED_AIMING": "0x4A3021953243129D", "IS_PED_SHOOTING": "0x32F80E5ECB9E97D7", "IS_PED_IN_MELEE_COMBAT": "0xE152AEA6B1DF64D3",
        "IS_PED_GOING_INTO_COVER": "0xC81A652A609A243A", "IS_PED_DEAD_OR_DYING": "0x7736AFC7CCE82124", "IS_CUTSCENE_PLAYING": "0x5729033625EDA6F2",
-       "IS_PED_ARMED": "0xF5C1568E3496F097", "IS_PED_STRAFING": "0xD21B81F61BA480DD"}
+       "IS_PED_ARMED": "0xF5C1568E3496F097", "IS_PED_STRAFING": "0xD21B81F61BA480DD",
+       "IS_PED_IN_ANY_VEHICLE": "0xE2DA35F466854298", "IS_ENTITY_ATTACHED": "0x40A63F48119529C5"}
 bad = [k for k, v in nat.items() if f"{k} = {v}ULL;" not in ws]
 check("the natives by their VISE 0.5.2 hashes for 1.0.2.1 (arguments read from the handlers)", not bad, f"wrong: {bad}")
 check("combat is never changed: no brawling, combat style, melee moveset or action mode native",
@@ -200,7 +201,7 @@ bool site_ok(const Site& s) { return !g_bad_sites.count(s.rva); }
 uintptr_t g_base = 0x140000000ull;
 std::map<uintptr_t, uint64_t> g_mem;  // the game's memory: address -> value
 template <class T> bool rd(uintptr_t a, T& v) { auto it = g_mem.find(a); if (it == g_mem.end()) return false; v = static_cast<T>(it->second); return true; }
-struct Cfg { bool walk_style = true, walk_style_fight = true, walk_motion = false; } g_cfg;
+struct Cfg { bool walk_style = true, walk_style_fight = true, walk_motion = false, walk_hold = true; } g_cfg;
 struct { bool open = false; std::string search; } g_cc;
 struct { bool on = false; } g_pe;
 uint32_t g_who_played = PERSCHAR_LUCIA, g_cc_who = PERSCHAR_LUCIA, g_load_over_gen = 1;
@@ -242,7 +243,8 @@ std::vector<std::pair<std::string, std::vector<uint64_t>>> g_calls;
 std::map<uint64_t, std::string> g_names = {{0x8FF7D24E3A0C8899ULL, "SET"}, {0xBA5FD42BD0178906ULL, "CLEAR"}, {0x13334B63760A1852ULL, "SET_MOTION"},
     {0x2705DD77A70824A4ULL, "CLEAR_MOTION"}, {0x656E61FC0815DAF4ULL, "REQ_MOTION"}, {0x5E332FCB7AB4364EULL, "HAS_MOTION"},
     {0x4A3021953243129DULL, "AIMING"}, {0x32F80E5ECB9E97D7ULL, "SHOOTING"}, {0xE152AEA6B1DF64D3ULL, "MELEE"}, {0xC81A652A609A243AULL, "COVER"},
-    {0x7736AFC7CCE82124ULL, "DEAD"}, {0x5729033625EDA6F2ULL, "CUTSCENE"}, {0xF5C1568E3496F097ULL, "ARMED"}, {0xD21B81F61BA480DDULL, "STRAFING"}};
+    {0x7736AFC7CCE82124ULL, "DEAD"}, {0x5729033625EDA6F2ULL, "CUTSCENE"}, {0xF5C1568E3496F097ULL, "ARMED"}, {0xD21B81F61BA480DDULL, "STRAFING"},
+    {0xE2DA35F466854298ULL, "VEHICLE"}, {0x40A63F48119529C5ULL, "ATTACHED"}};
 std::map<std::string, bool> g_ans;
 uintptr_t comp_of_player() { return g_player == PLAYER ? COMP_P : COMP_P2; }
 bool call(uint64_t h, vise::NativeCall& nc)
@@ -461,6 +463,8 @@ int main()
     ticks(10);
     expect(writes() == w1 + 2 && field() == 0xA1A1A1A1, "the fight over: ours back on once");
     g_ans["COVER"] = true; ticks(3); g_ans["COVER"] = false; g_ans["SHOOTING"] = true; ticks(3); g_ans["SHOOTING"] = false; ticks(30);
+    expect(writes() == w1 + 3, "cover then shooting, right after the fight before: off once, and a longer quiet interval (walk_hold)");
+    ticks(30);
     expect(writes() == w1 + 4, "cover then shooting: one off, one on");
     g_cfg.walk_style_fight = false;
     const int w2 = writes();
@@ -782,6 +786,78 @@ int main()
         step(.2);
         expect(field()!=0 && loco_now(MCOMP_P)==(motion?H_BOB:H_LUCIA),"restore the walk just once after the last hit");
     }
+    // ---- a mounted gun (#110): bursts with pauses, no weapon in hand, the game says neither aiming nor shooting
+    struct Gun { int off, on; };
+    auto bursts=[&](int n,double pause){  // each burst 0.4 s
+        const int c0=count("CLEAR"),s0=count("SET");
+        for(int i=0;i<n;++i){
+            heldAction=cc_input_hash("input_attack");ticks(12);heldAction=0;
+            ticks(int(pause/0.033));
+        }
+        return Gun{count("CLEAR")-c0,count("SET")-s0};
+    };
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool motion:{false,true})for(const char* seat:{"VEHICLE","ATTACHED"}){
+        fresh();g_cc_who=g_who_played=who;g_cfg.walk_motion=motion;
+        walk_press(row(walk::A_PERSON,1),0);ticks(3);
+        expect(field()!=0,"at the gun: the picked walk is on before the first burst");
+        g_ans[seat]=true;
+        const auto g=bursts(20,2.0);
+        expect(g.off==1&&g.on==0&&!field(),"at the gun: 20 bursts change the walk once, not 40 times");
+        expect(logged("sits at something"),"... and the log says why it stays off");
+        int said=0;for(auto&l:g_log)said+=l.find("sits at something")!=std::string::npos;
+        expect(said==1,"... once");
+        g_ans[seat]=false;const int s1=count("SET");ticks(20);
+        expect(count("SET")==s1,"up again: not in the same moment");
+        ticks(10);
+        expect(count("SET")==s1+1&&field()!=0&&loco_now(MCOMP_P)==(motion?H_BOB:H_LUCIA)&&logged("the fight ended"),"up again: the picked walk is back, once");
+        ticks(300);
+        expect(count("SET")==s1+1,"... and stays");
+    }
+    fresh();g_cfg.walk_hold=false;
+    walk_press(row(walk::A_PERSON,1),0);ticks(3);
+    g_ans["VEHICLE"]=true;
+    {
+        const auto g=bursts(20,2.0);
+        expect(g.off==20&&g.on==20&&!logged("sits at something"),"walk_hold=0: off and on with every burst, as in 0.41.2");
+        expect(count("VEHICLE")==0&&count("ATTACHED")==0,"walk_hold=0: the game is not asked about the seat");
+    }
+    // a gun the game calls neither a vehicle nor something they are attached to: the quiet interval grows
+    fresh();
+    walk_press(row(walk::A_PERSON,1),0);ticks(3);
+    {
+        const auto g=bursts(20,2.0);
+        expect(g.off==3&&g.on==2,"a seat the game does not name: after two more changes it stays off between the bursts");
+        ticks(230);
+        expect(field()!=0,"... and comes back 6.8 s after the last burst at the latest");
+        ticks(200);
+        const auto h=bursts(1,0.7);
+        expect(h.off==1&&h.on==0,"after a calm time a single fight takes it off");
+        ticks(8);
+        expect(field()!=0,"... and it is back after 0.85 s, as before");
+    }
+    // single fights on foot, well apart, are as they were: no seat, one off and one on each
+    fresh();
+    walk_press(row(walk::A_PERSON,1),0);ticks(3);
+    {
+        const auto g=bursts(5,8.0);
+        expect(g.off==5&&g.on==5,"fights on foot 8 s apart: one off and one on each");
+    }
+    // something that keeps them attached for good must not keep the walk off for good
+    fresh();
+    walk_press(row(walk::A_PERSON,1),0);ticks(3);
+    g_ans["ATTACHED"]=true;bursts(1,1.0);
+    expect(!field(),"attached: off after the burst");
+    ticks(1000);
+    expect(field()!=0,"... but on again 30 s after the last one");
+    // F5 and another walk picked while sitting: it goes on when they are up, the new one
+    fresh();
+    walk_press(row(walk::A_PERSON,1),0);ticks(3);
+    g_ans["VEHICLE"]=true;bursts(1,1.0);
+    walk_press(row(walk::A_OWN,0),0);ticks(40);
+    expect(!field(),"own walk picked while sitting: nothing of ours left");
+    walk_press(row(walk::A_PERSON,1),0);ticks(5);g_ans["VEHICLE"]=false;ticks(40);
+    expect(field()!=0,"a walk picked while sitting is on once they are up");
+
     fresh();g_cfg.walk_motion=true;
     walk_press(row(walk::A_PERSON,1),0);ticks(3);
     g_mem[PLAYER+0x20]=ARCH_A;

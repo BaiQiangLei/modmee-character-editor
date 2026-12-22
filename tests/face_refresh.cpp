@@ -72,6 +72,7 @@ void* GetProcAddress(void*,const char* name){
     if(!apiMode)return nullptr;
     return !strcmp(name,"larp_refresh")?(void*)refreshAPI:(void*)version;
 }
+struct {bool f5_face_hold=true;int f5_slider_ms=0;bool face_any_runner=false;}g_cfg;  // false: only the builds known byte for byte; the others: renderer_call
 #include "face_display.inc"
 void recordNote(const MlWindows* w){assert(w->cpu==1 && w->size==2 && w->gpu==3);++notes;}
 void combined(const void* w,uint64_t at,uint64_t n){recordNote((const MlWindows*)w);submit(at,n);}
@@ -79,15 +80,19 @@ void split(uintptr_t at,size_t n){assert(notes==sent+1);submit(at,n);}
 struct {bool on=true,cross=false;uintptr_t ptr=99;uint32_t who=0xd058819f,real_who=who;double since=1;}g_subj;
 uint32_t g_who_played=g_subj.who,g_load_over_gen=1;
 bool g_load_now=false;
-struct {bool f5_face_hold=true;int f5_slider_ms=0;}g_cfg;
 struct {std::atomic<int> state{0};}g_fmf;
 struct FmBlob{uintptr_t at;};
 std::vector<FmBlob> g_fm_blobs{{stream}};
+struct FmRange{uintptr_t lo,hi;};
+std::vector<FmRange> g_fm_ranges{{stream&~uintptr_t(0xffff),stream+0x10000}};
+std::map<uintptr_t,int> g_fm_roots;
+bool fm_relist(){return false;}  // tests/face_cost.py runs the real search, body walk and routing
 int fs_mesh_who(){return g_who_played==0xd058819f?0:1;}
 bool bs_game_switching(){return false;}
 bool mf_editor_open(){return g_subj.on;}
 uintptr_t player_ptr(){return g_subj.ptr;}
 uintptr_t fm_ped_head(uintptr_t){return ready?stream:0;}
+uint64_t fm_ped_unknown(uintptr_t){return 0;}  // tests/face_cost.py runs the real one
 void fm_tick(){} void fm_find_start(bool){}
 void fm_head_route(int,uintptr_t){}
 #include "face_backend_1021.inc"

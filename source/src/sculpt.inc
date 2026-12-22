@@ -412,8 +412,10 @@ using FsSharedHead = bool (*)(uintptr_t);
 void fs_mesh_tick(FsSharedHead shared = nullptr)
 {
     static double next_check = 0, next_find = 0, next_say = 0;
+    static double find_wait = 10;  // between two searches for a head that is not there: 10 s, then longer each time
+    static double last_find = -100;
     static F5Slider slider;
-    static uintptr_t confirmed = 0;
+    static uintptr_t confirmed = 0, confirmed_ped = 0;
     static uint32_t confirmed_load = 0, confirmed_who = 0;
     static double absent_since = -1;
     static int puts_back = 0;
@@ -443,6 +445,8 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
             who_seen = g_who_played;
             quiet_until = g_now + 8.0;
             refind = 1;
+            find_wait = 10, next_find = 0;
+            g_fm_roots.clear();  // the game loads other models where these were
         }
         if (g_now < quiet_until) {
             static double next_notice = 0;
@@ -453,6 +457,8 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
             }
             return;
         }
+        if (refind == 1 && fm_relist())
+            refind = 0;  // the body names its own head: no search of the whole memory after every load and pause
         if (refind == 1) {
             if (g_fmf.state.load() == 0) {  // an older search ends first (fm_tick takes it)
                 fm_find_start(false);
@@ -489,7 +495,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
     const bool check = g_now >= next_check;
     if (check)
         next_check = g_now + 1.0;
-    if (check && !g_fm_blobs.empty()) {
+    if (check && !g_fm_ranges.empty()) {
         // whose head: the one the body in the editor (or the played body) wears, found from that body
         const uintptr_t ped = player_ptr(), at = fm_ped_head(ped);
         const FmHead& held = g_fmh[w];
@@ -499,8 +505,12 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         // change, before AL1's first positive read on the new ped. Retain only a verified,
         // already shaped story head, through a short *absence*. Never infer a replacement
         // or write through a miss. A real head, load, changed bytes or reset wins immediately.
-        if (g_cfg.f5_face_hold && mf_editor_open() && !at && ped && g_subj.on && !g_subj.cross &&
-            g_subj.ptr == ped && g_subj.who == g_subj.real_who && g_subj.who == g_who_played &&
+        // Closed editor, the same body as at the last look: the game takes the list of pieces down for a moment while it
+        // dresses them. The face went back to the game's own shape for a second each time (players' logs, 12-21).
+        const bool copy_on = mf_editor_open() && g_subj.on && !g_subj.cross && g_subj.ptr == ped && g_subj.who == g_subj.real_who &&
+                             g_subj.who == g_who_played;
+        const bool same_body = !mf_editor_open() && !g_subj.on && ped == confirmed_ped;
+        if (g_cfg.f5_face_hold && !at && ped && (copy_on || same_body) &&
             confirmed_who == g_who_played && confirmed_load == g_load_over_gen && confirmed && held.at == confirmed &&
             any && held.mine && listed(held.at) && fm_holds(held, held.cur)) {
             if (absent_since < 0) {
@@ -515,7 +525,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         if (absent_since >= 0)
             logf("F5CLEAN face: %s after %.2f s", at && at == confirmed ? "same head" : "released", g_now - absent_since);
         absent_since = -1;
-        confirmed = at, confirmed_load = g_load_over_gen, confirmed_who = g_who_played;
+        confirmed = at, confirmed_load = g_load_over_gen, confirmed_who = g_who_played, confirmed_ped = ped;
         static uintptr_t said_none = 1;
         if (!at && any && said_none != player_ptr()) {
             said_none = player_ptr();
@@ -532,14 +542,25 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
     }
     FmHead& h = g_fmh[w];
     if (!h.at) {
+        // Another body or other pieces, in memory no head was seen in yet (a look taken off after a long time): the long
+        // wait was for the ones before. In three seconds, when they are all in, but not twice in a minute.
+        if (static uint64_t unknown = 0; any && check)
+            if (const uint64_t now = fm_ped_unknown(player_ptr()); now != unknown) {
+                unknown = now;
+                if (now)
+                    find_wait = std::min(find_wait, 60.0), next_find = std::min(next_find, std::max(last_find + 60, g_now + 3));
+            }
         if (any && g_now >= next_find) {
             if (mf_editor_open())
                 logf("face mesh: no matching close-up head on %s yet (%zu listed), requesting another scan", FM_WHO[w], g_fm_blobs.size());
-            next_find = g_now + 10.0;
+            last_find = g_now;
+            next_find = g_now + find_wait;
+            find_wait = std::min(find_wait * 2, 600.0);  // a look with a head of another kind never has one
             fm_find_start(false);
         }
         return;
     }
+    find_wait = 10;
     if (check && !fm_head_there(h)) {
         logf("face mesh: %s's head is gone from %p (the game unloaded it) - looking for it again", FM_WHO[w], reinterpret_cast<void*>(h.at));
         h = FmHead{};

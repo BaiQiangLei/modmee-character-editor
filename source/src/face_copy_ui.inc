@@ -117,7 +117,7 @@ std::string fc_person_donor(const CcRow& r, FcDonor& d)
         if (donor.items.size() < 3 || model_child(donor.model) || !src_adult(donor.items, p, donor.model, why))
             return "This person could not be checked as an adult. Nothing changed.";
         if (!person_known(donor.model)) {  // their record: the face is checked through it from now on (and after a restart)
-            person_save({donor.model, src_stature(p), frame_of(p), donor.items, {}, false});
+            person_save({donor.model, src_stature(p), frame_of(p), donor.items, {}, false, equipped_outfit(person)});
             fc_checked_forget(donor.model);
         }
         const int i = fc_person_index(donor.model);

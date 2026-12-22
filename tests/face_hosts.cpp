@@ -86,6 +86,7 @@ struct FmHead {
     uint32_t n = 0;
 };
 bool fm_holds(const FmHead&, const std::vector<uint64_t>&) { return false; }
+struct { bool face_any_runner = false; } g_cfg;  // only the builds known byte for byte; the others: renderer_call
 #include "face_display.inc"
 
 using Bytes = std::vector<uint8_t>;

@@ -604,6 +604,10 @@ inline std::string unique_tag()
 }
 
 // ---------------------------------------------------------------- files
+// OneDrive marks its files and folders as reparse points, too (IO_REPARSE_TAG_CLOUD, _1 to _F). Those are the real ones, and
+// on many PCs Documents and the Desktop are among them. What is online only stays out: reading it would wait for a download
+// (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS).
+constexpr bool cloud_copy(uint32_t attributes, uint32_t tag) { return (tag & 0xffff0fffu) == 0x9000001au && !(attributes & 0x400000u); }
 // A link, junction or other reparse point is refused: we read only what the player picked.
 inline bool is_link(const fs::path& p)
 {
@@ -612,8 +616,14 @@ inline bool is_link(const fs::path& p)
         return true;
 #ifdef _WIN32
     const DWORD a = GetFileAttributesW(p.c_str());
-    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT))
-        return true;
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        WIN32_FIND_DATAW d{};
+        const HANDLE h = FindFirstFileW((p.has_filename() ? p : p.parent_path()).c_str(), &d);
+        if (h == INVALID_HANDLE_VALUE)
+            return true;
+        FindClose(h);
+        return !cloud_copy(a | d.dwFileAttributes, d.dwReserved0);
+    }
 #endif
     return false;
 }

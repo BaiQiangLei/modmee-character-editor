@@ -150,18 +150,34 @@ def main():
             line = [l for l in out.splitlines() if l.startswith('FAIL ')]
             assert len(line) == 1 and line[0].startswith('FAIL ' + shown) and 'Garment' not in line[0], (printed, out)
         source_pack = (root / 'tools/characters/pack.py').read_text()
-        handler = source_pack[source_pack.index("if __name__=='__main__':"):]
-        for raised, text in ((AssertionError(), 'model or texture validation failed'), (AssertionError('  '), 'model or texture validation failed'),
-                             (ValueError('atlas requires opaque materials'), 'atlas requires opaque materials')):
-            def main(raised=raised):
-                raise raised
+        handler = compile('def check(): raise raised\ndef main(): check() if ours else dict()["source"]\n' +
+                          source_pack[source_pack.index('def reason(error):'):], str(root / 'tools/characters/pack.py'), 'exec')
+        damaged = "this file is damaged or not written to the standard. Open it in Blender and export it again (KeyError 'source')"
+        for ours, raised, text in ((1, AssertionError(), 'model or texture validation failed'), (1, AssertionError('  '), 'model or texture validation failed'),
+                                   (1, ValueError('atlas requires opaque materials'), 'atlas requires opaque materials'), (0, None, damaged)):
             try:
-                exec(handler, {'__name__': '__main__', 'main': main, 'sys': sys, 'struct': __import__('struct')})
+                exec(handler, {'__name__': '__main__', 'raised': raised, 'ours': ours, 'sys': sys, 'traceback': __import__('traceback'),
+                               're': __import__('re'), 'Path': Path, 'ROOT': root / 'tools/characters'})
             except SystemExit as stop:
                 assert str(stop) == 'Import failed - ' + text, (raised, str(stop))
             else:
                 raise AssertionError('pack.py handler did not stop')
-        fake.write_text("import sys,pathlib,json; pathlib.Path(__file__).with_suffix('.json').write_text(json.dumps(sys.argv))")
+        # What the helper shows of it in F5: whole, and short enough for the line.
+        fake.write_text('import sys\nsys.exit(%r)\n' % ('Import failed - ' + damaged))
+        assert 'FAIL ' + damaged in run(helper, *argv, env=config, expect=1).stdout
+        # Arms and legs as 0.41.2 placed them, unless modmee.ini says character_limbs=1. An older pack.py has no such option.
+        (tmp / 'browser').mkdir(exist_ok=True)
+        ini = tmp / 'browser/modmee.ini'
+        for knows in (True, False):
+            fake.write_text("import sys,pathlib,json; pathlib.Path(__file__).with_suffix('.json').write_text(json.dumps(sys.argv))" +
+                            '  # --limbs-on-joints' * knows)
+            for text, new in ((None, False), ('character_limbs=0\n', False), ('; character_limbs=1\n', False), ('character_limbs = 1\n', True)):
+                ini.unlink(missing_ok=True)
+                if text:
+                    ini.write_text(text)
+                run(helper, *argv, env=config)
+                assert json_bridge.loads(fake.with_suffix('.json').read_text()) == launch + ['--limbs-on-joints'] * (new and knows), (text, knows)
+        ini.unlink()
         print('PASS character import failures: an empty or unreadable reason gives the general message, pack.py names a check without text')
         print('PASS independent local VRM preview, missing setup, exact pack.py arguments and changed source rejection')
         # hashes against the Python originals
@@ -420,6 +436,8 @@ def main():
         used_joints = set(np.unique(fitted['v']['joint'][fitted['v']['weight'] > 0]))
         for stem, rec in man.items():
             data = (kit / (stem + '.zdd')).read_bytes()
+            F.check_far_boxes(data)
+            F.check_groups(data)
             assert len(data) == rec['bytes'] and hashlib.sha256(data).hexdigest() == rec['sha256'] and data[:16].hex() == rec['header']
             assert ('file %s.zdd %d' % (stem, len(data))) in plan
             assert struct.unpack_from('<I', data, rec['joaat_at'])[0] == F.joaat(dest)

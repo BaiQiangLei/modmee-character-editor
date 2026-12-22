@@ -33,14 +33,20 @@ def weld(v,f,weights,joints,maps,materials,ids,atlas,skipped,meta,groups=None):
     layer=u[:,3].astype(int) if groups is not None else None
     u=u[:,:3]
     inv=inv.ravel()
-    w=np.zeros((len(u),len(joints)))
-    np.add.at(w,inv,np.vstack(weights))
+    rows=np.vstack(weights)
+    w=np.zeros((len(u),rows.shape[1]))
+    np.add.at(w,inv,rows)
     w/=w.sum(1,keepdims=True)
     nz=inv[f]
     good=np.all(np.diff(np.sort(nz,axis=1),axis=1)>0,axis=1)
     return SimpleNamespace(v=u,w=w,layer=layer,joints=joints,faces=f[good],inv=inv,
         uv=np.vstack(maps),materials=materials,mat=np.array(ids)[good],atlas=atlas,
         skipped=skipped+int((~good).sum()),credit=meta)
+
+
+# GUESS: arms and legs sit on the game's own joints. Measured against its rest skeleton, not yet seen in the running
+# game: pack.py sets this from --limbs-on-joints (modmee.ini character_limbs=1). False places them the way Modmee 0.41.2 did.
+LIMBS_ON_JOINTS=True
 
 
 def target_joints(b):
@@ -59,6 +65,10 @@ def target_joints(b):
         t[5+3*j:8+3*j]=arm*[sg,1,1]
         t[11+3*j:14+3*j]=np.array([[.094,0,t[0,2]-.035],[.125,-.014,-.487 if is_m else -.515],
                                   [.149,.03,bottom+.087]])*[sg,1,1]
+    # The game turns arms and legs about its own joints (finished.REST). Trunk and head keep the model's shape.
+    if LIMBS_ON_JOINTS:
+        from tools import finished
+        t[5:]=finished.rest(b.sex)[5:]
     return t
 
 
@@ -84,10 +94,12 @@ def retarget(obj,b):
 def weights(obj,b):
     # Check identifiers against this body's real palettes. The rigid pelvis
     # is in its bounds skeleton even though the skin mostly uses helpers.
-    ids=np.array([K.joaat(n) for n in NATIVE],'<u4')
+    ids=getattr(obj,'bones',None)
+    if ids is None:ids=np.array([K.joaat(n) for n in NATIVE],'<u4')
     palette=np.unique(np.concatenate([K.palettes(d)[0] for d in b.parts]))
-    assert np.isin(ids[1:],palette).all()
-    assert ids[0] == 0x8133de19
+    pelvis=np.uint32(0x8133de19)
+    assert np.isin(ids[ids!=pelvis],palette).all() and pelvis in ids
+    assert len(np.unique(ids))==len(ids)==obj.w.shape[1]<=72
     table=np.sort(np.r_[ids,np.setdiff1d(palette,ids)[:72-len(ids)]])
     assert len(np.unique(table))==72
     # Match all four LODs. Preserve up to four strongest authored weights.
@@ -104,7 +116,12 @@ def weights(obj,b):
 
 
 def partition(obj):
-    lead=obj.w[obj.inv[obj.faces]].mean(1).argmax(1)
+    w=obj.w
+    if getattr(obj,'main',None) is not None:
+        # One column per game bone. A finger belongs to its hand, a collar bone to the chest.
+        w=np.zeros((len(obj.w),len(NAMES)))
+        np.add.at(w.T,obj.main,obj.w.T)
+    lead=w[obj.inv[obj.faces]].mean(1).argmax(1)
     parts=np.array(['lower','upper','upper','head','head']+
                    ['upper','upper','hands']*2+['lower','lower','feet']*2)[lead]
     parts[np.char.startswith(obj.mat,'Hair_')]='hair'
@@ -255,6 +272,22 @@ def emit(obj,b,p,skin,box,out,stem,selection,frames):
         assert extract(dr)==blocks
         count=0
         assert len(dr.geos)==(1 if suffix else 2)
+        # From about 15 m on the game draws each mesh squeezed into its tilted box.
+        far=W.tilted_boxes(dr.r.sys,dr.geos)
+        assert len(far) in (0,len(dr.geos)),'far-away boxes missing'     # 0: the donor piece has none to begin with
+        for i,o in far.items():
+            box=np.frombuffer(bytes(dr.r.sys[o:o+80]),'<f4').reshape(5,4)
+            q=dr.geometry(i)['pos']@box[2:,:3].T
+            assert np.abs(q.min(0)-box[0,:3]).max()<1e-4 and np.abs(q.max(0)-box[1,:3]).max()<1e-4
+        # A group of triangles outside its own sphere, or with a facing that is not its own, can vanish.
+        for i in range(len(dr.geos)):
+            g=dr.geometry(i)
+            groups=g['meshlets']
+            sphere=np.array([[k&0xFFF,k>>12&0xFFF,z&0xFFF] for *_,k,z in groups['desc']])
+            radius=np.array([a>>16 for a,*_ in groups['desc']],'<u2').view('<f2').astype(float)
+            own=np.asarray(groups['tris']).astype(np.int64)>>21
+            far=np.linalg.norm(g['pos'][g['tris']]-((sphere-2047.5)/16)[own][:,None],axis=2).max(1)
+            assert all(z>>12==0 for *_,z in groups['desc']) and (far<=radius[own]).all(),'a group of triangles lies outside its own sphere'
         for i,pal in enumerate(K.palettes(dr)):
             g=dr.geometry(i)
             assert np.array_equal(pal,table) and np.array_equal(g['tris'],tri)
@@ -284,7 +317,10 @@ def build(path,sex,src,out,*,prepared=None):
     obj=prepared
     if obj.credit['sha256']!=sha(path): raise ValueError('input changed during conversion')
     b=A.load_rig(src.resolve(),sex)
-    p,t=retarget(obj,b)
+    if getattr(obj,'finished',None) is not None:
+        from tools import finished
+        p,t=finished.place(obj,b)
+    else:p,t=retarget(obj,b)
     if getattr(obj,'layer',None) is not None:
         from tools.layers import settle
         settle(obj,p)
@@ -304,6 +340,7 @@ def build(path,sex,src,out,*,prepared=None):
               mapping={k:dict(target=n,hash='%08x'%K.joaat(n),pivot=v.round(6).tolist())
                        for k,n,v in zip(NAMES,NATIVE,t)},parts={},textures=write_diffuse(obj.atlas,target))
     spec['textures']['binding']='GUESS W4 embedded. Offline only'
+    if getattr(obj,'bones',None) is not None:spec['bones']=['%08x'%h for h in obj.bones]
     box=np.stack((p.min(0)-1e-5,p.max(0)+1e-5))
     frames=surface_frames(obj,p,box)
     spec['shared_frames']=True

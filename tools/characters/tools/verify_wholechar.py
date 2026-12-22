@@ -36,6 +36,9 @@ def read_one(d,source=None):
     if not segmented:assert meta['triangles']==meta['parts']['whole']['triangles']
     pix=(d/'diffuse.dds').read_bytes()[128:]
     skin={K.joaat(n) for n in NATIVE}
+    if 'bones' in meta:
+        skin={int(h,16) for h in meta['bones']}
+        assert 0x8133de19 in skin and len(skin)==len(meta['bones'])<=72
     matrix=[]
     max_delta=0
     for part in parts:

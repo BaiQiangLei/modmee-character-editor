@@ -109,7 +109,7 @@ Shape read_body(uintptr_t){return {{1,.8f}};}
 bool src_adult(const List& l,uintptr_t,uint64_t,std::string&){return l==nearby;}
 float src_stature(uintptr_t){return 1;}
 int frame_of(uintptr_t){return 1;}
-struct PersonRead {uint64_t model;float height;int frame;List items;Shape dofs;bool sure;};
+struct PersonRead {uint64_t model;float height;int frame;List items;Shape dofs;bool sure;uint32_t kit;};
 PersonRead record;
 bool person_load(uint64_t, PersonRead& r){++reads;r=record;return r.sure;}
 void person_save(const PersonRead& r){record=r;}

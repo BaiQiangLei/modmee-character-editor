@@ -342,10 +342,10 @@ dress = cut(plugin, 'bool dress(vise::NativeHandle ped, const std::vector<Item>&
 check('dress(): a request remembers whether it is a Wear\'s (soft), next to the slot it takes',
       'bool g_pending_soft = false;' in plugin and
       'g_pending = c;\n        g_pending_ped = ped;\n        g_pending_id = g_look_backend.id;\n        g_pending_at = g_now;\n        g_pending_soft = g_dress_soft;\n' in dress)
-check('local_garment.inc put() is the only soft dress() (it sets g_dress_soft around its own call)',
-      (src / 'local_garment.inc').read_text().count('g_dress_soft = true;') == 1 and
-      sum(f.read_text().count('g_dress_soft = true') for f in src.rglob('*.inc')) +
-      plugin.count('g_dress_soft = true') == 1)
+soft = [f.name for f in [*src.rglob('*.inc'), src / 'plugin.cpp'] for _ in range(f.read_text().count('g_dress_soft = true'))]
+check('the only soft dress() calls: local_garment.inc put() and the game wardrobe\'s back_on(), each with g_dress_soft set around its own call',
+      sorted(soft) == ['local_garment.inc', 'vise_wardrobe.inc'] and
+      all((src / f).read_text().count('const bool soft = g_dress_soft;\n') == 1 and (src / f).read_text().count('g_dress_soft = soft;\n') == 1 for f in soft))
 check('ini: wear_waits defaults on, is read, written to a new ini and logged',
       'bool wear_waits = true;' in plugin and 'k == "wear_waits"' in plugin and '"wear_waits=1\\n"' in plugin and
       'config: wear_waits=%d (GUESS, 0.41.2' in plugin and 'int(g_cfg.wear_waits)' in plugin)

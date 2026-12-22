@@ -282,7 +282,7 @@ std::string fc_head_bones_note(const std::string&) { return {}; }  // head_bones
 void fc_restore() { cc_mark(-98); g_wear.face = {}; }
 void fc_checked_forget(uint64_t) {}
 // the person records and the nearest person
-struct PersonRead { uint64_t model = 0; float stature = 0, frame = 0; std::vector<Item> items; std::vector<std::pair<uint32_t, float>> dofs; bool sure = false; };
+struct PersonRead { uint64_t model = 0; float stature = 0, frame = 0; std::vector<Item> items; std::vector<std::pair<uint32_t, float>> dofs; bool sure = false; uint32_t kit = 0; };
 std::map<uint64_t, std::vector<Item>> g_records;
 bool person_load(uint64_t m, PersonRead& r, std::string* why = nullptr)
 {
@@ -309,6 +309,7 @@ uint64_t g_near = 0;
 bool nearest_person(vise::NativeHandle, uintptr_t& p, vise::NativeHandle& g, uint64_t& m, float& d) { if (!g_near) return false; p = 77, g = {7}, m = g_near, d = 2; return true; }
 std::vector<Item> g_near_items;
 std::vector<Item> capture(vise::NativeHandle) { return g_near_items; }
+uint32_t equipped_outfit(vise::NativeHandle) { return 0x31979dc0u; }
 // walkstyle.inc (12-15): the Walk chip's and Everything's walk copy, the own walk back (recorded)
 std::vector<std::string> g_walk_calls;
 void walk_copy_person(const CcRow& r, bool with_look) { g_walk_calls.push_back((with_look ? "look+walk " : "walk ") + r.text); }
@@ -519,6 +520,14 @@ int main()
     g_cfg.copy_any_sex = true;
     cpy_press_person(person(1));
     expect(!has_call("cc_pick_head 1") && g_cc_undo.empty(), "Head on a whole look rejects a different rig even with the body option");
+    {   // a person never read, or one the mod may not use: said before anything changes (0.41.2 took the whole look off)
+        const auto had = g_records;
+        g_records.erase(M(0));
+        cpy_press_person(person(0));
+        expect(!has_call("cc_pick_head 0") && g_cc_undo.empty() && g_cc_note.find("No checked record of Alicia") != std::string::npos,
+               "Head on a whole look: a person never read changes nothing and the page says what to do");
+        g_records = had;
+    }
     cpy_press_person(person(0));
     expect(has_call("cc_pick_head 0") && !g_cc_undo.empty() && g_cc_undo.back().hm_step && g_cc_undo.back().what == "Alicia's head",
            "Head on Lucia wearing a whole look: the look's head-from, an Undo step that puts the head back");

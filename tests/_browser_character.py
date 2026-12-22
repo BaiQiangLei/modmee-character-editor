@@ -62,7 +62,7 @@ def exercise(helper,base):
     raw=f.rigged_shirt_glb(full=True)
     n=struct.unpack_from('<I',raw,12)[0]
     blob=raw[28+n:]
-    def model(name,names=None,spec=False,blocked=False,bad=False):
+    def model(name,names=None,spec=False,blocked=False,bad=False,clear=False):
         path=base/name
         doc=json.loads(raw[20:20+n])
         if names:
@@ -88,9 +88,16 @@ def exercise(helper,base):
                 for prim in mesh['primitives']:
                     for key in ('JOINTS_0','WEIGHTS_0'):prim['attributes'].pop(key)
         if bad:doc['materials'][0]['alphaMode']='BLEND'
+        if clear:
+            for mat in doc['materials']:mat.setdefault('pbrMetallicRoughness',{})['baseColorFactor']=[1,1,1,0]
+            for mat in doc['materials']:mat['alphaMode']='BLEND'
         if path.suffix=='.gltf':
-            doc['images'].append({'uri':'unused.png'})
-            (base/'unused.png').write_bytes(f.shirt_texture())
+            # The colour picture lies beside the model. The normal map was never copied along, and nobody needs it.
+            doc['images'][0]={'uri':'colour.png'}
+            (base/'colour.png').write_bytes(f.shirt_texture())
+            doc['images'].append({'uri':'normal.png'})
+            doc['textures'].append({'source':len(doc['images'])-1})
+            doc['materials'][0]['normalTexture']={'index':len(doc['textures'])-1}
             doc['buffers'][0]['uri']='sibling.bin'
             (base/'sibling.bin').write_bytes(blob[:doc['buffers'][0]['byteLength']])
             path.write_text(json.dumps(doc))
@@ -129,7 +136,11 @@ def exercise(helper,base):
         assert (slot/'custom.txt').read_text().startswith('Synthetic')
         notice=(slot/'CREDIT.txt').read_text()
         assert 'Test Creator' in notice and 'Adapted in Modmee' in notice
-        assert len(list(slot.rglob('*.zdd')))==3
+        pieces=list(slot.rglob('*.zdd'))
+        assert len(pieces)==3
+        for piece in pieces:
+            f.check_far_boxes(piece.read_bytes())
+            f.check_groups(piece.read_bytes())
         assert (slot/'pack/verified.txt').exists()
         assert (root/f'modmee_character_{i}.asi').read_bytes()==b'inert fixture'
         credit=json.loads((slot/'CREDIT.json').read_bytes())
@@ -143,6 +154,7 @@ def exercise(helper,base):
     reject(args,b'FR1 reference')
     env['MODMEE_CHARACTER_PACK']=str(pack)
     reject([*args,'--rig-mode','static'],b'already has a skeleton')
+    reject([*args,'--rig-mode','finished'],b'not a finished model')
     assert 'Sketchfab' in install_dummy(args,3)['source']
     prior={p:hashlib.sha256(p.read_bytes()).digest() for p in (folder/'3').rglob('*') if p.is_file()}
     reject(args,b'Already imported in slot 3')
@@ -152,25 +164,32 @@ def exercise(helper,base):
     review(model('ncnd.vrm'),True)
     for name in ('defaults.vrm','noedit.vrm','author.vrm'):review(model(name),True)
     assert install_dummy(review(model('local.vrm',vroid)),4)['meta']['authors']==['Test Creator']
-    args=review(model('side.gltf'))
-    unused=base/'unused.png'
-    original=unused.read_bytes()
-    unused.write_bytes(original+b'x')
+    # Names say nothing here: the shape of the skeleton does.
+    args=review(model('side.gltf',['unknown']*17))
+    colour=base/'colour.png'
+    original=colour.read_bytes()
+    colour.write_bytes(original+b'x')
     reject(args,b'changed')
-    unused.write_bytes(original)
+    colour.write_bytes(original)
     side=base/'sibling.bin'
     orig=side.read_bytes()
     side.write_bytes(orig[:-1]+bytes([orig[-1]^1]))
     reject(args,b'changed')
     side.write_bytes(orig)
-    install_dummy(args,5)
-    reject(review(model('wrong.glb',['unknown']*17)),b'missing or ambiguous joint')
-    reject(review(model('blend.glb',bad=True)),b'opaque')
+    assert install_dummy(args,5)['changes']['bones_found_by']=='shape'
+    reject(review(model('blend.glb',bad=True,clear=True)),b'every part is see-through')
     static=review(model('upright.glb'))
     reject(static,b'no skeleton found')
     assert install_dummy([*static,'--rig-mode','static'],6)['autoRig']
     print('PASS automatic rig of full unskinned neutral figure and missing skeleton diagnostic')
-    (folder/'7').mkdir()
+    # Already on the game's skeleton with its bone names: --rig-mode finished keeps the bones and the shape.
+    from _finished_fixture import model as finished_body
+    finished_body(base/'finished.glb')
+    args=review(base/'finished.glb')
+    credit=install_dummy([*args,'--rig-mode','finished'],7)
+    assert credit['finished'] is True and 'no second fit' in credit['adaptation']
+    reject([*args,'--rig-mode','finished'],b'Already imported in slot 7')
+    print('PASS a finished character through the helper, and its duplicate')
     reject(review(model('last.glb')),b'eight slots')
     assert (folder/'0/sentinel').read_text()=='keep' and (folder/'.install-1').is_dir()
     assert (root/'modmee_character_2.asi').read_bytes()==b'old module'

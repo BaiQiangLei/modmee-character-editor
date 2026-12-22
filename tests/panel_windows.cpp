@@ -788,6 +788,42 @@ static int clothing_test() {
     return 129;
 }
 
+// #111: another mod's window procedure in front of the editor's hides the pointer. A real window, never shown.
+static WNDPROC pointer_own=nullptr;
+static int pointer_keys=0;
+static LRESULT CALLBACK pointer_mod(HWND h,UINT m,WPARAM w,LPARAM l) {
+    if(m==WM_SETCURSOR && LOWORD(l)==HTCLIENT){SetCursor(nullptr);return 1;}
+    if(m==WM_KEYDOWN)++pointer_keys;
+    return CallWindowProcW(pointer_own,h,m,w,l);
+}
+static bool pointer_test() {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc=&cc_wndproc;
+    wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=L"ModmeePointerTest";
+    if(!RegisterClassW(&wc))return false;
+    g_cc_behind=nullptr;
+    HWND h=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,wc.lpszClassName,L"",WS_POPUP,0,0,10,10,nullptr,nullptr,wc.hInstance,nullptr);
+    if(!h)return false;
+    const HCURSOR arrow=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
+    const auto ask=[&]{SendMessageW(h,WM_SETCURSOR,reinterpret_cast<WPARAM>(h),MAKELPARAM(HTCLIENT,WM_MOUSEMOVE));return GetCursor();};
+    const auto move=[&]{ask();SendMessageW(h,WM_MOUSEMOVE,0,0);return GetCursor();};
+    const auto front=[&]{return reinterpret_cast<WNDPROC>(GetWindowLongPtrW(h,GWLP_WNDPROC));};
+    bool ok=move()==arrow && front()==&cc_wndproc;
+    pointer_own=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(h,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(&pointer_mod)));
+    ok=ok && pointer_own && !ask() && move()==arrow && front()==&cc_pointer_proc && ask()==arrow;
+    SendMessageW(h,WM_KEYDOWN,VK_SHIFT,0);
+    ok=ok && pointer_keys==1;
+    g_cfg.panel_pointer=false;
+    ok=ok && !move();
+    g_cfg.panel_pointer=true;
+    DestroyWindow(h);
+    UnregisterClassW(wc.lpszClassName,wc.hInstance);
+    g_cc_behind=nullptr;
+    puts(ok?"PASS the mouse pointer stays over the editor beside a mod that hides it":"FAIL mouse pointer beside a mod that hides it");
+    return ok;
+}
+
 #include "gtafits_windows.inc"
 #include "pages_windows.inc"
 int main(int argc,char** argv) {
@@ -800,6 +836,7 @@ int main(int argc,char** argv) {
     if (!shape_library_test()) return 25;
     if (!editor_tools_test()) return 24;
     if(!favorite_test())return 23;
+    if(!pointer_test())return 71;
     const HRESULT co=CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     g_su_still=true;
     unsigned ver=0;

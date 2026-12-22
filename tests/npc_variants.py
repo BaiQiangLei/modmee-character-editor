@@ -91,7 +91,7 @@ uint32_t equipped_outfit(H h){return actor(h).kit;}
 float frame_of(uintptr_t p){return actor(entity_guid(p)).frame;}
 auto read_body(uintptr_t p){return actor(entity_guid(p)).controls;}
 bool safe_read(uintptr_t p,float* mat,size_t){mat[7]=mat[11]=actor(entity_guid(p-64)).size-1;return true;}
-void insert_items(uint32_t c,const std::vector<Item>& items,int* bad,void*){pool[c]=items;*bad=refuse;}
+void insert_items(uint32_t c,const std::vector<Item>& items,int* bad,void*,std::vector<uint32_t>* out=nullptr);
 bool stream_start(uint32_t c,Id& req){req={c,4};return true;}
 bool request_loaded(Id){return loaded;}
 bool stream_apply(H h,uint32_t c,Id req){
@@ -105,6 +105,36 @@ bool stream_apply(H h,uint32_t c,Id req){
 uintptr_t real_player_ptr(){return 1000;}
 bool in_owner_script(uintptr_t){return true;}
 double g_now=10;
+void logf(const char*,...);
+// The game gives a piece only while the outfit it comes from is in memory. Pieces without a home are always there.
+using Outfit=std::pair<uint64_t,uint32_t>;
+std::map<uint32_t,Outfit> home;
+std::map<uint32_t,uint64_t> owners;  // the pieces the shipped table knows one person for
+std::map<Outfit,double> memory;      // asked for since
+double streaming=0;                  // how long an outfit takes to come in
+size_t most=0;
+int hold_outfit(uint64_t m,uint32_t k=0){
+    auto it=memory.emplace(Outfit{m,k},g_now).first;
+    most=std::max(most,memory.size());
+    return g_now-it->second>=streaming?2:0;
+}
+bool hold_known(uint64_t m,uint32_t k){return memory.count({m,k})!=0;}
+void hold_drop(uint64_t m,uint32_t k){CHECK(memory.erase({m,k})==1);}
+uint64_t outfit_owner(uint32_t h){auto it=owners.find(h);return it==owners.end()?0:it->second;}
+bool contains(const std::vector<Item>& v,uint32_t h){return std::any_of(v.begin(),v.end(),[&](auto i){return i.h==h;});}
+bool npc_same_body(const std::vector<Item>& a,const std::vector<Item>& b){  // 1 and 2 are the head and the body
+    for(uint32_t h:{1u,2u})if(contains(a,h)!=contains(b,h))return false;
+    return contains(b,1)||contains(b,2);
+}
+void insert_items(uint32_t c,const std::vector<Item>& items,int* bad,void*,std::vector<uint32_t>* out){
+    *bad=0;
+    for(auto i:items){
+        auto it=home.find(i.h);
+        auto in=it==home.end()?memory.end():memory.find(it->second);
+        if(refuse || (it!=home.end() && (in==memory.end() || g_now-in->second<streaming))){++*bad;if(out)out->push_back(i.h);}
+        else pool[c].push_back(i);
+    }
+}
 fs::path g_dir=".";
 FILE* _wfopen(const char* f,const wchar_t* mode){return fopen(f,mode[0]=='r'?"rb":"wb");}
 constexpr int MOVEFILE_WRITE_THROUGH=1,MOVEFILE_REPLACE_EXISTING=2,ERROR_FILE_NOT_FOUND=2;
@@ -319,7 +349,11 @@ int main(){
     incomplete=true;CHECK(!variants::read({2},2000,21,scratch));incomplete=false;
     CHECK(!variants::read({2},3000,21,scratch) && scratch==b);
     click(Record,0);setup();refuse=true;
-    CHECK(prepare(g_doll)==Result::Failed);refuse=false;coll_release(g_doll.coll);cancel();
+    const int written=writes;
+    CHECK(prepare(g_doll)==Result::Waiting);   // the other outfits of the model are tried first
+    auto end=Result::Waiting;
+    for(int i=0;i<200 && end==Result::Waiting;++i){g_now+=.2;end=prepare(g_doll);}
+    CHECK(end==Result::Failed && writes==written && !ui.why.empty());refuse=false;CHECK(pool.empty());cancel();
     click(Record,0);setup();++g_load_over_gen;CHECK(prepare(g_doll)==Result::Failed);cancel();
     auto x=ui.entries[0].look;
     click(Record,0);replay(x);click(Keep,17);

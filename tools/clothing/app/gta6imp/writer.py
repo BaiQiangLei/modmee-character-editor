@@ -23,8 +23,6 @@ DECL_SLOT = {0: 0, 2: 4, 11: 9, 19: 11, 6: 16, 7: 17, 8: 20, 9: 21, 1: 24, 12: 2
              18: 10}  # slot 18 (fmt 0x27, 4 B): decl[10] == its blob offset on scloweraccsdemon_mr1_003 (W1 sweep 12-11)
 DECL_TAIL = 0x138
 
-# Private switch for the meshlet descriptor guess (see build_ib). Off-by-default = 'nearest'.
-DESC_MODE = os.environ.get('GTA6IMP_DESC_MODE', 'wide')  # 'wide' (default since 18:58, review) | 'nearest'
 
 
 def align(x, a):
@@ -122,54 +120,40 @@ def blob_offsets(blob):
 
 # ------------------------------------------------------------------ meshlet index buffer encoder
 
-def _f16pair(lo, hi):
-    return int(np.frombuffer(np.array([lo, hi], dtype='<f2').tobytes(), '<u4')[0])
+def culling(points, whole):
+    """What the game asks before it draws a group of triangles: (radius as f16, c, d) of its descriptor.
+
+    The group's sphere: the centre lies in a cell of 1/16 m, c bits 0-11 = X, 12-23 = Y, d bits 0-11 = Z (each + 2048),
+    the centre is the middle of the cell. d bits 14-31 say which way the group faces; 0 = every way, as in the game's own
+    groups that do. Found by VicePeds (MIT, see NOTICE-vicepeds.md); it holds for all 563 groups of the reference files.
+    Up to 0.41.2 centre and facing were copied from the nearest group of the carrier: shoes lay outside their own sphere,
+    and a sleeve could be told it faces forward. The radius holds the `whole` mesh, so nothing is dropped too early."""
+    cell = np.clip(np.floor((points.min(0) + points.max(0)) * 8), -2048, 2047).astype(int)
+    need = max(float(np.linalg.norm(points - (cell + .5) / 16, axis=1).max()), whole)
+    radius = np.float16(min(need, 60000.))
+    if float(radius) < need < 60000:
+        radius = np.nextafter(radius, np.float16(np.inf))
+    x, y, z = (int(v) + 2048 for v in cell)
+    return int(radius.view('<u2')), x | y << 12, z
 
 
-def build_ib(orig_ib, tris, pos, orig_pos=None, orig_tris=None):
+def build_ib(orig_ib, tris, pos):
     """Meshlet index buffer for triangles `tris` (Nx3, new vertex numbers) over positions `pos` (model space).
 
     Proven: header {u16 n, u16 flags (kept), u32 ntri, u32 nremap}, 16-byte descriptors
     {u32 a, u16 remap start, u16 tri start, u32 c, u32 d}, u32 per triangle (3 x 7-bit local + meshlet << 21),
     u16 remap; buffer = align16(end); <= 128 vertices and <= 128 triangles per meshlet (original max).
-    a = {bits 0-6 vertex count-1, bits 7-13 triangle count-1, bits 16-31 f16 radius} (counts proven by review).
-    GUESS (radius + c/d, culling data; T-I3 settles it): hi ~ bounding radius,
-    1.07-1.95 x the box-centre radius on the original); c/d unknown (byte 2 of c is 0x7f on every original
-    meshlet, maybe a cone cutoff = no cone cull). DESC_MODE 'nearest' copies a/c/d from the original meshlet
-    whose centre is nearest and raises hi to >= 1.6 x our radius; 'wide' also sets hi to the whole
-    geometry's diameter (never frustum-culled early). If T-I3 shows holes that flicker with the camera angle,
-    flip GTA6IMP_DESC_MODE=wide."""
-    om = D.parse_meshlets(orig_ib)
+    a = {bits 0-6 vertex count-1, bits 7-13 triangle count-1, bits 16-31 f16 radius}; c and d: see culling()."""
     meshlets, words, remap = D.build_meshlets(tris, max_verts=128, max_tris=128)
-    # original meshlet centres
-    ocent = []
-    if orig_pos is not None and orig_tris is not None:
-        w = om['tris'].astype(np.int64) >> 21
-        for k in range(om['n']):
-            t = orig_tris[w == k]
-            P = orig_pos[np.unique(t)] if len(t) else orig_pos[:1]
-            ocent.append((P.min(0) + P.max(0)) / 2)
-    ocent = np.array(ocent) if ocent else None
-    gr = float(np.linalg.norm(pos.max(0) - pos.min(0))) if len(pos) else 1.0
+    pos = np.asarray(pos, float)
+    whole = float(np.linalg.norm(pos.max(0) - pos.min(0))) if len(pos) else 1.0
     desc = []
     for (tri_start, ntri, remap_start, vlist) in meshlets:
-        P = pos[np.array(vlist)]
-        c = (P.min(0) + P.max(0)) / 2
-        rad = float(np.linalg.norm(P - c, axis=1).max()) if len(P) else 0.0
-        k = int(np.argmin(np.linalg.norm(ocent - c, axis=1))) if ocent is not None else 0
-        a0, _, _, c0, d0 = om['desc'][min(k, om['n'] - 1)]
-        _, hi = np.frombuffer(np.uint32(a0).tobytes(), '<f2').astype(np.float64)
-        hi = max(hi, rad * 1.6)
-        if DESC_MODE == 'wide':
-            hi = max(hi, gr)
-        # Proven (review 18:50, all 2,456 original meshlets): low 16 bits of a = (vertex count - 1) in bits 0-6,
-        # (triangle count - 1) in bits 7-13, bits 14-15 = 0; high 16 bits = f16 radius. Before this fix the low
-        # half was copied from the nearest ORIGINAL meshlet (wrong counts on every new-topology meshlet).
-        cnt = ((len(vlist) - 1) & 0x7F) | (((ntri - 1) & 0x7F) << 7)
-        a = (int(np.frombuffer(np.array([min(hi, 60000.0)], dtype='<f2').tobytes(), '<u2')[0]) << 16) | cnt
+        radius, c, d = culling(pos[np.array(vlist)], whole)
+        a = radius << 16 | ((ntri - 1) & 0x7F) << 7 | ((len(vlist) - 1) & 0x7F)
         # GUESS (review #4): remap/tri starts past 65,535 wrap (u16) - SixNG's decoder reads them that way, but no
         # original sample has a geometry that big, so the game's handling of a wrap is untested.
-        desc.append((a, remap_start & 0xFFFF, tri_start & 0xFFFF, c0, d0))
+        desc.append((a, remap_start & 0xFFFF, tri_start & 0xFFFF, c, d))
     n = len(desc)
     if n >= 1 << 16:
         raise ValueError('too many meshlets')
@@ -263,8 +247,60 @@ class Drawable:
             for gi in range(len(self.geos)):
                 P = self.geometry(gi)['pos'].astype(np.float64)
                 old.append((P.min(0), P.max(0)))
-            self.bounds_log = update_bounds(sys_, old, {gi: (P.min(0), P.max(0)) for gi, P in self.newpos.items()})
+            new = {gi: (P.min(0), P.max(0)) for gi, P in self.newpos.items()}
+            self.bounds_log = update_bounds(sys_, old, new)
+            write_tilted(sys_, self.geos, new)
         return bytes(sys_) + bytes(gfx), len(sys_), total
+
+
+def tilted_boxes(sys_, geos):
+    """Geometry index -> where its tilted box lies: {low x,y,z,0; high x,y,z,0; three axes x,y,z,0}, 0x50 bytes.
+
+    The drawable's extension (+0xB0) points at them (+0x40) and holds their number (u16 +0x48), in the order of the
+    levels and their models. A corner is the least or greatest of axis . point; checked on the garment carrier and the
+    player's body files (within 0.01 mm). From about 15 m on the game draws a mesh squeezed into its box, so a box
+    left over from the carrier folds up arms, skirts and whole characters. Layout and the effect in game: VicePeds
+    (MIT, see NOTICE-vicepeds.md)."""
+    end = len(sys_)
+
+    def at(o):
+        if o is None or o + 8 > end:
+            return None
+        p = u64(sys_, o) - 0x50000000
+        return p if 0 < p < end else None
+    root = at(at(0x30))
+    ext = at(None if root is None else root + 0xB0)
+    first = at(None if ext is None else ext + 0x40)
+    if first is None or ext + 0x4A > end:
+        return {}
+    many = u16(sys_, ext + 0x48)
+    if first + many * 0x50 > end:
+        return {}
+    known = {g['record'] - 8: i for i, g in enumerate(geos)}
+    out, k = {}, 0
+    for lod in range(0x50, 0x70, 8):
+        level = at(root + lod)
+        models = at(level)
+        for i in range(u16(sys_, level + 8) if models is not None else 0):
+            model = at(models + 8 * i)
+            table = at(None if model is None else model + 8)
+            if table is None:
+                return {}
+            for j in range(u16(sys_, model + 0x10)):
+                g = at(table + 8 * j)
+                if g not in known:
+                    return {}
+                out[known[g]] = first + 0x50 * k
+                k += 1
+    return out if k == many else {}
+
+
+def write_tilted(sys_, geos, new):
+    """The boxes of the changed geometries, along the plain axes."""
+    where = tilted_boxes(sys_, geos)
+    for gi, (lo, hi) in new.items():
+        if gi in where:
+            struct.pack_into('<20f', sys_, where[gi], *lo, 0, *hi, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
 
 
 def update_bounds(sys_, old, new, tol=2e-4):

@@ -9,9 +9,34 @@
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-8df3d6?style=for-the-badge&labelColor=0b0c0e"></a>
 </p>
 
-## 0.41.2 · Find a look or make your own
+## 0.42.0 · More characters and clothes come in, and your look stays on
 
-**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.41.2/ModmeeCharacterEditor-0.41.2-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.41.2) · [Install or upgrade](#install)
+**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.42.0/ModmeeCharacterEditor-0.42.0-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.0) · [Install or upgrade](#install)
+
+**New in 0.42.0**
+
+- **Import more characters.** Modmee reads skeletons from Blender (Rigify), Daz, Maya, 3ds Max (Biped), MMD, VRChat, Valve games and Quaternius, hanging or bent arms, models in several parts, see-through materials, WebP pictures and compressed files. Of our 52 test characters 51 come in; 0.41.2 took 21. Models with up to 500,000 triangles are made lighter instead of refused. Character import still needs the optional setup below.
+- **More clothes files open.** STL, PLY, compressed GLB and very heavy meshes: 80 of our 81 test files open; 0.41.2 opened 74. The importer also reads the colours of many files that came in white: progressive and CMYK JPEG, TGA, BMP and DDS pictures, pictures up to 8192 x 8192, pictures in folders beside an OBJ file and colours painted onto the points. **In the game imported clothes can still show the wrong colours**, see Known issues below. [Formats and limits](GARMENT-STUDIO.md)
+- **Imports seen from far away** (experimental). Imported characters and clothes tell the game their real size and which way their surfaces face. Before, the game could squeeze them into a small box from about 15 m on, or leave out patches. For older imports, save the garment again, or remove the character and import it again.
+- **FurrVI Studio and VicePeds.** With one of them on your PC, **F5 → Clothes** has a row for it. Try on the looks you saved in FurrVI Studio and keep them as Modmee outfits. Open your Workshop projects and VicePeds characters in Modmee's importer. **Export** saves an import as a `.glb` file for the Studio or Blender. `furrvi_studio=0` turns this off.
+- **The game's shops work over a look.** Hair, make-up, beards, nails, tattoos, piercings and earrings you buy show on the look and stay on. **F5 → Wardrobe** lists them. `salon_picks=0` restores the 0.41.2 behaviour.
+- **Face sliders on more versions.** The jaw, chin, cheek, nose and lip sliders work on LMB 0.7 and 0.8, Vodka 0.9 and versions Modmee has not met before. `face_any_runner=0` uses only the versions it knows.
+- **Your changes come back.** Body sliders come back after a load, at the start of a mission and when F5 opens ([#29](https://github.com/Modmee/modmee-character-editor/issues/29), [#36](https://github.com/Modmee/modmee-character-editor/issues/36), [#55](https://github.com/Modmee/modmee-character-editor/issues/55)), and stay while Jason or Lucia sleeps or has a shower. A copied head stays after a load and after switching characters. Hair and body no longer flicker around going to bed ([#46](https://github.com/Modmee/modmee-character-editor/issues/46)). Switches: `slider_return`, `rest_sliders`, `copied_head`, `sleep_look`.
+- **Cutscenes.** For a save in which Lucia or Jason shows only hair, teeth and clothes ([#40](https://github.com/Modmee/modmee-character-editor/issues/40)), play that character for a few seconds with F5 closed: Modmee writes a backup file and stores their own body again. People of the world you changed keep their face, hair and body in the scene's clothes. Switches: `both_leads`, `npc_scenes`, `npc_own_face`.
+- **Eye colours** work on LMB 0.7 and later and next to other mods that change the game's texture lookup ([#104](https://github.com/Modmee/modmee-character-editor/issues/104), [#124](https://github.com/Modmee/modmee-character-editor/issues/124)).
+- **F5.** Modmee starts again on LMB and VIctory Suspect builds that stopped it with "outfit pool MISMATCH". Choose the controller buttons for F5, or none, under **Settings → Controller** ([#98](https://github.com/Modmee/modmee-character-editor/issues/98)). The mouse pointer stays visible when another mod hides it ([#111](https://github.com/Modmee/modmee-character-editor/issues/111)). The people list is no longer empty when only the program files were copied ([#109](https://github.com/Modmee/modmee-character-editor/issues/109)).
+- **Experimental, off by default.** **Clothes → Custom clothing** can hang your imported clothes in the game's own wardrobe at home. It needs VISE 0.9.5 or newer and Clothing fit **Layered**. Back up your saves first.
+- Most of these changes have a switch in `modmee.ini`: `0` brings back 0.41.2's behaviour. [Settings](#settings) lists them. The [release page](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.0) says what was tried in the game and what was not.
+
+<p align="center">
+  <img src="assets/import-characters.png" alt="Six characters 0.41.2 refused and 0.42.0 imports, and the size and surfaces stored for the view from far away" width="860">
+</p>
+<p align="center"><sub>Drawn from what the importer writes, not game screenshots.</sub></p>
+
+<p align="center">
+  <img src="assets/game-salon.jpg" alt="A haircut bought in the salon over another person's look, in the game" width="860">
+</p>
+<p align="center"><sub>In the game: a haircut bought in the salon over someone else's look.</sub></p>
 
 **Fixed in 0.41.2**
 
@@ -44,14 +69,14 @@
 
 **Experimental.** Sketchfab sign-in opens in Modmee's own window. Signed-in downloads use the download the Sketchfab website offers, not Sketchfab's Download API. They have been checked in the game for clothing: downloaded models were fitted and saved as clothing. `remove_now=1` in `modmee.ini` frees a loaded imported character's slot at once. It is off by default, works only for characters imported with 0.41.0 and is untested in the game.
 
-**Known issues.** The log can show `IRIS: layout check failed at renderer +4f669b0`. Live iris colour changes may then not apply. A removed imported character that the game has already loaded keeps its slot until the next game start.
+**Known issues.** In the game imported clothes can still show the wrong colours: in our test a blue jacket came out black and a grey and orange backpack plain yellow. F5's preview shows the right ones. The sleeves of a jacket or hoodie whose arms hang straight down in the file do not follow the arms yet, and skin can show through at the chest. These parts are the same as in 0.41.2 ([details](GARMENT-STUDIO.md#limits-and-live-checks-still-needed)). If `modmee.log` says `IRIS: layout check failed`, eye colours do not change on that version of the game or runner. The **Default** card always gives Lucia the gold earrings ([#100](https://github.com/Modmee/modmee-character-editor/issues/100)). A removed imported character that the game has already loaded keeps its slot until the next game start.
 
 Open **F5 → Clothes**. Browse community outfits, pick just the pieces you like, or fit your own model to Lucia or Jason.
 
 | [GTAFits](https://gtafits.com/) | [Garment Studio](GARMENT-STUDIO.md) |
 | --- | --- |
 | ![F5 title search for blue across the Latest feed](assets/fits-search.png) | ![Custom clothing fit controls and a synthetic striped shirt](assets/studio-fit.png) |
-| **GTAFits** → Latest, Jason or Lucia. Type `blue` to find titles like *Boardwalk Blues* across every page of that feed. Open a result, resolve conflicts and choose **Try on selected**. | **Custom clothing** → Import a garment file. Choose the meshes, fit the garment, adjust its shape and recolour up to eight regions. Save it in the selected lead’s library. |
+| **GTAFits** → Latest, Jason or Lucia. Type `blue` to find titles like *Boardwalk Blues* across every page of that feed. Open a result, resolve conflicts and choose **Try on selected**. | **Custom clothing** → Import a garment file. Choose the meshes, fit the garment, adjust its shape and recolour up to eight regions (the game does not show these colours yet). Save it in the selected lead’s library. |
 
 *Offline F5 panel captures with synthetic examples. Actual listings change. Live fit, colours and clipping still need in-game verification.*
 
@@ -63,7 +88,7 @@ Open **F5 → Clothes**. Browse community outfits, pick just the pieces you like
 
 **Upgrading from a previous version?** Close the game and launcher, back up saves and profiles, and extract the whole ZIP to a new folder. Run **Install Modmee.exe** against the existing VISE folder. Install the complete editor so the garment helper and host list match the core. Keep the extracted folder for **Undo last install**. The picture builder can retry in software and switch between Edge and Chrome.
 
-**Credits.** Public outfit listings and thumbnails come from [GTAFits](https://gtafits.com/) and its community. This is an independent integration with no implied endorsement. Garment fitting and colour work adapt [Vice City Studio by DVS-code](https://github.com/DVS-code/Vice-City-Studio) under GPLv3. [Adaptation notice](NOTICE-vicecitystudio.md)
+**Credits.** Public outfit listings and thumbnails come from [GTAFits](https://gtafits.com/) and its community. This is an independent integration with no implied endorsement. Garment fitting and colour work adapt [Vice City Studio by DVS-code](https://github.com/DVS-code/Vice-City-Studio) under GPLv3. [Adaptation notice](NOTICE-vicecitystudio.md) The importers for characters and clothes build on [VicePeds by FrosttysBots](https://github.com/FrosttysBots/VicePeds) (MIT). [Notice](NOTICE-vicepeds.md)
 
 <p align="center">
   <b>An in-game character editor for GTA VI.</b><br>
@@ -844,7 +869,8 @@ With the default `pad_lock=1`, Modmee asks the game to pause player controls whi
 Without a trainer page it also suppresses common actions such as moving, looking around and opening
 the phone each frame. These extra requests stop when you close F5.
 
-**Another button combination:** set `pad_open` in `modmee.ini`, for example `pad_open=LB+RIGHT` or
+**Another button combination, or none:** choose it under **F5 → Settings → Controller** (new in 0.42.0). For any
+other buttons set `pad_open` in `modmee.ini`, for example `pad_open=LB+RIGHT` or
 `pad_open=L3+R3`: hold the first buttons, then press the last one (at least two buttons; names: A B X Y LB
 RB L3 R3 UP DOWN LEFT RIGHT START VIEW). `pad_open=off` leaves only <kbd>F5</kbd>, and `pad=0` switches the
 controller off in the editor. The file is read again when you save it, so no restart is needed.
@@ -964,7 +990,8 @@ nearest to you). They are edited on a copy of them: **Their look** (another adul
 the five wardrobe pages, the body sliders and the skin tone. Save a private copy under **Saved characters**. To change all NPCs of the same model, choose **Apply to all** and confirm. Closing the editor backs up eligible edited drafts locally.
 
 When the game dresses them anew (a cutscene, a mission, a change of clothes), they keep the chosen person's
-face, hair, skin and body in the clothes the game gave them, with your wardrobe picks on top. The mod tells a
+face, hair, skin and body in the clothes the game gave them, with your wardrobe picks on top. During a cutscene the
+clothes are the scene's; your clothing picks go back on after it. The mod tells a
 look's clothes from its body the way the game does, by reading a body wearing it, and keeps what it learnt in
 `modmee_pieces.txt` (deleted, it is learnt again). Until then a look can go on whole, with its own clothes.
 
@@ -1040,9 +1067,12 @@ always agree.
 | `glasses` | 0 leaves the look's sunglasses off (also a row on page 1 of the panel). |
 | `head_model` | A compatible head for Lucia while she is wearing another person's look. Zero switches it off. |
 | `skin_match`, `skin_match_gain` | 1 matches the body to the head, 2 matches the head to the body and 0 switches matching off. Strength defaults to 100 percent. |
+| `skin_owner` | 1 (the default; new in 0.42.0): the skin match also works for a face that came with a picked person's look, by that person's own body tone. 0 gives 0.41.2's behaviour, where most of these faces were not matched. |
 | `layered_clothing` | 0 uses Classic (default), 1 enables experimental layers, 2 uses Solo previews. |
 | `walk_style`, `walk_motion` | Choose a walking style with `walk_style=1`. Experimental animation changes require `walk_motion=1`. Both characters start with their own walk. |
 | `wear_any` | 1 allows clothing made for a different build. 0 limits the wardrobe to matching cuts. |
+| `furrvi_studio` | 1 (the default; new in 0.42.0): when [FurrVI](https://github.com/furrVIco/furrVI-launcher)'s Studio or [VicePeds](https://github.com/FrosttysBots/VicePeds) is on the PC, the Clothes page lists your saved Studio looks, your Workshop projects and your VicePeds characters. Next to the Studio it also saves what you imported into Modmee as a `.glb` file for the Studio or Blender. Without them nothing shows. 0 switches it off. |
+| `furrvi_looks_file`, `furrvi_workshop` | Full paths, empty by default (new in 0.42.0): another file of saved Studio looks, and the folder with your Workshop projects. Modmee remembers the Workshop folder when you open the first project yourself. |
 | `knee_fix` | 1 adjusts loose clothes to match taller legs. 0 restores the previous cloth motion. |
 | `f5_clean_cards` | Retired. The editor blocks new window captures. |
 | `f5_lamp_tls`, `f5_face_hold`, `f5_reveal` | 1 keeps the lights and face steadier and gives the character time to finish loading. Each can be disabled with 0. |
@@ -1055,12 +1085,29 @@ always agree.
 | `body_swap` | 1: a whole look of the other sex plays on that person's own body (see Whole looks; new in 0.25.0). 0, the default, keeps it on your character's own body. |
 | `hair_hit` | 1 (the default; new in 0.30.0): the shapes the game's hair collides with grow with the played character's size, so long hair stays on the shoulders and back of a tall character. 0 leaves the game's own hair collision. On another game version it checks the game's code first and stays off when it differs (one log line: `hair hit: off - ...`). |
 | `hollow_fix` | 1 (the default; new in 0.41.0): when a story or mission outfit leaves Jason or Lucia without a face, head or body, Modmee adds only the missing parts after the game's garments. 0 switches that off. |
+| `both_leads` | 1 (the default; new in 0.42.0): for a save that kept Lucia (or Jason) with pieces of both characters and no body, so that cutscenes show only hair, teeth and clothes. Play that character for a few seconds in free roam with F5 closed: Modmee writes a backup file and stores their own body again. 0 switches that off. Not yet tried in the game. |
 | `own_target` | 1 (the default; new in 0.41.2): while Modmee dresses one character, a change of clothes the game makes on the other main character is still seen, so the look you picked for that character goes back on. 0 gives 0.41.1's behaviour. Experimental: made from the code and a player's video, not yet tried in the game. |
 | `look_redress` | 1 (the default; new in 0.41.2): when Jason's clothes change while he wears a whole look, a piece of the look that came off with them, such as the hair, goes back on. 0 gives 0.41.1's behaviour, where a piece that went off twice stayed off until the next load. Experimental: not yet tried in the game. |
 | `companion_hair` | 1 (the default; new in 0.41.2): in a swap, when the look you picked has its own hair, the main character you are not playing keeps that hair after the game re-dresses them, instead of showing their own stock haircut with the look's face. A haircut you chose for them on F5's Hair page still wins. 0 gives 0.41.1's behaviour. Experimental: made from the code and a player's video, not yet tried in the game. |
 | `wear_waits` | 1 (the default; new in 0.41.2): a garment you chose Wear for in Custom clothing goes on when F5 closes. If closing F5 also puts a changed outfit or a look on the character, the garment now waits for that first (at most 10 seconds), so the outfit going on does not take it off again. 0 gives 0.41.1's behaviour, where the garment was put on at once. Experimental: made from the code, not yet tried in the game. |
+| `game_wardrobe` | 0 (the default; new in 0.42.0). 1 is F5's **Show my imported clothes in the game's wardrobe** on the Custom clothing page: the garments you saved for Jason and for Lucia are added, with their names, to that character's wardrobe at home. Needs VISE 0.9.5 or newer, game version 1.0.2.1 and Clothing fit **Layered**. The game saves these items with your progress. In a saved outfit that contains one of them, Modmee writes one of the game's own garments in its place, so the save also loads without Modmee. Back at 0, the garments leave the wardrobe when the game starts again. Experimental: made from the code, not yet tried in the game. |
+| `game_wardrobe_back` | Only used with `game_wardrobe=1`. 1 (the default; new in 0.42.0): an imported garment that was worn when the game saved goes back on after that save is loaded. 0: the character keeps the game's own garment from the save. 2: Modmee also asks the game to put the garment into its stored outfit. Experimental: not yet tried in the game. |
+| `npc_scenes` | 1 (the default; new in 0.42.0): people you changed keep the chosen face, hair, skin and body in cutscenes, in the clothes the scene gives them. 0 gives the behaviour of 0.39.0 to 0.41.2, where they looked like themselves until the scene was over. Not yet tried in the game. |
+| `npc_own_face` | 1 (the default; new in 0.42.0): a person of the world you gave a beard, hair or clothes keeps their own face. Modmee never puts an outfit on them that has lost their head or eyes, and keeps the outfit these belong to in memory. 0 gives 0.41.2's behaviour. Experimental: made from the code, not yet tried in the game. |
+| `face_any_runner` | 1 (the default; new in 0.42.0): the jaw, chin, cheek, nose and lip sliders also show on runner versions Modmee has not met before, such as LMB 0.7 and 0.8 and Vodka 0.9. Modmee follows what the runner's own code does and stays out of it if a step is not the expected one. 0 gives 0.41.2's behaviour: only the versions it knows. Not yet tried in the game. |
+| `salon_picks` | 1 (the default; new in 0.42.0): with a look on, the hair, make-up, beard, nails, tattoos, piercings and earrings you choose in the game's own shops show in the shop's preview and stay on after you buy them. F5's Wardrobe lists them like picks of its own, so you can take them off there. 0 gives 0.41.2's behaviour: only the haircut and its colour showed, and the look's hair came back at the next save. Not yet tried in the game. |
+| `slider_return` | 1 (the default; new in 0.42.0): body sliders, and the body of a look, that the game sets back while it dresses a character (loading a save, the start of a mission, opening F5) come back as soon as the game is done. What the game animates stays with the game. Before, such a slider was gone until you restarted the game. 0 turns this off, as before 0.42.0. |
+| `rest_sliders` | 1 (the default; new in 0.42.0): Jason and Lucia keep their body sliders while one of them sleeps or has a shower. 0 turns this off, as before 0.42.0: the game's body until the next change of clothes. |
+| `copied_head` | 1 (the default; new in 0.42.0): a copied head stays after loading a save and after switching between Jason and Lucia. The game dresses the character before the copied head is loaded; Modmee puts it on as soon as it is there. 0 turns this off, as before 0.42.0: their own head until the next change of clothes. |
+| `iris_own_lookup` | 1 (the default; new in 0.42.0): eye colours also work when another mod or the runner has changed the game's texture lookup. Before, Modmee refused them with `layout check failed at texture lookup`. 0 gives 0.41.2's behaviour. Not yet tried in the game. |
+| `iris_find_folder` | 1 (the default; new in 0.42.0): eye colours find the game's folder with more launchers: from the runner's start command, `lmb.toml`, and the folder chosen in **Custom clothing → Game files** (`game_dir=`). 0 looks only in the places of 0.41.2. |
+| `pose_front` | 1 (the default; new in 0.42.0): the face sliders, body height, bounce and clothes fit also work when another mod has posed a character through VISE first. 0 gives 0.41.2's behaviour, where they stayed off until the game was started again. Read when the game starts. Not yet tried in the game. |
+| `panel_pointer` | 1 (the default; new in 0.42.0): when another mod hides the mouse pointer over the F5 editor, as mods that turn the mouse into camera control can do, Modmee shows it again. 0 gives 0.41.2's behaviour, where it stayed hidden. Not yet tried in the game. |
+| `sleep_look` | 1 (the default; new in 0.42.0): while Lucia or Jason goes to bed, sleeps or wakes up, the hair and body you chose stay on. 0 gives 0.41.2's behaviour, where they could flicker between yours and the game's. Not yet tried in the game. |
+| `walk_hold` | 1 (the default; new in 0.42.0): when you have picked another walking style and shoot from a mounted gun or a car, your character's own walk stays on until they get up, instead of changing with every burst. 0 gives 0.41.2's behaviour. Not yet tried in the game. |
 | `phone_cam` | 0 (the default; new in 0.41.0). 1: while the phone is out on a body taller than the character's own, the camera moves with the body so the phone stays in view. 2: the hips come down while the phone is out. 3: the camera rises with the hips only. |
 | `ui3` | 1 (the default; new in 0.41.0): the grouped F5 layout. 0 restores the previous layout. |
+| `character_limbs` | 0 (the default; new in 0.42.0): the arms and legs of an imported character sit where 0.41.2 placed them. 1 lets them turn on the game's own joints, for elbows and knees that bend in the right place. It counts for the next import: after changing it, remove the character under **Models → Your imported characters** and import it again. Experimental: made from the game's skeleton. |
 | `remove_now` | 0 (the default). Experimental, new in 0.41.0: 1 lets **Remove** free a loaded imported character's slot at once. Works only for characters imported with 0.41.0. Untested in the game. |
 | `pad_lock` | The default value of 1 asks the game to pause player controls while F5 is open. Set it to 0 to disable Modmee's game input lock and per-frame action requests. |
 | `close_hold` | New in 0.31.0: after the editor closes, the played character stays hidden at most this many seconds (default 1.5; up to 4 after "Back to the original") until what the close puts on is on, so they show already dressed. 0: shown at once. |
@@ -1068,7 +1115,7 @@ always agree.
 | `view_cover` | Legacy picture rack setting. Inactive in 0.37.1. |
 | `edit_twin` | 0 (the default). Experimental, new in 0.31.0: 1 = a second, unseen copy shows the look before while the copy changes; 2 = the still view holds during a try-on. |
 | `pad` | 1 (the default): the editor works with a controller (see [With a controller](#with-a-controller)). 0 switches that off. |
-| `pad_open` | The buttons that open and close the editor: hold the first ones, then press the last (default `RB+RIGHT`, for example `LB+RIGHT`; names: A B X Y LB RB L3 R3 UP DOWN LEFT RIGHT START VIEW; `off`: none). |
+| `pad_open` | The buttons that open and close the editor: hold the first ones, then press the last (default `RB+RIGHT`, for example `LB+RIGHT`; names: A B X Y LB RB L3 R3 UP DOWN LEFT RIGHT START VIEW; `off`: none). Also under F5 → Settings → Controller. |
 | `editor_key` | The key that opens and closes the editor (default `F5`; new in 0.26.3): `F1` to `F24` except `F4`, `INSERT`, `HOME`, `END`, `PAUSE`, `SCROLLLOCK` or a virtual-key code such as `0x7A`. Letters, digits and the keys the editor uses itself are not taken (F5 stays, and the log says so). |
 | `language` | The editor's menu language: `en` for the built-in English text, or the code of a pack next to the plugin (`plugins/modmee_language.<code>.tsv`, so `zh-CN` for the bundled `modmee_language.zh-CN.tsv`). `file` is the older single `plugins/modmee_language.tsv`, which the editor picks on its own while this line is missing. **Settings > Language** in the editor writes it. |
 | `add`, `remove`, `keep`, `skip` | Lists for single items (hex ids as the log shows them). |
@@ -1090,7 +1137,7 @@ searching, saved character names and file paths keep their English keys.
 
 | | |
 |---|---|
-| [`plugins/`](plugins) | The data files that ship next to the mod: the people list, the slider lists for Lucia and Jason, a measured body shape, and the menu language packs (`modmee_language.*.tsv`). |
+| [`plugins/`](plugins) | The data files that ship next to the mod: the people list, the slider lists for Lucia and Jason, a measured body shape, and the menu language packs (`modmee_language.*.tsv`). The people list and the slider lists are inside the mod too, for launchers that copy only the program files; a list beside `modmee.asi` comes first. |
 | [`source/`](source) | The full source of the loader (`modmee.asi`) and the mod (`modmee_core.dll`). |
 | [`assets/`](assets) | Pictures for this page. |
 | [Releases](https://github.com/Modmee/modmee-character-editor/releases) | The built mod, ready to copy into VISE's `plugins` folder. |
@@ -1272,10 +1319,17 @@ The combined release uses GPLv3. Individual files retain their own terms. See [V
 - **VISE** by letilav0: the script extender this runs on.
 - **VISE** by letilav0 and **Kerosene** by ACDevkit and the Kerosene contributors (MIT): the wardrobe
   catalog (see [`NOTICE-wardrobe.md`](NOTICE-wardrobe.md)).
+- **[VicePeds](https://github.com/FrosttysBots/VicePeds)** by FrosttysBots (MIT): bone names of many tools, the boxes the game
+  draws far-away pieces in and the groups of triangles it leaves out, for the character and clothes importers (see
+  [`NOTICE-vicepeds.md`](NOTICE-vicepeds.md)).
 - The protagonist-swap mod by **Sweet-Victory** (GPL-3.0): first mapped the game's dress routine and outfit
   composer that the dress fix works with (no code of it is used).
 - **Z-ROX** (Zettrox's controller hold, GPL-3.0): the trainer page the controller support reads (no code of it
   is used).
+- **FurrVI** (FurrVI Studio and its F4 menu) and **[VicePeds](https://github.com/FrosttysBots/VicePeds)** by
+  FrosttysBots (MIT): the layout of their files, which Modmee reads, and the main joints of the models it saves (from
+  VicePeds). No code or files of FurrVI are used. See
+  [NOTICE-furrvi-viceped.md](NOTICE-furrvi-viceped.md).
 
 Not affiliated with or endorsed by Rockstar Games or Take-Two Interactive. This package contains no
 game files, no game audio and no game animations.

@@ -41,6 +41,8 @@ dv2g, gate, anat = read("dress_v2_game.inc"), read("dressgate.inc"), read("anato
 check("switches: body_keep=1, body_align=1, skin_match=1 by default, read from modmee.ini and in the template",
       all(s in plugin for s in ("bool body_keep = true;", "int body_align = 1;", "int skin_match = 1;", '"body_keep=1\\n"', '"body_align=1\\n"', '"skin_match=1\\n"',
                                 'k == "body_keep"', 'k == "body_align"', 'k == "skin_match"')), "a switch is missing")
+check("skin_owner=1 by default (0.42.0, a look's head is matched by its person's own body tone), read from modmee.ini and in the template",
+      all(x in plugin for x in ("bool skin_owner = true;", '"skin_owner=1\\n"', 'k == "skin_owner"', "config: skin_owner=%d")), "a switch is missing")
 check("1. a body is checked against any adult head worn (Checked::head_ok in worn() and compose(), the hook set by body_presets.inc)",
       "head_ok(who, seen.h) && seen.u == pair.u" in story and "head_ok(who, seen.h) && seen.u == base.u" in story and "g_bp_head_copied = head_copied;" in body
       and "in(zt::HEADS, h)" in between(body, "bool head_copied(", "\n}\n"), "head still binds the body")
@@ -300,6 +302,65 @@ int main(){
         g_wear.face={};
         g_cfg.skin_match=0;bp::match_skin("test");
         CHECK(!g_cc_zone[0]&&!g_cc_zone[1]&&!g_cc_zone[2]);
+        // #114: the head of a picked look over Lucia's or Jason's own body. Such a head has no measured tone of its own (Mandy's:
+        // in four players' logs, and nothing was matched). Its person's own torso stands for it, as for a copied head
+        for(const uint32_t who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+            const bool j=who==PERSCHAR_JASON;
+            const Item own_u=bp::native_of(who,upper),own_l=bp::native_of(who,lower);
+            const int k=j?6+1:4;
+            auto look=parts(k);
+            look[0]={0xda41b1aeu,base};  // a head without a measured tone (one from the logs)
+            file(k,look);
+            CHECK(!bp::measured(look[0],2).known && bp::measured(look[1],1).known);
+            auto wear=[&]{
+                setup(who);
+                if(j)g_ol.st=OlState::On,g_ol.model=ids[k],g_ol.items=look;else g_cfg.enabled=true,g_cfg.src_model=ids[k],g_src_items=look;
+                CHECK(bp::current(0).look==ids[k]);
+                bp::saved={who,ids[k],0,bp::original};
+                return 0;
+            };
+            if(wear())return 1;
+            int want[3];
+            const bp::Rgb theirs=bp::measured(look[1],1);
+            bp::amounts(1,theirs,bp::measured(own_u,1),bp::measured(own_l,0),want);
+            CHECK(want[1] || want[2]);
+            g_cfg.skin_match=1;g_cfg.skin_owner=true;
+            CHECK(bp::match_skin("own body back")=="Skin: the body's tone is moved to meet the head's.");
+            CHECK(!g_cc_zone[0] && g_cc_zone[1]==want[1] && g_cc_zone[2]==want[2]);
+            // the same from what is worn, at an outfit event: it stays, and comes by itself after a load
+            const Seen now{{},look[0],own_u,own_l};
+            bp::match_worn(who,now,"test");
+            CHECK(g_cc_zone[1]==want[1] && g_cc_zone[2]==want[2]);
+            g_cc_zone[0]=g_cc_zone[1]=g_cc_zone[2]=0;
+            bp::match_worn(who,now,"test");
+            CHECK(g_cc_zone[1]==want[1] && g_cc_zone[2]==want[2]);
+            // head to body: the head moves
+            g_cfg.skin_match=2;bp::match_skin("test");
+            CHECK(g_cc_zone[0]==bp::points(theirs,bp::measured(own_u,1)) && !g_cc_zone[1] && !g_cc_zone[2]);
+            // the look's own body under it: one person, nothing to move
+            g_cfg.skin_match=1;bp::saved={who,ids[k],0,0};
+            bp::match_worn(who,Seen{{},look[0],look[1],look[2]},"test");
+            CHECK(!g_cc_zone[0] && !g_cc_zone[1] && !g_cc_zone[2]);
+            // a head of nobody chosen: not guessed at
+            bp::saved={who,ids[k],0,bp::original};
+            bp::match_worn(who,Seen{{},{0x66e4bb62u,base},own_u,own_l},"test");
+            CHECK(!g_cc_zone[0] && !g_cc_zone[1] && !g_cc_zone[2]);
+            // skin_owner=0: as 0.41.2, no match for it and the note says so
+            g_cfg.skin_owner=false;
+            CHECK(bp::match_skin("test")=="Skin: this head or body is not measured - no match for it.");
+            CHECK(!g_cc_zone[0] && !g_cc_zone[1] && !g_cc_zone[2]);
+            // the person's record is read only later (a first session): a miss is not remembered
+            g_cfg.skin_owner=true;
+            file(k,parts(k));bp::match_skin("test");  // (their record shows another head: not theirs)
+            CHECK(!g_cc_zone[1] && !g_cc_zone[2]);
+            file(k,look);bp::match_skin("test");
+            CHECK(g_cc_zone[1]==want[1] && g_cc_zone[2]==want[2]);
+            file(k,parts(k));
+            g_ol={};g_src_items.clear();g_cfg.enabled=false;g_cfg.src_model=0;
+            g_cc_zone[0]=g_cc_zone[1]=g_cc_zone[2]=0;
+        }
+        setup(PERSCHAR_LUCIA);
+        bp::saved={PERSCHAR_LUCIA,0,0,ids[2]};
         // saved with the character, one Undo step
         g_cfg.skin_match=1;
         const size_t steps=g_cc_undo.size();

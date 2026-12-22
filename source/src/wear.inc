@@ -831,6 +831,21 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
     }
     const WearSet& w = *wp;
     const uint64_t blocked = stock && !bare ? wd_blocked_layers(w) : 0;
+    // A one-piece the game put on (not a pick) under a separate layer picked
+    // over it: wd_split_one_piece leaves it whole, so it stays as a picked
+    // one would. Only when nothing else in the set rules it out and it rules
+    // out none of the picks that are worn.
+    const auto under_layer = [&](Item i, int k) {
+        if (!(blocked & wd_bit(k)) || !wd_full_body(k) || w.has(k)) return false;
+        WearSet with;
+        with.kinds = w.kinds;
+        with.kinds[k] = {i};
+        const uint64_t b = wd_blocked_layers(with);
+        if (b & wd_bit(k)) return false;
+        for (const auto& [j, row] : w.kinds)
+            if (!row.empty() && !(blocked & wd_bit(j)) && (b & wd_bit(j))) return false;
+        return true;
+    };
     std::vector<Item> picked;
     std::vector<uint32_t> filled;  // the places the set's pieces take
     for (const auto& [k, v] : w.kinds) {
@@ -900,7 +915,7 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
                 off = true;  // that kind taken off
         if (!off && k >= 0 && !wd_stack(k) && w.has(k) && !w.kinds.at(k).empty() && !(bare && wd_cloth(k)))
             off = true;  // one piece of that kind: the set's
-        if (!off && k >= 0 && ((blocked & wd_bit(k)) || (!stock && !wd_additive(k) && ((full_on && wd_top_bottom(k)) || (tb_on && wd_full_body(k)))) ||
+        if (!off && k >= 0 && (((blocked & wd_bit(k)) && !under_layer(i, k)) || (!stock && !wd_additive(k) && ((full_on && wd_top_bottom(k)) || (tb_on && wd_full_body(k)))) ||
                                (hat_on && k == 18) || (helmet_on && k == 17)))
             off = true;
         // given back: of the catalog's pieces and people's own, only what was worn before. Never a piece of the look

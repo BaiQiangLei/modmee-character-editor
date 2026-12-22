@@ -1,4 +1,7 @@
-"""Exercise do_shape and ctl_put with synthetic stores, game resets and time."""
+"""Exercise do_shape and ctl_put with synthetic stores, game resets and time.
+
+This is slider_return=0, the rule up to 0.41.2. The rule since 0.42.0 is in tests/slider_return.py.
+"""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -24,7 +27,7 @@ shape_head = r'''
 #include <unordered_set>
 #include <vector>
 namespace vise { struct NativeHandle {}; }
-''' + part("struct Subj {", "vise::NativeHandle real_player_ped();") + part(
+''' + "".join(f'#include "{p}"\n' for p in src.glob("core/slider_return.hpp")) + part("struct Subj {", "vise::NativeHandle real_player_ped();") + part(
     "struct Dof {", "uintptr_t slot_of("
 )
 preset=(src/"body_presets.inc").read_text()
@@ -35,7 +38,7 @@ uint64_t g_src_active=0;
 bool g_shape_ok=true,g_cc_busy=false,g_cc_retry_all=false;
 Map g_cc_over, foreign_values;
 std::unordered_set<uint32_t> g_cc_retry;
-std::vector<std::pair<uint32_t,float>> g_src_dofs,shape_base;
+std::vector<std::pair<uint32_t,float>> g_src_dofs,shape_base,g_lucia_dofs,g_jason_dofs;
 auto* g_shape_base=&shape_base;
 namespace body_preset {
 #ifdef SLIDER_YIELD_STANDALONE
@@ -62,11 +65,11 @@ void set_param(uintptr_t st,uint32_t id,float v){body.at(st).at(id)=v;++writes[i
 ''' + part('struct CtlFight {', 'void restore_shape(')
 
 code = shape_head + r'''
-constexpr uint32_t PERSCHAR_LUCIA=1, JASON=2;
+constexpr uint32_t PERSCHAR_LUCIA=1, JASON=2, PERSCHAR_JASON=2;
 uint32_t g_who_played=1,g_cc_who=1,g_load_over_gen=0;
 std::atomic<uint32_t> g_story_dresses{};
 #define SLIDER_YIELD_STANDALONE
-struct { bool f5_session_yield=true, f5_body_calm=true, body_meshes=true; } g_cfg;
+struct { bool f5_session_yield=true, f5_body_calm=true, body_meshes=true, slider_return=RETURNS; } g_cfg;
 struct {bool on=false;} g_pe;
 double g_now=1;
 bool g_bs_on=false,pending=false;
@@ -74,9 +77,11 @@ int g_gt_pend=-1;
 bool full_pending(uint32_t){return pending;}
 uintptr_t actor=1;
 uintptr_t player_ptr(){return g_subj.on?g_subj.ptr:actor;}
+uintptr_t real_player_ptr(){return actor;}
 uint64_t sk_model_of(uintptr_t ped){return ped==2?22:11;}
 bool story_model(uint32_t who,uintptr_t ped){return sk_model_of(ped)==who*11;}
-''' + shape_code + r'''
+''' + shape_code
+world, code = code, code.replace("RETURNS", "false") + r'''
 void step(double dt=0.1){g_now+=dt;do_shape(player_ptr());}
 void reset(int lo,int hi){for(int i=lo;i<=hi;++i) body[actor][i]=0.2f;}
 int restored(){

@@ -253,6 +253,10 @@ void su_outfit_rows(CcView& v, int body, const std::string& who)
         endLine();
     if (pg.page + 1 < pg.pages)
         cc_row(v, 0, "More saved outfits", A_OUTFIT_PAGE, pg.page + 1, "page " + std::to_string(pg.page + 2) + " of " + std::to_string(pg.pages));
+#ifdef MODMEE_LOCAL_GARMENTS
+    if (!g_pe.on && furrvi::files(g_dir).there)  // (furrvi_studio.inc; nothing without FurrVI's launcher)
+        cc_row(v, 4, "Your FurrVI Studio looks are on the Clothes page, under FurrVI Studio.");
+#endif
     if (g_su_outfit_last.n > static_cast<int>(olib::kClassicMax) && su_outfit_listed(g_su_outfit_last.n) == g_su_outfit_last.fp && g_su_outfit_last.fp)
         cc_row(v, 0, "Copy outfit " + std::to_string(g_su_outfit_last.n) + " to a free place 1-60", A_OUTFIT_COPY, g_su_outfit_last.n, "older builds");
     auto list = [](const std::vector<uint32_t>& ns, int count) {
@@ -278,6 +282,6 @@ void su_outfit_rows(CcView& v, int body, const std::string& who)
 }
 void su_outfit_page(int page)
 {
-    const int body = wd_body_sex();
+    const int body = wd_clothing_body();  // the body the list is for (su_outfit_rows), a copied body of the other sex included
     g_su_outfit_page[body == 1 || body == 2 ? body : 0] = std::max(0, page);
 }

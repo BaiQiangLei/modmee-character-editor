@@ -137,6 +137,26 @@ with TemporaryDirectory() as tmp:
         assert (old/'custom.txt').read_text()=='Test' and (slot/'custom.txt').read_text()=='Updated'
         assert dest.read_bytes()==current
         assert (d/'selected.txt').read_text().split()==[str(i),str(s['kit'])]
+    # The same model imported again after F5 Remove (models/slots.hpp). A slot the game had loaded keeps its folder
+    # with remove-pending.txt until the next game start; its module moves to the backup folder at once.
+    assert 'Marker="remove-pending.txt"' in (src/'models/slots.hpp').read_text()
+    slot,dest=d/'3',d.parent/'modmee_character_3.asi'
+    credit=dict(assembled='a'*64,autoRig=False)
+    (slot/'CREDIT.json').write_text(json.dumps(dict(source='Synthetic',**credit)))
+    def duplicate():
+        try:pack.check_duplicate(d,credit)
+        except ValueError as e:return str(e)
+    assert duplicate().startswith('Already imported in slot 3')
+    removed=d/'removed'/'20261220-010000-slot3'
+    removed.mkdir(parents=True)
+    dest.rename(removed/dest.name)
+    assert duplicate()=='Slot 3 needs module repair with the game closed'
+    (slot/'remove-pending.txt').write_text(removed.name+'\n')
+    assert duplicate() is None
+    (removed/dest.name).rename(dest)
+    (slot/'remove-pending.txt').unlink()
+    assert duplicate().startswith('Already imported in slot 3')
+    print('PASS the same model again: refused while installed or kept, accepted after Remove waits for the next game start')
     for name in REFERENCES:(d/(name+'.zdd')).write_bytes(b'wrong resource')
     try:load_rig(d,'fr1')
     except ValueError as e:assert 'Wrong reference' in str(e)
