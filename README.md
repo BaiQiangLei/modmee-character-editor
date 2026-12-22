@@ -1081,6 +1081,7 @@ always agree.
 | `f5_body_calm`, `f5_session_yield` | 1 lets the game keep control of animated body movements. Moving a slider manually asks for that value again. |
 | `f5_thread_release`, `close_unfreeze` | 1 releases controls on the opening game thread and checks whether the same character could move when the editor opened. |
 | `stand` | 1 (the default): a body taller than the character's own stands and walks on straight legs. 0 switches that off; the game then keeps the hips at the old height and the knees bend. |
+| `ads_lift_down` | 0 (default). Experimental: 1 temporarily removes the standing hip lift while aiming in first person, to align the sights on a taller character. The lift returns when leaving first-person aim. Knees may bend while aiming. |
 | `dress_gate` | 1 (the default): when the game dresses the played character, the look and the picks go into its outfit before it shows. 0 switches that off: the look is put back after the game's change, as before 0.24.0. |
 | `body_swap` | 1: a whole look of the other sex plays on that person's own body (see Whole looks; new in 0.25.0). 0, the default, keeps it on your character's own body. |
 | `hair_hit` | 1 (the default; new in 0.30.0): the shapes the game's hair collides with grow with the played character's size, so long hair stays on the shoulders and back of a tall character. 0 leaves the game's own hair collision. On another game version it checks the game's code first and stays off when it differs (one log line: `hair hit: off - ...`). |

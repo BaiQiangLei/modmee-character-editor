@@ -1644,6 +1644,41 @@ void hl_tick()
         if (want < 0.01f)
             want = 0;
     }
+    // Experimental ADS v2: the live VISE probe saw fpAim=0 during ADS,
+    // but IS_AIM_CAM_ACTIVE and _IS_IN_FULL_FIRST_PERSON_MODE were both true.
+    // Retain the original player's eligibility checks and phone lift behavior.
+    static bool ads_down_last = false;
+    static int ads_last_gate = -1, ads_last_aim = -3, ads_last_fp = -3;
+    static double ads_log_at = 0;
+    bool ads_down = false;
+    if (g_cfg.ads_lift_down) {
+        int gate = 0;
+        if (!g_cfg.stand || g_hl_manual >= 0 || want <= 0) gate |= 1;
+        if (g_subj.on || g_bs_on || g_hl_transition || g_load_screen || g_load_now) gate |= 2;
+        if (!current || current != main_ped || !g_cc_who || g_cc_who != g_who_played) gate |= 4;
+        if (!gate && !who_fresh()) gate |= 8;
+        int aim = -2, full_fp = -2; // skipped; -1 means invoke failed
+        if (!gate) {
+            vise::NativeCall a{}, f{};
+            aim = call(0x46F61F889670BA90ULL, a) ? int(a.return_bool()) : -1;
+            full_fp = call(0x6BA55EF6A2A154F5ULL, f) ? int(f.return_bool()) : -1;
+            ads_down = aim == 1 && full_fp == 1;
+        }
+        if (gate != ads_last_gate || aim != ads_last_aim || full_fp != ads_last_fp || g_now >= ads_log_at) {
+            logf("ADS v2: gate=%d aim=%d fullFP=%d down=%d want=%.5f actual=%.1f mm",
+                 gate, aim, full_fp, int(ads_down), want, 1000.f * B.now.load());
+            ads_last_gate = gate;
+            ads_last_aim = aim;
+            ads_last_fp = full_fp;
+            ads_log_at = g_now + 2.0;
+        }
+    }
+    if (ads_down != ads_down_last) {
+        ads_down_last = ads_down;
+        logf("ADS lift: %s", ads_down ? "lowering for first-person aim" : "restoring normal standing lift");
+    }
+    if (ads_down)
+        want = HL_PHONE_DOWN;
     want = std::clamp(want, 0.f, HL_MAX);
     if (want > 0 && g_pc_lift_down.load(std::memory_order_relaxed))
         want = HL_PHONE_DOWN;
