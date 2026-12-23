@@ -1798,6 +1798,7 @@ struct Config {
     bool glasses = true;       // The person's sunglasses (off: her look without them)
     bool knee_fix = true;
     bool stand = true;         // a body taller than the character's own stands and walks on straight legs (jiggle.inc, hl_)
+    bool ads_lift_down = false; // experimental: temporarily ease down the player's standing lift in first-person ADS
     bool keep_unknown = true;  // keep Lucia items that are in no table (eyes/teeth/skin or tagged clothes)
     int apply_mode = 1;        // 1 request + apply (the only one that sticks, 0.4.1), 0 force-apply native
     double period = 1.0;       // seconds between checks
@@ -2147,6 +2148,8 @@ const char* DEFAULT_INI =
     "# 1: match the knee bend of loose clothes to taller legs. 0: leave cloth rotations alone.\n"
     "knee_fix=1\n"
     "frame=1\n"
+    "# Experimental first-person ADS workaround: ease down standing lift only while aiming in first person.\n"
+    "ads_lift_down=0\n"
     "# leave out the person's skin layer bdee046e (draws as noise outside Darner)\n"
     "skip_noise=1\n"
     "# keep Lucia items that are in no table (log shows them as [?])\n"
@@ -2350,6 +2353,7 @@ void load_cfg(bool force)
         else if (k == "glasses") c.glasses = on;
         else if (k == "knee_fix") c.knee_fix = on;
         else if (k == "stand") c.stand = on;
+        else if (k == "ads_lift_down") c.ads_lift_down = on;
         else if (k == "apply_mode") c.apply_mode = atoi(v.c_str());
         else if (k == "period") c.period = std::max(0.25, atof(v.c_str()));
         else if (k == "capture_shape") c.capture_shape = atoi(v.c_str());
@@ -2499,6 +2503,7 @@ void load_cfg(bool force)
     logf("config: frame=%d glasses=%d stand=%d custom_looks=%d source_clothes=%d dress_gate=%d dress_v2=%d body_swap=%d hair_hit=%d phone_cam=%d pad=%d pad_open=%s editor_key=%s hollow_fix=%d hollow_cut=%d",
          g_cfg.frame, g_cfg.glasses, g_cfg.stand, g_cfg.custom_looks, g_cfg.source_clothes, g_cfg.dress_gate, g_cfg.dress_v2, g_cfg.body_swap, g_cfg.hair_hit, g_cfg.phone_cam,
          g_cfg.pad, g_cfg.pad_open.c_str(), g_cfg.editor_key.c_str(), g_cfg.hollow_fix, int(g_cfg.hollow_cut));
+    logf("config: ads_lift_down=%d (experimental v2: aim + fullFP)", int(g_cfg.ads_lift_down));
     if (g_cfg.remove_now)
         logf("config: remove_now=1 (GUESS, 12-19): F5 Remove asks a loaded imported character's module to retire, so its slot frees now");
     logf("config: own_target=%d look_redress=%d companion_hair=%d (GUESS, 0.41.2: a swap keeps its look and the look's hair on the one not "
