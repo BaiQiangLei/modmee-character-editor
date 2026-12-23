@@ -10846,13 +10846,21 @@ void su_outfit_load(int n)
     for (int pg : SU_OUTFIT_PAGES)
         for (int k : WD_PAGES[pg].kinds) {
             const auto it = o.kinds.find(k);
-            if (it != o.kinds.end())
+            if (it != o.kinds.end() && !it->second.empty())
                 su_put(w, k, it->second);
+            else if (wd_can_none(k))
+                su_put(w, k, {});  // not in the outfit: explicitly clear it (clean override)
             else
-                w.kinds.erase(k);  // not in the outfit: the character's own again
+                w.kinds.erase(k);
         }
+    std::erase_if(g_wd_copy_skip.skip, [](uint32_t h) { return wd_never_skip(wd_kind_of(h)); });
+    g_wd_copy_next = 0;
     wd_changed("Loaded outfit " + std::to_string(n) + " (clothes and accessories only): " + label + ".");
-    su_mark_outfit(o);
+    WearSet marked;
+    for (int pg : SU_OUTFIT_PAGES)
+        for (int k : WD_PAGES[pg].kinds)
+            if (w.has(k)) marked.kinds[k] = w.kinds[k];
+    su_mark_outfit(marked);
     logf("creator: outfit %d put on (%s)", n, label.c_str());
 }
 // ---- People's outfits (issue #16, 12-11: "Hitman's clothes for Jason ... if already added can't find them anywhere"):
