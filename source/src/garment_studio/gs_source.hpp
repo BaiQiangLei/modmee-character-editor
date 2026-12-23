@@ -83,7 +83,17 @@ struct Source {
     std::vector<Part> parts;
     std::vector<Bone> bones;
     std::vector<image::Picture> pictures;
-    std::vector<std::string> notes;  // for the player: textures that could not be read, flips
+    std::vector<image::Picture> large;  // the same ones as fine as the garment's own picture shows them; empty: no finer
+    std::vector<std::string> notes;     // for the player: textures that could not be read, flips
+    void add_picture(const image::Rgba& im)
+    {
+        size_t held = 0;
+        for (const auto& p : large)
+            held += p.px.size() * 4;
+        const uint32_t most = held < 192u << 20 ? 2048 : held < 256u << 20 ? 1024 : 0;  // (a file may bring hundreds)
+        pictures.push_back(image::Picture::from(im));
+        large.push_back(std::max(im.w, im.h) > 512 && most ? image::Picture::from(im, most) : image::Picture{});
+    }
 };
 
 inline uint8_t to_srgb(float v)
@@ -456,6 +466,24 @@ private:
         const auto& textures = doc_["textures"];
         std::vector<int> pic_of_image(images.size(), -1);
         std::vector<char> tried(images.size(), 0);
+        // The alpha of a picture means nothing in a material that is not see-through (alphaMode, OPAQUE unless it says so):
+        // some files keep other things there, and the cloth must not lose its colour for them.
+        std::vector<char> see_through(images.size(), 0);
+        const auto image_of = [&](long long t) {
+            if (t < 0 || size_t(t) >= textures.size())
+                return -1ll;
+            const auto& tx = textures[size_t(t)];
+            const auto& x = tx["extensions"];
+            return tx.has("source") ? tx["source"].index() : x["MSFT_texture_dds"].is_obj() ? x["MSFT_texture_dds"]["source"].index() : x["EXT_texture_webp"]["source"].index();
+        };
+        for (const auto& m : doc_["materials"].items()) {
+            const std::string mode = m["alphaMode"].str();
+            if (mode.empty() || mode == "OPAQUE")
+                continue;
+            for (const auto* t : {&m["pbrMetallicRoughness"]["baseColorTexture"], &m["extensions"]["KHR_materials_pbrSpecularGlossiness"]["diffuseTexture"]})
+                if (const long long im = t->is_obj() ? image_of((*t)["index"].index()) : -1; im >= 0 && size_t(im) < see_through.size())
+                    see_through[size_t(im)] = 1;
+        }
         auto picture = [&](long long im) -> int {
             if (im < 0 || size_t(im) >= images.size())
                 return -1;
@@ -480,8 +508,11 @@ private:
                     } else
                         d = side_file(uri, "texture file");
                 }
-                const auto rgba = image::decode(d.data(), d.size());
-                out_.pictures.push_back(image::Picture::from(rgba));
+                auto rgba = image::decode(d.data(), d.size());
+                if (!see_through[size_t(im)])
+                    for (size_t i = 3; i < rgba.px.size(); i += 4)
+                        rgba.px[i] = 255;
+                out_.add_picture(rgba);
                 pic_of_image[size_t(im)] = int(out_.pictures.size() - 1);
             } catch (const Error& e) {
                 out_.notes.push_back(label + " not used: " + e.what() + "; its material colour is used instead");
@@ -1017,7 +1048,7 @@ private:
         if (fresh) {
             try {
                 const auto d = file(p, "texture file");
-                out.pictures.push_back(image::Picture::from(image::decode(d.data(), d.size())));
+                out.add_picture(image::decode(d.data(), d.size()));
                 s.picture = int(out.pictures.size() - 1);
             } catch (const Error& e) {
                 s.why = e.what();

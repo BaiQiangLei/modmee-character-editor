@@ -213,6 +213,11 @@ std::string few(const std::vector<std::string>& v)
     for (size_t i = 0; i < v.size() && i < 3; ++i) s += (i ? ", " : "") + v[i];
     return v.size() > 3 ? s + " and " + std::to_string(v.size() - 3) + " more" : s;
 }
+// The look has a piece for this place, selected or not
+bool in_look(int kind)
+{
+    return std::any_of(st.rows.begin(), st.rows.end(), [&](const Row& r) { return r.put.h && r.kind == kind; });
+}
 bool free_to_dress()
 {
     return compatible() && indexed() && count() && !g_pe.on && !g_wear_cross && !g_cc.cmp && g_cc.open && g_cc.page == P_WD - 3 && !su_tryon_on() &&
@@ -231,12 +236,12 @@ void wear()
     for (const auto& [k, row] : rows) su_put(next, k, row);
     wd_drop_stand_in(next, g_wear, rows);
     // The launcher wrote down everything that is on: what the look does not have comes off. Not while a piece is missing,
-    // or the character stands there without it.
+    // or the character stands there without it, and never the place of a piece that is only not selected.
     int off = 0;
     if (st.complete && !st.missing)
         for (int pg : SU_OUTFIT_PAGES)
             for (int k : WD_PAGES[pg].kinds)
-                if (!rows.count(k) && wd_can_none(k) && (next.has(k) ? !next.kinds.at(k).empty() : !wd_worn_in(g_wd_seen, k).empty())) {
+                if (!in_look(k) && wd_can_none(k) && (next.has(k) ? !next.kinds.at(k).empty() : !wd_worn_in(g_wd_seen, k).empty())) {
                     su_put(next, k, {});
                     ++off;
                 }
@@ -305,7 +310,7 @@ void keep()
     if (st.complete && !st.missing)
         for (int pg : SU_OUTFIT_PAGES)
             for (int k : WD_PAGES[pg].kinds)
-                if (!o.has(k) && wd_can_none(k)) o.kinds[k];
+                if (!in_look(k) && wd_can_none(k)) o.kinds[k];
     const auto label = furrvi::shown(st.file.looks[size_t(st.look)].name, 40);
     const int id = su_outfit_write_new(o, st.body, label);
     if (!id) return;

@@ -1111,9 +1111,11 @@ bool wd_read_line(const char* line, WearSet& w)
             return x.h==0xa5cb7a04u || x.h==0xeae86823u;
         })) {
         auto& rows=was ? w.was : base ? w.base : w.kinds;
+        // Those editors read 64 pieces of a row (128 of wearbase): a full stack keeps its own, or every save of the
+        // profile fails its read-back.
         for (auto x:v) {
             if (!was && !base && wd_item_in(w.tattoo_off,x.h)) continue;
-            if (!wd_item_in(rows[38],x.h)) rows[38].push_back(x);
+            if (!wd_item_in(rows[38],x.h) && rows[38].size()<(base ? 128u : 64u)) rows[38].push_back(x);
         }
         return true;
     }

@@ -73,6 +73,9 @@ struct Work {
     std::vector<uint8_t> region;                     // per vertex after painting (0..7)
     std::vector<uint32_t> weld;                      // welded id per vertex
     uint32_t nweld = 0;
+    // garment_fit=0: the key of 0.42.0 for equal points. It was the same for some points far apart (the left sleeve's front and the
+    // right sleeve's back), which then counted as one.
+    bool weld_0420 = false;
     bool any_uv = false, skinned = false;
     size_t triangles() const { return idx.size() / 3; }
 };
@@ -85,10 +88,13 @@ inline void weld(Work& w)
     w.weld.resize(w.pos.size());
     w.nweld = 0;
     for (size_t v = 0; v < w.pos.size(); ++v) {
-        uint64_t key = 1469598103934665603ull;
+        uint64_t key = w.weld_0420 ? 1469598103934665603ull : 0;
         for (int k = 0; k < 3; ++k) {
             const int64_t q = int64_t(std::llround(double(w.pos[v][size_t(k)]) * 10000.0));
-            key = (key ^ uint64_t(q)) * 1099511628211ull;
+            if (w.weld_0420)
+                key = (key ^ uint64_t(q)) * 1099511628211ull;
+            else  // (21 bits each: 100 m to either side)
+                key = key << 21 | uint64_t(std::clamp<int64_t>(q + (1 << 20), 0, (1 << 21) - 1));
         }
         auto it = at.find(key);
         if (it == at.end())

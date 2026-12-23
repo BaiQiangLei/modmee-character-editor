@@ -109,6 +109,25 @@ struct Hold {
     }
 };
 
+// Looks at a garment that went on with its own picture (garment_studio.inc picture_look, GUESS garment_picture=1): 5, 10 and
+// 15 s after the put-on, while the game still loads its files and its picture. Nothing is put on again but once, from the
+// plain kit, when the piece is there at the third look and shows something else.
+struct Looks {
+    enum Step { Again, Shown, Gone, Unknown, Plain };
+    int n = 0;
+    // on: the played body still wears the piece. drawn: 1 its own picture, 0 another or nothing, -1 cannot be read
+    Step step(bool on, int drawn)
+    {
+        if (!on)
+            return Gone;
+        if (drawn > 0)
+            return Shown;
+        if (++n < 3)
+            return Again;
+        return drawn < 0 ? Unknown : Plain;
+    }
+};
+
 // The one look a few seconds after a put-on (a look only: nothing is put on again - the owner's no-polling rule).
 // worn: the pieces the played body wears now. Empty: the import is still on.
 inline std::string after_put(const std::vector<uint32_t>& worn, uint32_t item, const std::string& label, const std::string& lead)

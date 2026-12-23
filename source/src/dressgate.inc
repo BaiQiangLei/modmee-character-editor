@@ -520,6 +520,9 @@ uint32_t g_gt_waited = 0, g_gt_me_put = 0;  // re-dresses answered after a wait 
 uint32_t g_gt_miss_old = 0;                 // ... whose note of the game's outfit was not the newest any more (dropped)
 redress::Echo g_gt_echo;                   // what was handed over or put on in the last moments, per person (0.42.0)
 std::atomic<uint32_t> g_gt_echoes{0};      // the game's second calls for those, left alone
+std::atomic<uint32_t> g_gt_tops{0}, g_gt_other_tops{0};  // single pieces the game added on top: played one, other lead
+redress::Steps g_gt_steps;                 // the first step of a dress the game does in two (GUESS, 0.42.1, start_dress)
+uint32_t g_gt_steps_left = 0;              // second steps during a load that kept the game's outfit
 alignas(16) uint8_t g_gt_slots[8][16];
 uint32_t g_gt_slot = 0;
 struct GtRepeat {
@@ -543,6 +546,7 @@ struct GtCopy {
     int cur = -1, pend = -1;  // ours on it now; ours waiting for its files
     double pend_at = 0, seen = 0;
     uint32_t done = 0;
+    uint32_t from = 0;  // g_story_dresses when it came: how often the game dressed the played one since (log only)
 };
 std::vector<GtCopy> g_gt_copies;
 std::atomic<uintptr_t> g_gt_copy_missed{0};  // a copy the game dressed while the mod's tick ran (the gate could not answer)
@@ -591,6 +595,7 @@ GtCopy* gt_copy_of(uintptr_t ped, bool add)
     g_gt_copies.back().load = g_load_over_gen;
     g_gt_copies.back().ptr = ped;
     g_gt_copies.back().seen = g_now;
+    g_gt_copies.back().from = g_story_dresses.load();
     return &g_gt_copies.back();
 }
 CompanionChoice g_companion;
@@ -1940,6 +1945,9 @@ bool wheel_answer(GtRegs* r, uint32_t who, const std::vector<Item>& game, uint64
 void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
 {
     const uint32_t who = g_who_played;
+    // GUESS (0.42.1, ini start_dress=1; core/redress.hpp Steps): the second step of a dress that belongs to a load
+    // keeps what its first step got (#125: the game never dressed Jason again).
+    const bool load_step = g_gt_steps.in_load(r->rcx, look, uint32_t(r->r9) == 1, g_load_now, g_now) && g_cfg.start_dress;
     if (gt_who_of(r->rcx) != who)
         return;  // the ped is not (yet) the one the mod knows as played: a switch of character under way
     if (g_gt_cur>=0 && g_gt_pend<0 && gt_out_of_look(look)==g_gt_cur &&
@@ -2052,7 +2060,8 @@ void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
     o.who = who;
     uint64_t rec_token = 0;
     const int fits = gt_fits_raw(o.look, token, &rec_token);
-    if (fits == 1) {  // ours is in: handed over in place of the game's
+    const bool keep_step = load_step && !stripped && !exact;  // an outfit without a body is still repaired at once
+    if (fits == 1 && !keep_step) {  // ours is in: handed over in place of the game's
         gt_hand(r, o.look);
         g_gt_cur = hit;
         if (g_gt_pend == hit)
@@ -2078,7 +2087,10 @@ void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
     if (!stripped && story_ok(who,game)) {
         g_gt_cur=-1;
         ++g_gt_left;
-        gt_say("native clothing now for %s (%u pieces), selected body pending, cut=%d",name,n,g_game_cut);
+        if (keep_step)
+            ++g_gt_steps_left;
+        gt_say("native clothing now for %s (%u pieces), selected body pending, cut=%d%s",name,n,g_game_cut,
+               keep_step ? ", second step during a load (GUESS, start_dress=1)" : "");
         return;
     }
     if (exact) {  // (note 7i) no outfit of ours from before the close in between: the game's own goes on until the list is in
@@ -2099,7 +2111,7 @@ void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
             return;
         }
     }
-    if (g_gt_cur >= 0 && g_gt_cur != hit && g_gt_outs[static_cast<size_t>(g_gt_cur)].who == who &&
+    if (!keep_step && g_gt_cur >= 0 && g_gt_cur != hit && g_gt_outs[static_cast<size_t>(g_gt_cur)].who == who &&
         (stripped || gt_same_clothes(game,g_gt_outs[static_cast<size_t>(g_gt_cur)].want)) &&
         story_ok(who, g_gt_outs[static_cast<size_t>(g_gt_cur)].want) &&
         gt_fits_raw(g_gt_outs[static_cast<size_t>(g_gt_cur)].look, token, &rec_token) == 1) {
@@ -2833,6 +2845,8 @@ void gt_cb(GtRegs* r)
         if ((look[8] & 0xF) == 1) {
             if (ped == me || person)
                 g_gt_echo.clear(ped);
+            if (ped == me || other)
+                (ped == me ? g_gt_tops : g_gt_other_tops).fetch_add(1, std::memory_order_relaxed);
             return;  // one piece the game adds on top (a bag, armour, a parachute): left to it
         }
         if ((ped == me || person) && !g_gt_test && (g_gt_own.load() == 0 || (g_gt_own_target && !g_gt_own_peds.covers(ped)))) {
@@ -3515,13 +3529,14 @@ void gt_tick()
                     // waiting for its files) is its own; only the count starts over
                     const vise::NativeHandle g = entity_guid(cp.ptr);  // a person in a used slot of the pool: safe to ask, once
                     if (g.valid() && !(g.lo == cp.h.lo && g.hi == cp.h.hi) && exists(g) && !gt_copy_skip(cp.ptr)) {
-                        gt_say("a copy of %s (ped %p) is gone - the game's outfit was given ours %u times on it; the next copy of %s is in its place", name,
-                               reinterpret_cast<void*>(cp.ptr), cp.done, name);
+                        gt_say("a copy of %s (ped %p) is gone - the game's outfit was given ours %u times on it, the played one dressed %u times since it came; the next copy of %s is in its place",
+                               name, reinterpret_cast<void*>(cp.ptr), cp.done, g_story_dresses.load() - cp.from, name);
                         cp.await_catalog = false;
                         cp.shaped = false;
                         cp.pend = cp.cur = -1;
                         cp.h = g;
                         cp.done = 0;
+                        cp.from = g_story_dresses.load();
                         cp.seen = g_now;
                     } else
                         keep = false;
@@ -3534,8 +3549,8 @@ void gt_tick()
                     cp.h = g;
             }
             if (!keep) {
-                gt_say("a copy of %s (ped %p) is gone - the game's outfit was given ours %u times on it", name, reinterpret_cast<void*>(g_gt_copies[i].ptr),
-                       g_gt_copies[i].done);
+                gt_say("a copy of %s (ped %p) is gone - the game's outfit was given ours %u times on it, the played one dressed %u times since it came", name,
+                       reinterpret_cast<void*>(g_gt_copies[i].ptr), g_gt_copies[i].done, g_story_dresses.load() - g_gt_copies[i].from);
                 g_gt_copies.erase(g_gt_copies.begin() + static_cast<long>(i));
                 continue;
             }
@@ -3767,8 +3782,9 @@ void gt_tick()
         const uint32_t now[5] = {g_gt_done, g_gt_left, g_gt_failed, g_gt_busy.load(), g_gt_faults.load()};
         if (memcmp(now, last, sizeof now)) {
             memcpy(last, now, sizeof now);
-            logf("dress gate: so far %u outfits of the game's given the look, %u left as they were, %u could not be made, %u while the mod's tick ran (%u more waited for it, %u put right from the tick, %u of their notes not the newest), %u faults; %u of the mod's own seen; %u second calls for what was just put on; %u calls in all",
-                 now[0], now[1], now[2], now[3], g_gt_waited, g_gt_me_put, g_gt_miss_old, now[4], g_gt_own_seen.load(), g_gt_echoes.load(), g_gt_calls.load());
+            logf("dress gate: so far %u outfits of the game's given the look, %u left as they were, %u could not be made, %u while the mod's tick ran (%u more waited for it, %u put right from the tick, %u of their notes not the newest), %u faults; %u of the mod's own seen; %u second calls for what was just put on; %u calls in all; %u second steps during a load left to the game; single pieces on top: %u on the played one, %u on the other",
+                 now[0], now[1], now[2], now[3], g_gt_waited, g_gt_me_put, g_gt_miss_old, now[4], g_gt_own_seen.load(), g_gt_echoes.load(), g_gt_calls.load(),
+                 g_gt_steps_left, g_gt_tops.load(), g_gt_other_tops.load());
         }
     }
 }

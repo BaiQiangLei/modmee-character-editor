@@ -25,7 +25,7 @@ def function(text, start):
 
 fixture = (root / 'tests/story_visibility.cpp').read_text().split('int main()')[0]
 # 0.41.2 (core/redress.hpp): the whole look's re-dress rule and the gate's own_target switch. Older trees have neither.
-redress = ('#include "core/redress.hpp"\nstd::atomic<bool> g_gt_own_target{true};\n'
+redress = ('#include "core/redress.hpp"\nbool g_leave_front=false;\nnamespace iris_live::pool { bool g_front=true; }\nstd::atomic<bool> g_gt_own_target{true};\n'
            if (src / 'core/redress.hpp').exists() else '')
 state = section(fixture, 'struct { bool enabled=', 'struct BodySwap')
 fixture = fixture.replace(state, r"""

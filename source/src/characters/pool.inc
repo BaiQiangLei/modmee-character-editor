@@ -12,27 +12,14 @@ std::string pathStorage32;const char* kPath=nullptr;
 uint32_t kSize=0, kCrc=0;
 // Sorted by private key: CHECK, AVA, CHECK_RES, AVA_RES, GRID
 uint64_t keys[5]{};
-constexpr uintptr_t RVA_LOAD = 0x3bdd340, RVA_FIND = 0x4f66ac0, RVA_LOCK = 0x4b40, RVA_UNLOCK = 0x4d9dab0,
+constexpr uintptr_t RVA_LOAD = 0x3bdd340, RVA_LOCK = 0x4b40, RVA_UNLOCK = 0x4d9dab0,
                     RVA_CHANGE_LOCK = 0x98cc238, RVA_DEVICE = 0x9c3e068, RVA_DSTORAGE = 0x78f5e80,
                     RVA_COUNT = 0x929cf18, RVA_RECORDS = 0x929cf20, RVA_MERGED = 0x929df18, RVA_CHANGED = 0x98cc2a5;
 int state = 0;          // 0 not tried, 1 mounted and all 5 keys resolve, -1 refused/failed (never retried this core)
 bool owns(uint64_t k) { for (auto x : keys) if (x == k) return true; return false; }
 bool ready() { return state == 1; }
-bool abi() {
-    auto check = [](uintptr_t off, std::initializer_list<uint8_t> sig) {
-        unsigned char b[32]{};
-        return sig.size() <= sizeof b && safe_read(g_base + off, b, sig.size()) && !memcmp(b, sig.begin(), sig.size());
-    };
-    return check(RVA_LOAD, {0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x81,0xec,0x88}) &&
-           check(RVA_FIND, {0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x55,0x53,0x80,0x3d,0x45,0x74}) &&
-           // 0x1ACD760 = lock(0x98CC238); 0x1ACD7A0(name); ... : the pool-change lock we take, same order
-           check(0x1acd760, {0x56,0x53,0x48,0x83,0xec,0x28,0x48,0x89,0xce,0x48,0x8d,0x0d,0xc8,0xea,0xdf,0x07}) &&
-           site_ok(S_LOCK_ENTER) &&  // the game's, or the runner's own lock in its place
-           check(RVA_UNLOCK, {0x48,0x8b,0x01,0xff,0x49,0x10,0x75,0x2a}) &&
-           check(0x3bdd4a0, {0x48,0x8b,0x1d,0xc1,0x0b,0x06,0x06}) &&     // mov rbx,[game+0x9C3E068] (the global device)
-           check(0x4f66acc, {0x80,0x3d,0x45,0x74,0x33,0x04,0x00}) &&     // cmp byte [game+0x929DF18],0
-           check(0x3bdd36a, {0x8b,0x05,0x90,0xfb,0x6b,0x05});            // the loader's own rwlock game+0x929CF00
-}
+// One check and one find for this pool, the eye colours' and a garment picture's: iris_live.inc, namespace pool.
+bool abi() { return iris_live::pool::abi(); }
 bool file_ok(std::string& why) {
     if(!kPath||index32>=8)return false;std::ifstream receipt(path32/L"pack"/L"verified.txt");
     std::ifstream asked(path32/L"asked.txt");
@@ -53,11 +40,7 @@ bool file_ok(std::string& why) {
     if (~crc != kCrc) { why = "pool file checksum differs"; return false; }
     return true;
 }
-uintptr_t seh_find(uint64_t k, bool& fault) {
-    using Fn = uintptr_t (*)(uint64_t);
-    __try { return reinterpret_cast<Fn>(g_base + RVA_FIND)(k); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { fault = true; return 0; }
-}
+uintptr_t seh_find(uint64_t k, bool& fault) { return iris_live::pool::seh_find(k, fault); }
 int seh_load(const char* p) {       // 1 ok, 0 refused by the engine, -1 fault
     using Fn = uint8_t (*)(const char*);
     __try { return reinterpret_cast<Fn>(g_base + RVA_LOAD)(p) ? 1 : 0; }
@@ -72,11 +55,37 @@ void status() {
     logf("POOL: state %d resolved %d/5 count %u merged %u changed %u", state, r, val<uint32_t>(g_base + RVA_COUNT, 0),
          unsigned(val<uint8_t>(g_base + RVA_MERGED, 0)), unsigned(val<uint8_t>(g_base + RVA_CHANGED, 0)));
 }
+// An imported character is a module of its own that reads no settings. lookup_front turns a guess off (iris_live.inc kept_find), so it
+// has to count here too: from the editor's modmee.ini, two folders above the slot, read as load_cfg reads it. Not readable: as 0.
+bool front_wanted() {
+    std::ifstream f(path32.parent_path().parent_path()/L"modmee.ini");
+    bool on = bool(f);
+    for (std::string line; std::getline(f, line);) {
+        const auto eq = line.find('=');
+        if (eq == std::string::npos || trim(line.substr(0, eq)) != "lookup_front") continue;
+        const std::string v = trim(line.substr(eq + 1));
+        on = v == "1" || v == "true" || v == "on" || v == "yes";
+    }
+    return on;
+}
 bool mount() {
     if (state) { status(); return state == 1; }
     std::string why;
     state = -1;
-    if (!abi()) { logf("POOL: refused - unsupported game build (signature check)"); return false; }
+    // F5 sends the player to this log (the slot's own modmee.log), so the plain words stand here
+    const auto refused = [](const char* where) {
+        logf("POOL: refused - other code in the game's %s at %s", where, iris_live::probe_line().c_str());
+        logf("%s", iris_live::probe_advice("Imported characters").c_str());
+        return false;
+    };
+    iris_live::pool::g_front = front_wanted();
+    if (!abi()) return refused("pool loader");
+    // The import compares the game's search for models (+257fe90) as well, but only later, with its files loaded. A mod that hooks the
+    // texture find can have hooked that search too (ExtendedShops 1.2 does): then no, here and before anything is loaded, as 0.42.0.
+    if (iris_live::pool::kept_find() &&
+        !iris_live::pool::sig(0x257fe90, {0x48, 0x89, 0xd0, 0x89, 0xca, 0x4c, 0x89, 0xc1, 0x49, 0x89, 0xc0, 0xe9, 0x00, 0x00}))
+        return refused("search for models");
+    iris_live::note_front();
     if (!file_ok(why)) { logf("POOL: refused - %s (%s)", why.c_str(), kPath); return false; }
     const uintptr_t dev = ptr(g_base + RVA_DEVICE, 0);
     const uint32_t n0 = val<uint32_t>(g_base + RVA_COUNT, 0);

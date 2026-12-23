@@ -80,6 +80,13 @@ def mgf(path):
     return dict(sex=sex, kind=kind, posed=bool(flags & 1), real=bool(flags & 2), v=v, idx=idx, regions=regions, adjust=adj, nbv=nbv, nbt=nbt)
 
 
+def middle(m):
+    """the middle of the cloth by its area (points lie closer together where the fit needed more of them)"""
+    t = m['v']['pos'].astype(float)[m['idx']]
+    area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+    return (t.mean(1) * area[:, None]).sum(0) / area.sum()
+
+
 def plan_text(source, sha256, size, sex=2, kind='top', parts=(0, 1, 2), colours=8, size_=1.0, offset=(0, 0, 0), turn=(0, 0, 0), label='Test shirt',
               regions=None):
     t = ['Modmee garment plan 1', 'source ' + str(source), 'source_sha256 ' + sha256, 'source_size %d' % size, 'sex %d' % sex, 'kind ' + kind,
@@ -281,16 +288,27 @@ def main():
         fit(ja, size_=1.2, offset=(0, 0, 0.05), turn=(15, 0, 0))
         adj = mgf(ja / 'fit.mgf')
         b0, b1 = base['v']['pos'], adj['v']['pos']
-        assert b1[:, 2].mean() > b0[:, 2].mean() + 0.03 and np.ptp(b1[:, 2]) > np.ptp(b0[:, 2]) * 1.12 and abs(adj['adjust'][7] - 15) < 1e-3
+        assert middle(adj)[2] > middle(base)[2] + 0.05 and np.ptp(b1[:, 2]) > np.ptp(b0[:, 2]) * 1.12 and abs(adj['adjust'][7] - 15) < 1e-3
         print('PASS size, position and turn reach the fitted garment')
-        # unrigged OBJ in centimetres: fitted by size, sleeves lowered
+        # unrigged OBJ in centimetres: fitted by size, sleeves laid onto the arms
         jo2 = jobs / 'obj-fit'
         jo2.mkdir()
         fit(jo2, source=fx / 'shirt.obj', sha256=sha(fx / 'shirt.obj'), size=(fx / 'shirt.obj').stat().st_size)
         to = (jo2 / 'fit.txt').read_text()
         mo = mgf(jo2 / 'fit.mgf')
-        assert not mo['posed'] and 'centimetres' in to and 'sleeve lowered' in to and np.ptp(mo['v']['pos'][:, 2]) < 1.0, to
-        print('PASS unrigged OBJ in centimetres fitted by size; held-out sleeves lowered onto the arms')
+        assert not mo['posed'] and 'centimetres' in to and 'sleeves laid on the arms' in to and np.ptp(mo['v']['pos'][:, 2]) < 1.0, to
+        print('PASS unrigged OBJ in centimetres fitted by size; held-out sleeves laid onto the arms')
+        # modmee.ini garment_fit=0: the same file the way 0.42.0 placed it
+        jo3 = jobs / 'obj-fit-0420'
+        jo3.mkdir()
+        (plugins / 'modmee.ini').write_text('garment_fit=0\n')
+        try:
+            fit(jo3, source=fx / 'shirt.obj', sha256=sha(fx / 'shirt.obj'), size=(fx / 'shirt.obj').stat().st_size)
+        finally:
+            (plugins / 'modmee.ini').unlink()
+        to = (jo3 / 'fit.txt').read_text()
+        assert 'sleeve lowered' in to and 'laid on the arms' not in to and 'lifted over the skin' not in to and (jo3 / 'fit.mgf').read_bytes() != (jo2 / 'fit.mgf').read_bytes(), to
+        print('PASS garment_fit=0 in modmee.ini: the sleeves are only lowered, nothing is lifted over the skin')
         jj2 = jobs / 'jpeg-fit'
         jj2.mkdir()
         fit(jj2, source=fx / 'shorts-jpeg.glb', sha256=sha(fx / 'shorts-jpeg.glb'), size=(fx / 'shorts-jpeg.glb').stat().st_size, kind='bottom')

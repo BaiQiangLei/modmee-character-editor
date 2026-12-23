@@ -361,12 +361,15 @@ bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
         wd_write_both(f, su_wear_for_file());
         fprintf(f,"%s\n",modmee::Document::trailer);
         const bool ok = fflush(f)==0 && !ferror(f);
-        if (fclose(f)!=0 || !ok) return false;
+        // A failed save removes its own stage (a saved character's is made exclusively, so never another's). Left
+        // behind, 16 of them refused that place for good, also once the disk had room again.
+        auto drop = [&] { std::error_code gone; std::filesystem::remove(tmp, gone); return false; };
+        if (fclose(f)!=0 || !ok) return drop();
         modmee::Document staged;
-        if (!staged.read(_wfopen(tmp.c_str(), L"rb"), WD_N)) return false;
+        if (!staged.read(_wfopen(tmp.c_str(), L"rb"), WD_N)) return drop();
         if (!MoveFileExW(tmp.c_str(),file.c_str(),(replace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH)) {
             if (!slot) cc_pending_files[file]=std::move(staged);
-            return false;
+            return drop();
         }
         cc_pending_files.erase(file);
         return true;

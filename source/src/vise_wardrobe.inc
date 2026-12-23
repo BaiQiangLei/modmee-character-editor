@@ -880,6 +880,7 @@ void vw_tick()  // local_garment.inc ai_tick
     }
 }
 void vw_shutdown() { vw::shutdown(); }  // import_ui.inc iu_shutdown
+bool vw_on() { return vw::g_set.on; }   // garment_studio.inc: the switch, whether or not it runs in this session
 // garment_studio.inc gs_rows: on the Custom clothing page, above the saved garments
 void vw_rows(CcView& v)
 {

@@ -151,7 +151,9 @@ uintptr_t find(const Cat& c, uint32_t h, uint16_t* ref = nullptr, bool* bad = nu
 }
 }  // namespace cat
 
-// ---- engine: one pool file of ours through the engine's own loader (as characters/pool.inc; 1.0.2.1)
+// ---- engine: one pool file of ours through the engine's own loader (1.0.2.1). abi() and seh_find() also serve the pools of
+// imported characters (characters/pool.inc) and of a garment's own picture (garment_picture.inc).
+std::string probe_line();
 namespace pool {
 constexpr uintptr_t RVA_LOAD = 0x3bdd340, RVA_FIND = 0x4f66ac0, RVA_CHANGE_LOCK = 0x98cc238, RVA_DEVICE = 0x9c3e068,
                     RVA_DSTORAGE = 0x78f5e80, RVA_COUNT = 0x929cf18, RVA_RECORDS = 0x929cf20;
@@ -164,20 +166,53 @@ bool sig(uintptr_t off, std::initializer_list<uint8_t> want)
     unsigned char b[32]{};
     return want.size() <= sizeof b && safe_read(IRIS_AT(off), b, want.size()) && !memcmp(b, want.begin(), want.size());
 }
+uintptr_t kept_find();
 bool abi()
 {
     return sig(RVA_LOAD, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0x88}) &&
-           sig(RVA_FIND, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x80, 0x3d, 0x45, 0x74}) &&
+           (sig(RVA_FIND, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x80, 0x3d, 0x45, 0x74}) ||
+            kept_find()) &&  // the game's, or another mod's jump that keeps the game's
+           // 0x1ACD760 = lock(0x98CC238); 0x1ACD7A0(name); ... : the pool-change lock we take, same order
            sig(0x1acd760, {0x56, 0x53, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xce, 0x48, 0x8d, 0x0d, 0xc8, 0xea, 0xdf, 0x07}) &&
            (probe_site = cat::RVA_LOCK_FN, site_ok(S_LOCK_ENTER)) &&  // the game's, or the runner's own lock in its place
            sig(cat::RVA_UNLOCK_FN, {0x48, 0x8b, 0x01, 0xff, 0x49, 0x10, 0x75, 0x2a}) &&
-           sig(0x3bdd4a0, {0x48, 0x8b, 0x1d, 0xc1, 0x0b, 0x06, 0x06}) &&
-           sig(0x4f66acc, {0x80, 0x3d, 0x45, 0x74, 0x33, 0x04, 0x00}) &&
-           sig(0x3bdd36a, {0x8b, 0x05, 0x90, 0xfb, 0x6b, 0x05});
+           sig(0x3bdd4a0, {0x48, 0x8b, 0x1d, 0xc1, 0x0b, 0x06, 0x06}) &&  // mov rbx,[game+0x9C3E068] (the global device)
+           sig(0x4f66acc, {0x80, 0x3d, 0x45, 0x74, 0x33, 0x04, 0x00}) &&  // cmp byte [game+0x929DF18],0
+           sig(0x3bdd36a, {0x8b, 0x05, 0x90, 0xfb, 0x6b, 0x05});          // the loader's own rwlock game+0x929CF00
+}
+// Another mod can stand in front of the game's find (0.42.1, #124: ExtendedShops.asi, for one picture of its own in the shops).
+// The hook library most mods use (MinHook) writes a jump over the first five bytes and keeps the game's code in a block of its
+// own near the game:
+//   the find   e9 <distance to block + 20>, then the game's own bytes from the sixth on
+//   the block  41 57 41 56 41 55, ff 25 0 <the find + 6>    the first three instructions and the way back into the game's code
+//   + 20       ff 25 0 <the other mod's function>
+// The other mod calls the block whenever it wants the game's answer. Modmee does the same, so its own searches never reach the
+// other mod's function. (The game's functions, also the few Modmee calls, go through the hook as they do all the time.) The game
+// runs through that block for every texture and the block lies in one page, so all of it is code.
+// Returns the block, or 0 for every other form: those are refused as before. lookup_front=0 (modmee.ini): refused, as 0.42.0.
+bool g_front = true;  // load_cfg
+uintptr_t kept_find()
+{
+    static constexpr uint8_t own[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x80, 0x3d, 0x45, 0x74},
+                             far_jump[6] = {0xff, 0x25, 0, 0, 0, 0};
+    const uintptr_t find = IRIS_AT(RVA_FIND);
+    uint8_t now[16]{}, block[34]{};
+    if (!g_front || !safe_read(find, now, sizeof now) || now[0] != 0xe9 || memcmp(now + 5, own + 5, sizeof now - 5))
+        return 0;
+    int32_t distance = 0;
+    memcpy(&distance, now + 1, sizeof distance);
+    const uintptr_t at = find + 5 + static_cast<int64_t>(distance) - 20;
+    if (at >> 12 != (at + sizeof block - 1) >> 12 || !safe_read(at, block, sizeof block) || memcmp(block, own, 6) ||
+        memcmp(block + 6, far_jump, sizeof far_jump) || memcmp(block + 20, far_jump, sizeof far_jump))
+        return 0;
+    uintptr_t back = 0;
+    memcpy(&back, block + 12, sizeof back);
+    return back == find + 6 ? at : 0;
 }
 uintptr_t seh_find(uint64_t k, bool& fault)
 {
-    auto f = reinterpret_cast<uintptr_t (*)(uint64_t)>(IRIS_AT(RVA_FIND));
+    const uintptr_t kept = kept_find();  // asked each time: another mod can put its jump there, or take it away, while the game runs
+    auto f = reinterpret_cast<uintptr_t (*)(uint64_t)>(kept ? kept : IRIS_AT(RVA_FIND));
     __try {
         return f(k);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -206,7 +241,7 @@ bool resolves(uint64_t key)
 int mount(const std::string& path, uint64_t key, std::string& why)
 {
     if (!abi()) {
-        why = "pool loader code differs from 1.0.2.1";
+        why = "other code in the game's pool loader at " + probe_line();
         return 0;
     }
     uintptr_t dev = 0;
@@ -274,22 +309,28 @@ int mount(const std::string& path, uint64_t key, std::string& why)
 }
 }  // namespace pool
 
-// What stands where a layout check stopped (pool::probe_site), for the log: its bytes and, when they jump away, the file
-// the jump ends in. #104's log named the place only, so nobody could tell whose code was there.
+// What stands where a layout check stopped (pool::probe_site): its bytes and, when they jump away, the file the jump ends in.
+// #104's log named the place only, so nobody could tell whose code was there; #124's line in F5 sent the player to the game's
+// version and to the renderer, while another mod stood there.
 std::string utf8(const std::filesystem::path& p);
-std::string probe_text()
+struct Probe {
+    bool read = false, jump = false;
+    std::string bytes, file;  // file: "" = the jump ends in memory of no file
+};
+Probe probe()
 {
+    Probe r;
     uint8_t b[17]{}, relay[14]{};
     const uintptr_t at = IRIS_AT(pool::probe_site);
     if (!safe_read(at, b, sizeof b))
-        return "not readable";
-    std::string s;
+        return r;
+    r.read = true;
     for (const uint8_t c : b) {
         char t[4];
         snprintf(t, sizeof t, "%02x ", unsigned(c));
-        s += t;
+        r.bytes += t;
     }
-    s.pop_back();
+    r.bytes.pop_back();
     static constexpr uint8_t far_jump[] = {0xff, 0x25, 0, 0, 0, 0};  // jmp [rip+0], the address right behind it
     uintptr_t to = 0;
     if (b[0] == 0xe9) {
@@ -301,14 +342,51 @@ std::string probe_text()
     } else if (!memcmp(b, far_jump, sizeof far_jump))
         memcpy(&to, b + 6, sizeof to);
     if (!to)
-        return s;
+        return r;
+    r.jump = true;
     HMODULE m = nullptr;
     wchar_t w[1024]{};
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            reinterpret_cast<LPCWSTR>(to), &m) ||
-        !m || !GetModuleFileNameW(m, w, DWORD(std::size(w) - 1)))
-        return s + ", a jump to memory of no file";
-    return s + ", a jump into " + utf8(std::filesystem::path(w).filename());
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(to), &m) &&
+        m && GetModuleFileNameW(m, w, DWORD(std::size(w) - 1)))
+        r.file = utf8(std::filesystem::path(w).filename());
+    return r;
+}
+std::string probe_text()  // for the log
+{
+    const Probe p = probe();
+    if (!p.read)
+        return "not readable";
+    return p.bytes + (!p.jump ? "" : p.file.empty() ? ", a jump to memory of no file" : ", a jump into " + p.file);
+}
+std::string probe_line()  // the same with its place
+{
+    char at[24];
+    snprintf(at, sizeof at, "+%llx", (unsigned long long)pool::probe_site);
+    return at + (" (" + probe_text() + ")");
+}
+std::string probe_advice(const std::string& what)  // for the player: what is off, whose change it is, what to do
+{
+    const Probe p = probe();
+    const std::string off = what + " are off: ", unknown = " has changed this part of the game in a way Modmee does not know. ";
+    if (p.file.empty())
+        return off + "the runner or another mod" + unknown + "Start once without other mods: that shows which one it is. modmee.log names the place.";
+    std::string end = p.file.size() > 4 ? p.file.substr(p.file.size() - 4) : "";
+    for (char& c : end)
+        c = c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+    if (end == ".exe")
+        return off + "the runner (" + p.file + ")" + unknown + "Update Modmee and the runner. modmee.log names the place.";
+    return off + p.file + unknown + "Start the game without " + p.file + " to use them.";
+}
+// Said once per start, when Modmee first goes past another mod's jump (pool::kept_find): which mod it is.
+void note_front()
+{
+    static bool said = false;
+    if (said || !pool::kept_find())
+        return;
+    said = true;
+    pool::probe_site = pool::RVA_FIND;
+    logf("IRIS: another mod's jump stands in front of the game's texture find at %s - Modmee calls the game's own code behind it", probe_line().c_str());
 }
 
 // Streaming and full-resolution texture bindings.

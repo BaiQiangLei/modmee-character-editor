@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKS = ("core", "file_contracts", "runtime", "runner_lock", "pose_chain", "mesh_delivery", "face_refresh", "face_cost", "fault_pages", "tick_guard", "face_hosts", "renderer_call", "iris_renderer", "known_setup", "browser_lifecycle", "iris_any", "barber_swaps",
           "gameplay_idle", "camera_release", "phone_cam", "tick_timing", "live_editor", "lead_scan", "wardrobe_slices", "rebuild", "wheel", "dress_echo", "sleep_turns", "salon_picks", "npc_scene", "npc_load", "near_person", "failed_pick", "jason_wardrobe", "bed_body", "world_copy", "persistence", "profile_safe", "settings_file", "garment", "preview_trace", "appearance_session", "import_switch", "jason_retry", "jason_timeline", "lucia_style", "tryon", "surprise",
           "palettes", "isolation", "editor_pose", "clothcolour", "face_copy", "copy_modes", "bodysteal", "bodyback", "body_tabs", "sliders", "panel_pointer",
-          "garment_studio", "garment_reader", "garment_finished", "character_intake", "finished_model")
+          "garment_studio", "garment_reader", "garment_finished", "garment_name", "garment_pose", "garment_picture", "character_intake", "finished_model")
 
 
 def run(name):

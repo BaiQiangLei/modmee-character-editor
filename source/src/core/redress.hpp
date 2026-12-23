@@ -30,6 +30,7 @@
 // modmee.ini gives back 0.41.1's behaviour.
 //
 // 4. Echo (0.42.0): the game's second call for an outfit the mod has just put on, see the class below.
+// 5. Steps (GUESS, 0.42.1, ini start_dress=1): a dress the game does in two steps while it loads, see the class below.
 // ------------------------------------------------------------------------------------------------
 #pragma once
 #include <algorithm>
@@ -277,6 +278,48 @@ private:
     };
     std::atomic_flag busy_ = ATOMIC_FLAG_INIT;
     Row rows_[N];
+};
+
+// ------------------------------------------------------------------------------------------------
+// 5. Steps (GUESS, 0.42.1, ini start_dress=1). Report #125, a player's log of 0.41.2: after both of two game starts the
+//    game never dressed Jason again. The gym locker then changed only Lucia, and Jason did not take over what Lucia put
+//    on at the item wheel. "Repair Jason body", a put-on of the mod's own, ended it.
+//
+//    The game puts some outfits on in two steps (Jason's, in every log so far): it calls its dress routine, and 10 to
+//    150 ms later once more, marked as forced and with the same 12 bytes. Only that second call puts the outfit on. In
+//    both starts the mod's outfit was still loading at the first step, which was left to the game, and in by the second,
+//    which got the mod's. In four other starts of that player both steps were left to the game: Jason stayed dressable.
+//
+//    Certain, from the game's own code: the first step lists the person as a user of its outfit, and the second takes
+//    them off the list of the outfit it is given. Given another one, the first outfit keeps them on its list.
+//    Not known: why that ends the dressing of Jason. The same swap in free play did no harm in the logs of eight
+//    players. So the rule is kept to where it did: while the game loads (loading screen, black screen or a fade to
+//    black) the second step keeps what the first one got, and the mod's outfit follows from its tick, the way it does
+//    whenever its files are late.
+//
+//    Used under the gate's lock only.
+class Steps {
+public:
+    static constexpr double window = 1.0;  // the longest time between two steps in the logs is 0.15 s
+    // A call of the game's for the played character. second: it is marked as forced. loading: the game loads now.
+    // True: the second step of a dress that belongs to a load.
+    bool in_load(uintptr_t ped, const uint8_t* look12, bool second, bool loading, double now)
+    {
+        if (second)
+            return loading || (loading_ && ped && ped == ped_ && now - at_ < window && at_ - now < window &&
+                               !std::memcmp(look_, look12, sizeof look_));
+        ped_ = ped;
+        at_ = now;
+        loading_ = loading;
+        std::memcpy(look_, look12, sizeof look_);
+        return false;
+    }
+
+private:
+    uintptr_t ped_ = 0;
+    double at_ = 0;
+    bool loading_ = false;
+    uint8_t look_[12] = {};
 };
 
 }  // namespace redress

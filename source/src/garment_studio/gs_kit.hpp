@@ -8,6 +8,9 @@
 //  - joaat_at in manifest.txt, which the host route checks (additem_host_joaat=1).
 // Every written file is read back and compared before the kit is reported.
 #pragma once
+#include "gs_material.hpp"
+#include "gs_picnote.hpp"
+#include "gs_pool.hpp"
 #include "gs_reference.hpp"
 #include <unordered_set>
 
@@ -89,15 +92,6 @@ inline std::vector<uint32_t> table(const Fitted& f, const std::vector<uint32_t>&
     std::vector<uint32_t> t;
     for (size_t i = 0; i < order.size() && t.size() < n; ++i)
         t.push_back(order[i].second);
-    // every vertex must keep most of its weight in the table
-    for (size_t v = 0; v < f.pos.size(); ++v) {
-        float kept = 0;
-        for (int k = 0; k < 4; ++k)
-            if (std::find(t.begin(), t.end(), f.joint[v][size_t(k)]) != t.end())
-                kept += f.weight[v][size_t(k)];
-        if (kept < 0.25f)
-            fail(std::to_string(n) + " joints cannot carry this garment");
-    }
     std::vector<uint32_t> p = pad;
     std::sort(p.begin(), p.end());
     for (uint32_t j : p) {
@@ -113,8 +107,49 @@ inline std::vector<uint32_t> table(const Fitted& f, const std::vector<uint32_t>&
         fail("internal: joint table");
     return t;
 }
+// A garment over arms, trunk and legs follows more joints than the table has room for. Each one left out is replaced by the joint of
+// the table that moves the same cloth and turns with the same limb: small muscle joints hand over to the large one beside them, but
+// the front of the shoulder never to the upper arm.
+inline std::map<uint32_t, uint32_t> stand_ins(const Fitted& f, const std::vector<uint32_t>& t)
+{
+    const auto listed = [&](uint32_t j) { return std::binary_search(t.begin(), t.end(), j); };
+    std::map<uint32_t, std::map<uint32_t, double>> beside;
+    for (size_t v = 0; v < f.pos.size(); ++v)
+        for (size_t a = 0; a < 4; ++a)
+            if (f.weight[v][a] > 0 && !listed(f.joint[v][a])) {
+                auto& b = beside[f.joint[v][a]];
+                for (size_t k = 0; k < 4; ++k)
+                    if (k != a && f.weight[v][k] > 0)
+                        b[f.joint[v][k]] += double(f.weight[v][a]) * f.weight[v][k];
+            }
+    const auto together = [](uint32_t a, uint32_t b) {
+        const body::LimbPart x = body::limb_part(a), y = body::limb_part(b);
+        return x.limb == y.limb && x.lower == y.lower;
+    };
+    std::map<uint32_t, uint32_t> out;
+    for (const bool any : {false, true})
+        for (bool more = true; more;) {  // (a second and third step: through one that is left out itself)
+            more = false;
+            auto now = out;
+            for (const auto& [j, b] : beside) {
+                if (out.count(j))
+                    continue;
+                double best = 0;
+                for (const auto& [k, x] : b) {
+                    const auto via = out.find(k);
+                    if (!(x > best) || !(listed(k) || via != out.end()))
+                        continue;
+                    const uint32_t to = listed(k) ? k : via->second;
+                    if (any || together(j, to))
+                        best = x, now[j] = to, more = true;
+                }
+            }
+            out = now;
+        }
+    return out;
+}
 // weights to 255 by the largest remainder, strongest first, joints as table positions (autokit.skinning rows)
-inline Lanes lanes(const Fitted& f, const std::vector<uint32_t>& t, const std::vector<uint32_t>& ids)
+inline Lanes lanes(const Fitted& f, const std::vector<uint32_t>& t, const std::map<uint32_t, uint32_t>& instead, const std::vector<uint32_t>& ids)
 {
     Lanes L;
     L.ids.resize(ids.size()), L.weights.resize(ids.size());
@@ -127,9 +162,18 @@ inline Lanes lanes(const Fitted& f, const std::vector<uint32_t>& t, const std::v
             if (x <= 0)
                 continue;
             auto it = std::lower_bound(t.begin(), t.end(), j);
-            if (it == t.end() || *it != j)
-                continue;  // (a joint left out of the table: its share goes to the others)
-            w.push_back({x, uint32_t(it - t.begin())});
+            if (it == t.end() || *it != j) {
+                const auto other = instead.find(j);
+                if (other == instead.end())
+                    continue;  // (nothing beside it: its share goes to the others)
+                it = std::lower_bound(t.begin(), t.end(), other->second);
+            }
+            const uint32_t at = uint32_t(it - t.begin());
+            const auto same = std::find_if(w.begin(), w.end(), [&](auto& q) { return q.second == at; });
+            if (same != w.end())
+                same->first += x;
+            else
+                w.push_back({x, at});
         }
         if (w.empty())
             w.push_back({1.f, uint32_t(std::lower_bound(t.begin(), t.end(), joaat("SKEL_Pelvis")) - t.begin()) % uint32_t(t.size())});
@@ -216,8 +260,9 @@ struct Frames {
     std::vector<V3> N;
     std::vector<uint32_t> tangent;
 };
-// angle-weighted normals, rare folded corners split off, tangents from the mapped UVs (cleanvest.frames)
-inline Frames frames(const std::vector<V3>& P, const std::vector<uint32_t>& F, const std::vector<V2>& uv)
+// angle-weighted normals, rare folded corners split off, tangents from the mapped UVs (cleanvest.frames). `weld`: points
+// that lie on each other (a border of the picture or of a colour) share their light, or every such border shows as a crease.
+inline Frames frames(const std::vector<V3>& P, const std::vector<uint32_t>& F, const std::vector<V2>& uv, const std::vector<uint32_t>& weld = {})
 {
     Frames r;
     const size_t nt = F.size() / 3, nv = P.size();
@@ -229,6 +274,22 @@ inline Frames frames(const std::vector<V3>& P, const std::vector<uint32_t>& F, c
             const V3 a = unit(sub(p[(i + 1) % 3], p[i])), b = unit(sub(p[(i + 2) % 3], p[i]));
             const float ang = std::acos(std::clamp(dot(a, b), -1.f, 1.f));
             N[F[t * 3 + size_t(i)]] = add(N[F[t * 3 + size_t(i)]], mul(fn[t], ang));
+        }
+    }
+    if (weld.size() == nv) {
+        std::vector<uint32_t> order(nv);
+        std::iota(order.begin(), order.end(), 0u);
+        std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return weld[a] < weld[b]; });
+        const std::vector<V3> own = N;
+        for (size_t i = 0, e = 0; i < nv; i = e) {
+            while (e < nv && weld[order[e]] == weld[order[i]])
+                ++e;
+            if (e - i < 2 || e - i > 64)
+                continue;
+            for (size_t a = i; a < e; ++a)
+                for (size_t b = i; b < e; ++b)  // (not where the cloth folds: a hem, the two sides of a lining)
+                    if (a != b && dot(own[order[a]], own[order[b]]) > 0.5f * len(own[order[a]]) * len(own[order[b]]))
+                        N[order[a]] = add(N[order[a]], own[order[b]]);
         }
     }
     for (auto& n : N)
@@ -432,9 +493,21 @@ struct Result {
     std::vector<std::string> notes;
 };
 
+// What the point streams of the carrier's material hold when it shows a picture of ours (0.42.0's imported characters).
+inline const uint8_t* plain_stream(int slot)
+{
+    static const std::map<int, std::array<uint8_t, 4>> K = {{1, {0x5b, 0x5b, 0x10, 0xff}}, {4, {0x63, 0x16, 0x5f, 0x16}}, {12, {0x10, 0x10, 0x10, 0xc8}},
+                                                            {13, {0x7e, 0, 0, 0}},          {15, {0xa7, 0x1d, 0xb6, 0x16}}};
+    const auto it = K.find(slot);
+    return it == K.end() ? nullptr : it->second.data();
+}
+
 // Build the kit for a fitted garment into dest/additem-<name> (a new folder).
+// picture: the garment's own picture, which f.uv lies in. The material then names it and the file lies in the kit. Without
+// one the garment shows one spot of a picture that is not its own (as 0.42.0: the game draws the picture its wardrobe entry
+// names, which comes from the piece of the game the import copies), and the region codes for Garment RGB are written.
 inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uint32_t>& body_palette, const std::string& name, const std::string& label,
-                    const fs::path& dest, const Job& job)
+                    const fs::path& dest, const Job& job, const pool::File* picture = nullptr)
 {
     if (!refs.has_carrier())
         fail("the garment carrier files are missing (game reference data)");
@@ -484,17 +557,23 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
     }
     const zdd::Geometry ref = car[0].geometry(0);
     auto [sample, mapped] = swatch(ref, f.uv);
+    if (picture) {
+        mapped = f.uv;
+        for (const V2& u : mapped)
+            if (!(u[0] > -4 && u[0] < 4 && u[1] > -4 && u[1] < 4))
+                fail("the garment's picture is laid out too far out");
+    }
     job.step(30, "normals and tangents");
-    Frames fr = frames(quant, f.idx, mapped);
+    Frames fr = frames(quant, f.idx, mapped, f.weld);
     if (fr.ids.size() > 65535 || fr.tri.size() > 65535)
         fail("the garment has too many points after splitting its corners: choose fewer meshes");
-    const Lanes L = lanes(f, T, fr.ids);
+    const Lanes L = lanes(f, T, stand_ins(f, T), fr.ids);
     std::vector<V3> pos(fr.ids.size());
     std::vector<uint64_t> posq(fr.ids.size());
     for (size_t i = 0; i < fr.ids.size(); ++i)
         pos[i] = quant[fr.ids[i]], posq[i] = qword[fr.ids[i]];
     neighbours_together(fr.tri, pos);
-    const bool regions = f.colours.size() > 1;
+    const bool regions = f.colours.size() > 1 && !picture;
     // each carrier file, each of its meshes
     std::vector<std::pair<std::vector<uint8_t>, size_t>> decoded(3);
     for (int li = 0; li < 3; ++li) {
@@ -530,6 +609,9 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
                         fail("the carrier's tangents are of an unexpected format");
                     for (size_t i = 0; i < n; ++i)
                         push<uint32_t>(a, fr.tangent[i]);
+                } else if (picture && plain_stream(slot) && zdd::fmt_size(fmt) == 4) {
+                    for (size_t i = 0; i < n; ++i)
+                        a.insert(a.end(), plain_stream(slot), plain_stream(slot) + 4);
                 } else if (slot == 3 && fmt == 0x28) {
                     for (size_t i = 0; i < n; ++i)
                         for (int k = 0; k < 2; ++k)
@@ -553,6 +635,8 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
                             a[a.size() - 3] = uint8_t(4 * f.region[fr.ids[i]] + 2);
                     }
                 }
+                if (picture && ((slot == 3 && fmt != 0x28) || (plain_stream(slot) && zdd::fmt_size(fmt) != 4)))
+                    fail("the carrier's points have no room for a picture");
                 rows[slot] = std::move(a);
             }
             zdd::Drawable::Change c;
@@ -563,6 +647,8 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
             d.changes[gi] = std::move(c);
         }
         decoded[size_t(li)] = d.write();
+        if (picture)
+            material::own_picture(decoded[size_t(li)].first, decoded[size_t(li)].second, picture->keys[picture->own]);
     }
     // the files: each donor part gets the three levels under its own name
     job.step(88, "writing the kit");
@@ -606,6 +692,10 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
         plan += m;
     plan += "end\n";
     manifest += "\n}\n";
+    if (picture) {
+        write_file_atomic(R.dir / picnote::PICTURE_NAME, picture->bytes);
+        write_text_atomic(R.dir / picnote::NOTE_NAME, picnote::text(picnote::of(picture->bytes, picture->keys, picture->own)));
+    }
     write_text_atomic(R.dir / "additem.txt", plan);
     write_text_atomic(R.dir / "manifest.txt", manifest);
     R.manifest_sha256 = sha256_hex(manifest);
@@ -621,6 +711,8 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
             if (file.size() != 16 + v + p || zdd::rsc8_header(v, p) != std::vector<uint8_t>(file.begin(), file.begin() + 16))
                 fail("kit check: a file header is wrong");
             zdd::Drawable back(std::vector<uint8_t>(file.begin() + 16, file.end()), v, stem);
+            if (picture && material::picture_of(std::vector<uint8_t>(file.begin() + 16, file.begin() + 16 + long(v)), v) != picture->keys[picture->own])
+                fail("kit check: the material does not name the garment's picture");
             if (back.geos.size() != (li == 1 ? 2u : 1u))
                 fail("kit check: the levels of detail changed");
             for (const auto& pal : back.palettes())
@@ -666,8 +758,20 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
                     if (sum != 255 || (*j0)[i * 4] >= T.size())
                         fail("kit check: a weight row is wrong");
                 }
+                if (picture)
+                    for (size_t i = 0; i < pos.size(); ++i)
+                        for (size_t k = 0; k < 2; ++k)
+                            if (std::fabs(G.uv0[i][k] - f.uv[fr.ids[i]][k]) > 1.f / 8192)
+                                fail("kit check: the picture's layout changed");
             }
         }
+    }
+    if (picture) {
+        const auto kept = read_file(R.dir / picnote::PICTURE_NAME, pool::MOST, "picture file");
+        const auto note = picnote::parse(read_text(R.dir / picnote::NOTE_NAME, 4096));
+        if (!picnote::wrong(note, kept).empty() || note.key() != picture->keys[picture->own])
+            fail("kit check: the picture file is wrong");
+        (void)pool::read(kept);
     }
     R.notes.push_back(std::to_string(pos.size()) + " points, " + std::to_string(fr.tri.size()) + " triangles, " + std::to_string(T.size()) + " joints, " +
                       std::to_string(f.colours.size()) + " regions");

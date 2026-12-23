@@ -157,7 +157,8 @@ inline std::string slot_title(const std::string& custom, int n)
 inline std::string export_title(const std::string& custom, bool jason, int n, const std::string& label)
 {
     if (!custom.empty()) return display_name(custom);
-    return clean_text(std::string(jason ? "Jason" : "Lucia") + " " + std::to_string(n) + (label.empty() ? "" : " - " + label),80);
+    // the card's label names a copied face, in whatever script that name is written (the same check as a saved name)
+    return display_name(std::string(jason ? "Jason" : "Lucia") + " " + std::to_string(n) + (label.empty() ? "" : " - " + label));
 }
 // a key word (a person's model name, a slider's key): letters, digits and _ only
 inline bool is_key(const std::string& s)
@@ -189,7 +190,8 @@ inline std::string hex64(unsigned long long m)
 inline bool copyface_line(const std::string& bare, const std::string& val, std::string& out)
 {
     if (bare == "copyfacename") {
-        const std::string t = clean_text(val, 80);
+        // the donor's name, as the editor shows it: a saved character's name can be UTF-8 (Ctrl+V naming, the card's name)
+        const std::string t = display_name(val, 80);
         if (t.empty()) return false;
         out = "copyfacename " + t;
         return true;

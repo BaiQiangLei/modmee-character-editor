@@ -2,9 +2,12 @@
 // Modmee Garment Studio: the steps the hidden converter runs for F5 (inspect, fit, save, build, reference).
 // Inputs and outputs are files in one job folder; the picked garment is read in place and checked by its SHA-256.
 #pragma once
+#include "gs_atlas.hpp"
+#include "gs_cover.hpp"
 #include "gs_finished.hpp"
 #include "gs_library.hpp"
 #include "gs_preview.hpp"
+#include "gs_size.hpp"
 
 namespace mgs::pipe {
 
@@ -135,8 +138,11 @@ inline std::string inspect(const fs::path& source, const Job& job, src::Source* 
     if (!garments)
         std::fill(man.begin(), man.end(), 0);  // every mesh looked like a body: let the player choose
     std::set<body::Key> joints;
+    std::vector<std::string> bones;
     for (const auto& b : s.bones)
-        if (auto j = fit::joint(b.name))
+        bones.push_back(b.name);
+    for (const auto& j : fit::joints_of(bones))
+        if (j)
             joints.insert(*j);
     const bool trunk = fit::trunk_of([&] {
                            body::Joints j;
@@ -237,6 +243,7 @@ inline Inspected parse_inspect(const std::string& t)
 struct FitOut {
     Fitted f;
     std::string summary;
+    std::vector<uint8_t> picture;  // the garment's own picture as the game stores one, without the player's colours (empty: none)
 };
 inline body::Body body_for(const fs::path& plugins, const fs::path& extra, int sex, std::vector<std::string>& notes, std::vector<uint32_t>* palette = nullptr)
 {
@@ -260,7 +267,9 @@ inline body::Body body_for(const fs::path& plugins, const fs::path& extra, int s
     return b;
 }
 
-inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job)
+// as_0420: place it the way 0.42.0 did (modmee.ini garment_fit=0, and the way out when the new one fails): sleeves are only
+// lowered, never laid onto the arms, and skin that shows through is left alone. Its colours are the same in both.
+inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, bool as_0420 = false)
 {
     FitOut out;
     std::vector<std::string> notes;
@@ -274,10 +283,12 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job)
             fail("a chosen mesh is not in the file any more: choose the file again");
     job.step(20, "reading the body");
     body::Body b = body_for(plugins, plan.reference, plan.sex, notes);
+    b.as_0420 = as_0420;
     body::Grid grid;
     grid.build(b);
     // the working mesh in the clothing space, still in the file's units
     Work w;
+    w.weld_0420 = as_0420;
     colour::Input in;
     in.pictures = &s.pictures;
     bool tinted = false;
@@ -312,8 +323,29 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job)
     job.step(30, "reading the colours");
     colour::refine(w, in, job);
     colour::sample(w, in);
+    std::string painted;
+    {
+        job.step(36, "painting its picture");
+        in.large = &s.large;
+        const std::string plain = "the game shows it in one plain colour, its picture could not be made: ";
+        try {
+            Work with = w;
+            const auto im = atlas::bake(with, in, job, painted);
+            if (im.empty())
+                notes.push_back(plain + painted);
+            else {
+                out.picture = pool::write(bc1::levels(im, job), job).bytes;
+                w = std::move(with);
+            }
+        } catch (const Cancelled&) {
+            throw;
+        } catch (const std::exception& e) {
+            notes.push_back(plain + reason(e));
+        }
+    }
     job.step(45, plan.finished ? "checking where it sits" : "fitting to the body");
     fit::Placement pl;
+    bool worn = false;  // a hat or glasses that sit on the head already
     if (plan.finished) {
         const auto at = finished::place(w, s, b, grid, plan.kind);
         for (auto& p : w.pos)
@@ -322,12 +354,45 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job)
     } else {
         pl = fit::pose(w, s, b);
         if (!pl.posed) {
-            const auto box_notes = fit::by_box(w, plan.kind, b);
-            pl.notes.insert(pl.notes.end(), box_notes.notes.begin(), box_notes.notes.end());
-            fit::limbs_by_place(w, plan.kind, b);
+            if (!as_0420 && size::stand_up(w, plan.kind))
+                pl.notes.push_back("set upright: it lies on its back in the file");
+            const auto boxed = fit::by_box(w, plan.kind, b);
+            pl.notes.insert(pl.notes.end(), boxed.notes.begin(), boxed.notes.end());
+            pl.resized = boxed.resized;
+            if (as_0420) {
+                if (plan.kind == Kind::Top || plan.kind == Kind::Full || plan.kind == Kind::Vest)
+                    for (int side : {1, 2})
+                        if (const std::string said = fit::lower_sleeve(w, b, side); !said.empty())
+                            pl.notes.push_back(said);
+                fit::limbs_by_place(w, plan.kind, b);
+            } else {
+                if (plan.kind == Kind::Bottom)
+                    if (const float k = size::waistband(w, b, boxed.resized); k != 1)
+                        pl.notes.push_back("sized by its waist (" + fmt("%+.0f", double(k * 100 - 100)) + "%)");
+                if (plan.kind == Kind::Shoes)
+                    if (const std::string said = size::shoes(w, b); !said.empty())
+                        pl.notes.push_back(said);
+                fit::on_limbs(w, plan.kind, b, job, pl);
+            }
         } else if (mgs::rigid(plan.kind))
             fit::limbs_by_place(w, plan.kind, b);
+        if (!as_0420 && mgs::rigid(plan.kind)) {
+            std::string names = lower(plan.label);
+            for (const auto& p : s.parts)
+                names += " " + lower(p.name);
+            const bool helmet = names.find("helmet") != std::string::npos || names.find("mask") != std::string::npos;
+            const auto seat = plan.kind == Kind::Hat ? size::hat(w, b, pl.resized, helmet) : size::glasses(w, b, pl.resized);
+            worn = seat.on;
+            if (seat.on && std::fabs(seat.grown - 1) > 0.005f)
+                pl.notes.push_back("sized by the head (" + fmt("%+.0f", double(seat.grown * 100 - 100)) + "%)");
+        }
     }
+    // a place that is no number would break every step below (the caller then takes the way of 0.42.0)
+    auto placed = [&] {
+        if (!std::all_of(w.pos.begin(), w.pos.end(), finite))
+            fail("no place on the body was found for it");
+    };
+    placed();
     notes.insert(notes.end(), pl.notes.begin(), pl.notes.end());
     out.f.centre = box_of(w.pos.begin(), w.pos.end()).centre();
     fit::adjust(w.pos, w.nrm, plan.adjust);
@@ -335,7 +400,19 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job)
     const auto paint = colour::paint(w, size_t(plan.colours), job);
     weld(w);
     job.step(65, plan.finished ? "measuring the distance to the body" : "keeping clear of the body");
-    const auto clear = plan.finished ? finished::clearance(w, grid) : fit::push_out(w, grid, plan.kind, job);
+    std::vector<char> under;
+    if (!plan.finished && !as_0420) {
+        const auto lifted = cover::over_skin(w, b, plan.kind, job);
+        if (lifted.bare)
+            notes.push_back("lifted over the skin where it showed through (up to " + fmt("%.0f", double(lifted.most * 1000)) + " mm)" +
+                            (lifted.left ? ", " + std::to_string(lifted.left) + " places still open" : ""));
+        const float aside = cover::off_head(w, b, plan.kind);
+        if (aside > 0.004f)
+            notes.push_back("cloth beside the head moved out by up to " + fmt("%.0f", double(aside * 1000)) + " mm");
+        under = cover::covered(w, grid);
+    }
+    const auto clear = plan.finished ? finished::clearance(w, grid) : fit::push_out(w, grid, plan.kind, job, under, worn);
+    placed();
     if (!plan.finished)
         normals(w);
     job.step(78, "binding to the body's joints");
@@ -360,6 +437,14 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job)
         normals(w);
         notes.push_back("made lighter: " + std::to_string(before) + " -> " + std::to_string(w.triangles()) + " triangles");
     }
+    if (w.pos.size() > MGF_MAX_VERTICES) {
+        fit::same_points(w, skin, true);
+        if (w.pos.size() > MGF_MAX_VERTICES && !out.picture.empty()) {  // (the borders of the picture made them)
+            fit::same_points(w, skin, false);
+            out.picture.clear();
+            notes.push_back("the game shows it in one plain colour, its picture could not be made: too many points");
+        }
+    }
     if (w.pos.size() > MGF_MAX_VERTICES || w.triangles() > MGF_MAX_TRIANGLES)
         fail("the garment is too large for one piece: choose fewer meshes");
     // the result
@@ -375,6 +460,7 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job)
     // a light body for the preview: every third ring is enough for a silhouette
     {
         Work bw;
+        bw.weld_0420 = as_0420;
         bw.pos = b.pos;
         bw.nrm = b.nrm;
         for (const auto& t : b.tris)
@@ -404,6 +490,8 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job)
     }
     t += "clearance " + std::to_string(clear.pushed) + " " + std::to_string(clear.inside_after) + " " + fmt("%.1f", double(clear.min_gap * 1000)) + " " +
          fmt("%.1f", double(clear.max_push * 1000)) + "\n";
+    if (!out.picture.empty())
+        t += "picture " + sha256_hex(out.picture) + " " + std::to_string(out.picture.size()) + " " + label_text(painted, 160) + "\n";
     if (clear.inside_after)
         notes.push_back(std::to_string(clear.inside_after) + " points stay inside the body: adjust the fit");
     if (clear.max_push > 0.06f)
@@ -421,6 +509,11 @@ inline std::string write_fit(const FitOut& r, const fs::path& job_dir)
 {
     const auto mgf = mgf_write(r.f);
     write_file_atomic(job_dir / "fit.mgf", mgf);
+    if (r.picture.empty()) {
+        std::error_code ec;
+        fs::remove(job_dir / picnote::PICTURE_NAME, ec);  // (the one of an earlier fit in this folder)
+    } else
+        write_file_atomic(job_dir / picnote::PICTURE_NAME, r.picture);
     const std::string sha = sha256_hex(mgf);
     write_text_atomic(job_dir / "fit.txt", r.summary + "mgf_sha256 " + sha + "\nend\n");
     preview::Image im;
@@ -432,9 +525,16 @@ inline std::string write_fit(const FitOut& r, const fs::path& job_dir)
 // a kit name from the fit: short, stable for the same fit
 inline std::string kit_name(const std::string& fit_sha) { return "gs" + fit_sha.substr(0, 8); }
 
-// the kit for a fitted garment, if the reference files are there; else nullopt and why
-inline std::optional<kit::Result> build_kit(const Fitted& f, const std::string& fit_sha, const Plan& plan, const fs::path& plugins, const fs::path& dest,
-                                            const Job& job, std::string& why)
+// The kits for a fitted garment, if the reference files are there; else nullopt and why.
+// `from`: the folder with the garment's own picture beside the fit. With one there are two kits: the one that shows the
+// picture, and the plain one of 0.42.0, which the game's side falls back to. A picture that cannot be used never fails the
+// save: the plain kit is made and `why_plain` says what was wrong.
+struct Kits {
+    kit::Result plain;
+    std::optional<kit::Result> picture;
+};
+inline std::optional<Kits> build_kits(const Fitted& f, const std::string& fit_sha, const Plan& plan, const fs::path& plugins, const fs::path& from,
+                                      const fs::path& dest, const Job& job, std::string& why, std::string& why_plain)
 {
     const ref::Set refs = ref::load(plugins, plan.reference, plan.sex);
     if (!refs.has_carrier()) {
@@ -446,7 +546,43 @@ inline std::optional<kit::Result> build_kit(const Fitted& f, const std::string& 
     std::vector<std::string> notes;
     std::vector<uint32_t> palette;
     (void)body_for(plugins, plan.reference, plan.sex, notes, &palette);
-    return kit::build(f, refs, palette, kit_name(fit_sha), plan.label.empty() ? "Garment" : plan.label, dest, job);
+    const std::string label = plan.label.empty() ? "Garment" : plan.label;
+    auto half = [&](int from_pct) {  // (two kits: one bar)
+        Job j = job;
+        if (job.progress)
+            j.progress = [&job, from_pct](int pct, const std::string& text) { job.progress(from_pct + pct * 45 / 100, text); };
+        return j;
+    };
+    Kits k;
+    k.plain = kit::build(f, refs, palette, kit_name(fit_sha), label, dest, half(5));
+    std::error_code ec;
+    const fs::path file = from / picnote::PICTURE_NAME;
+    if (!fs::is_regular_file(file, ec)) {
+        why_plain = "it was fitted without a picture of its own";
+        return k;
+    }
+    std::string name;
+    try {
+        job.step(50, "colouring its picture");
+        pool::File p;
+        p.bytes = read_file(file, pool::MOST, "picture file");
+        auto levels = pool::read(p.bytes);
+        if (auto im = bc1::decode(levels[0], bc1::SIDE); atlas::recolour(im, f))
+            p = pool::write(bc1::levels(im, job), job);
+        else {
+            const auto head = pool::head(p.bytes);
+            p.keys = head.keys, p.own = head.own;
+        }
+        name = "gp" + sha256_hex(fit_sha + " " + hex64(p.keys[p.own])).substr(0, 8);
+        k.picture = kit::build(f, refs, palette, name, label, dest, half(50), &p);
+    } catch (const Cancelled&) {
+        throw;
+    } catch (const std::exception& e) {
+        why_plain = reason(e);
+    }
+    if (!k.picture && !name.empty())
+        fs::remove_all(dest / ("additem-" + name), ec);
+    return k;
 }
 
 }  // namespace mgs::pipe

@@ -455,6 +455,7 @@ public:
                 run = Run::None;
                 pending_wear_.clear();  // (a Wear waiting for this kit is not put on by a later build)
                 page = back_;
+                exact = exact || (fitted && page == Page::Adjust && fit_is_of_plan());
             }
             break;
         case KindChip:
@@ -686,7 +687,7 @@ public:
                 note_bad = true;
                 auto_ref_ = false;
                 if (was == Run::Fit && fitted)
-                    page = Page::Adjust;
+                    page = Page::Adjust, exact = exact || fit_is_of_plan();
             }
             h_.changed();
             return;
@@ -967,6 +968,30 @@ private:
             fail("no garment is open: pick its file again");
         write_text_atomic(job_ / "plan.txt", plan.text());
     }
+    // Edit opens a saved garment in a new job folder: its fit, its picture and its preview go along, because Save takes
+    // them from there. (Up to 0.42.0 they stayed behind: a new colour could only be saved after a slider had moved, and
+    // not at all once the original file was gone.)
+    void take_along(const fs::path& from)
+    {
+        std::error_code ec;
+        for (const char* name : {"fit.mgf", "preview.png", picnote::PICTURE_NAME})
+            if (fs::is_regular_file(from / name, ec))
+                write_file_atomic(job_ / name, read_file(from / name, 64 << 20, "saved garment"));
+        const std::string line = "shape_key " + plan.shape_key() + "\n";
+        std::string t = fs::is_regular_file(from / "fit.txt", ec) ? read_text(from / "fit.txt", 1 << 20) : std::string();
+        if (t.find(line) == std::string::npos)  // (a saved plan and its fit belong together: lib::save)
+            t = line + t;
+        write_text_atomic(job_ / "fit.txt", t);
+    }
+    // does the last finished fit in the job folder belong to the plan as it stands? (after a fit that failed or was cancelled)
+    bool fit_is_of_plan() const
+    {
+        try {
+            return !job_.empty() && read_text(job_ / "fit.txt", 1 << 20).find("shape_key " + plan.shape_key() + "\n") != std::string::npos;
+        } catch (const Error&) {
+            return false;
+        }
+    }
     void start_fit(bool show = true)
     {
         write_plan();
@@ -1166,9 +1191,16 @@ private:
                 inspected = {};
                 new_job();
                 write_text_atomic(job_ / "source.txt", u8(plan.source) + "\n");
+                take_along(e.dir);
                 std::error_code ec;
-                if (!fs::is_regular_file(plan.source, ec))
+                const bool source = fs::is_regular_file(plan.source, ec);
+                if (!source)
                     note = "The original file was moved: you can recolour and save, not refit.";
+                else if (!fs::is_regular_file(job_ / picnote::PICTURE_NAME, ec)) {
+                    // (saved before 0.42.1, or its picture could not be made then: the notes of the new fit say which)
+                    note = "This garment has no picture of its own yet, so it is fitted again now. Save as keeps the new fit, Back leaves the old one.";
+                    exact = false, dirty_ = true, last_change_ = h_.now() - 1;
+                }
                 editing_ = e.id;
                 ++preview_version;
                 page = Page::Adjust;

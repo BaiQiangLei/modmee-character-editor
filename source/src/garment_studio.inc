@@ -12,6 +12,8 @@
 // ------------------------------------------------------------------------------------------------
 #include "garment_studio/gs_ui.hpp"
 
+bool vw_on();  // vise_wardrobe.inc
+
 static bool browserCharacterHost(){
     return modmee::compat::models(g_host.get()) && g_host.has_natives() && g_host.has_capability("script_tick");
 }
@@ -320,6 +322,11 @@ struct Pending {
     int regions = 0;
     double at = 0;
     mgs::wear::Hold hold;  // 0.41.2: waits for a put-on asked before it (put_on_its_way)
+    // garment_picture=1: the same garment in the kit that shows its own picture, tried before `kit` (empty: there is none)
+    std::filesystem::path picture_kit;
+    uint32_t picture_item = 0;
+    uint32_t gave_up = 0;    // that piece when the game did not draw its picture: this one takes its place (ai::retire)
+    std::string one_colour;  // why it goes on in one colour, where the player can do something about it or saw it change
 };
 std::vector<Pending> g_pending;
 struct Worn {  // what we put on, for its region colours
@@ -332,12 +339,22 @@ struct Worn {  // what we put on, for its region colours
     double check = 0;   // 0.41.2: the one look whether the game kept it on (after_put)
     std::string label;
     int lead = 0;
+    std::string said;        // why the region colours did not go on, as last written to modmee.log
+    uint64_t picture = 0;    // its own picture, still to be seen on it (picture_look); 0: none, or seen
+    mgs::wear::Looks looks;
+    std::shared_ptr<Pending> plain;  // the garment in one colour, for when the game does not show the picture
 };
 std::vector<Worn> g_worn;
 std::unordered_set<uint32_t> g_wearing;  // items the played lead wears now (refreshed with the rows)
+std::unordered_set<uint32_t> g_not_drawn;  // pieces whose own picture the game did not draw (picture_look): their plain kit at once until the game ends
 double g_wearing_at = -100;
 
 uint32_t item_of(const mgs::lib::Entry& e) { return mgs::joaat("modmee_imp_" + e.kit_name + "_" + (e.sex == 2 ? "f" : "m")); }
+// the piece of its second kit, which shows the garment's own picture (garment_picture.inc); 0: saved without one
+uint32_t picture_item_of(const mgs::lib::Entry& e)
+{
+    return e.has_picture() ? mgs::joaat("modmee_imp_" + e.picture_kit + "_" + (e.sex == 2 ? "f" : "m")) : 0;
+}
 
 // ---------------------------------------------------------------- the host
 // A known folder of the player's (Downloads, Documents, Desktop). In panel_test (MODMEE_SHARING_TEST) impex.inc's mock
@@ -464,7 +481,10 @@ struct GameHost : mgs::ui::Host {
     bool start(const std::vector<std::string>& args, std::string& why) override { return gstudio::start(args, why); }
     void cancel() override { gstudio::cancel(); }
     int poll(int& pct, std::string& step, std::string& answer) override { return gstudio::poll(pct, step, answer); }
-    bool worn(const mgs::lib::Entry& e) override { return e.has_kit() && g_wearing.count(item_of(e)); }
+    bool worn(const mgs::lib::Entry& e) override
+    {
+        return e.has_kit() && (g_wearing.count(item_of(e)) || (e.has_picture() && g_wearing.count(picture_item_of(e))));
+    }
     bool equip(const mgs::lib::Entry& e, std::string& why) override
     {
         if (!e.has_kit()) {
@@ -486,16 +506,32 @@ struct GameHost : mgs::ui::Host {
                 p.colours[r] = uint32_t(f.colours[r][0]) << 16 | uint32_t(f.colours[r][1]) << 8 | f.colours[r][2];
         } catch (const mgs::Error&) {
         }
+        // Its own colours: the second kit. (The game's own wardrobe list, game_wardrobe=1, knows the plain pieces and puts
+        // those back on after a load, so with it on they are what F5 wears too, as in 0.42.0.)
+        const char* no_picture = nullptr;
+        if (!g_cfg.garment_picture)
+            no_picture = "garment_picture=0";
+        else if (vw_on())
+            no_picture = "game_wardrobe=1 lists the plain piece";
+        else if (!e.has_picture())
+            p.one_colour = no_picture = "it was saved without its picture (Edit it and save it again)";
+        else if (const auto pic = e.dir / ("additem-" + e.picture_kit); !std::filesystem::is_regular_file(pic / L"additem.txt", ec))
+            p.one_colour = no_picture = "the kit with its picture is missing (Edit it and save it again)";
+        else if (g_not_drawn.count(picture_item_of(e)))
+            p.one_colour = no_picture = "the game did not draw its own colours before";
+        else
+            p.picture_kit = pic, p.picture_item = picture_item_of(e);
         g_pending.erase(std::remove_if(g_pending.begin(), g_pending.end(), [&](const Pending& q) { return q.item == p.item; }), g_pending.end());
         g_pending.push_back(p);
-        logf("garment studio: '%s' (%08x) waits for F5 to close", e.label.c_str(), p.item);
+        logf("garment studio: '%s' (%08x) waits for F5 to close%s%s", e.label.c_str(), p.picture_item ? p.picture_item : p.item,
+             no_picture ? "; one plain colour: " : ", in its own colours", no_picture ? no_picture : "");
         return true;
     }
     bool take_off(const mgs::lib::Entry& e, std::string& why) override
     {
         Pending p;
-        p.id = e.id, p.item = item_of(e), p.lead = e.sex, p.identity = identity(), p.on = false, p.at = g_now;
-        if (!ai::added(p.item)) {
+        p.id = e.id, p.item = item_of(e), p.picture_item = picture_item_of(e), p.lead = e.sex, p.identity = identity(), p.on = false, p.at = g_now;
+        if (!ai::added(p.item) && !(p.picture_item && ai::added(p.picture_item))) {
             why = "it is not worn";
             return false;
         }
@@ -548,19 +584,29 @@ void world_note(const Pending& p, const std::string& text, bool bad)
     logf("garment studio: %s %s - %s", p.on ? "wear" : "take off", p.id.c_str(), text.c_str());
 }
 
-// the region colours on the worn piece (a private copy of its preset; Garment RGB's request and checks)
-bool apply_regions(Worn& w)
+// the region colours on the worn piece (a private copy of its preset; Garment RGB's request and checks). false: why says
+// what was in the way - until 0.42.0 most of these gave up without a word
+bool apply_regions(Worn& w, std::string& why)
 {
     namespace cr = clothing_rgb;  // (qualified: this file sees several busy() and profile())
     if (!w.regions || g_cc.open)
-        return false;
+        return why = w.regions ? "F5 is open" : "it has no colour regions", false;
     const uintptr_t ped = real_player_ptr();
-    if (!ped || !cr::profile() || cr::busy())
-        return false;
+    if (!ped)
+        return why = "no played body", false;
+    if (!cr::profile())
+        return why = "the colour code of this game version is not known", false;
+    if (cr::busy())
+        return why = "another colour is still going on", false;
     for (unsigned i = 0; i < 64; ++i) {
         cr::Snapshot s;
-        if (!cr::sampleAny(ped, i, s, g_cfg.garment_any | 1, nullptr) || s.g.item != w.item)
+        int stage = 0;
+        const bool readable = cr::sampleAny(ped, i, s, g_cfg.garment_any | 1, &stage);
+        if (s.g.item != w.item)
             continue;
+        if (!readable)
+            return why = std::string("the game gives it no colour block (slot ") + std::to_string(i) + ", " + cr::stageName(stage) +
+                         (stage == cr::stNotReady ? ": its material shows a picture and reads no colours)" : ")"), false;
         if (s.offset && s.offset == w.block)
             return true;  // ours is on
         std::array<uint32_t, 8> rgb = w.colours;
@@ -568,7 +614,7 @@ bool apply_regions(Worn& w)
             rgb[size_t(r)] = rgb[0];
         cr::Copy copy;
         if (!copy.prepareRegions(s, rgb, safe_read))
-            return false;
+            return why = "its colour preset cannot be copied", false;
         cr::Snapshot after;
         const auto result = cr::submitMaterial(cr::materialSession(), s, uintptr_t(copy.preset.data()), after);
         if (result == cr::MaterialResult::Applied) {
@@ -576,10 +622,47 @@ bool apply_regions(Worn& w)
             logf("garment studio: %d region colours on %08x (block %u)", w.regions, w.item, after.offset);
             return true;
         }
-        logf("garment studio: region colours on %08x not taken (%d)", w.item, int(result));
-        return false;
+        return why = "the game did not take them (" + std::to_string(int(result)) + ")", false;
     }
-    return false;
+    return why = "it is not among the worn pieces", false;
+}
+
+// garment_picture=1: does the piece show the garment's own picture? Looks only, at most three (gs_wear.hpp Looks). Where the
+// game shows something else, the same garment goes on once more from its plain kit, in one colour, as 0.42.0 wore it.
+void picture_look(Worn& w)
+{
+    const auto me = real_player_ped();
+    if (!me.valid())
+        return;
+    bool on = false;
+    for (const auto& i : capture(me))
+        on |= i.h == w.item;
+    std::string how;
+    const int drawn = on ? garment_picture::drawn(real_player_ptr(), w.item, w.picture, how) : -1;
+    const auto step = w.looks.step(on, drawn);
+    if (step == mgs::wear::Looks::Again) {
+        w.next = g_now + 5.0;
+        return;
+    }
+    garment_picture::seen_on();
+    if (step == mgs::wear::Looks::Shown)
+        logf("garment studio: %08x shows its own picture (%s; %s)", w.item, how.c_str(), garment_picture::state(w.picture).c_str());
+    else if (step == mgs::wear::Looks::Gone)
+        logf("garment studio: %08x is not worn any more - its picture was not looked at", w.item);
+    else if (step == mgs::wear::Looks::Unknown)
+        logf("garment studio: %08x is on, but whether it shows its own picture cannot be read (%s; %s)", w.item, how.c_str(),
+             garment_picture::state(w.picture).c_str());
+    else {
+        logf("garment studio: %08x does NOT show its own picture (%s; %s) - worn in one colour instead, as in 0.42.0", w.item, how.c_str(),
+             garment_picture::state(w.picture).c_str());
+        g_not_drawn.insert(w.item);
+        if (w.plain) {
+            w.plain->at = g_now;
+            g_pending.push_back(*w.plain);
+        }
+    }
+    w.picture = 0;
+    w.plain.reset();
 }
 
 // 0.41.2: a put-on still on its way to the played one, which a Wear waits for (gs_wear.hpp Hold); nullptr: none.
@@ -603,6 +686,19 @@ const char* put_on_its_way(uint32_t who, bool& guess)
            : who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage != Stage::Ready ? "her look is still being made ready"
            : orig_due_for(who)                                                 ? "the original outfit is still due"
                                                                                : nullptr;
+}
+
+// the piece in the game's list, put there when it is not in it yet; nullptr: ai::g_add_why may say why
+const ai::Added* listed(const std::filesystem::path& kit, uint32_t item)
+{
+    const ai::Added* a = ai::added(item);
+    if (!a || !a->in_cat) {
+        ai::g_add_why.clear();
+        ai::add(mgs::u8(kit), 0, false);
+        a = ai::added(item);
+    } else if (a->picture && !ai::picture_again(kit, *a))
+        return nullptr;
+    return a && a->in_cat ? a : nullptr;
 }
 
 void world_tick()
@@ -658,43 +754,61 @@ void world_tick()
                 logf("garment studio: %s waited %.1f s - what was on its way is through", p.id.c_str(), g_now - q.hold.since);
         }
         if (!p.on) {
-            if (const ai::Added* a = ai::added(p.item); a && a->in_cat)
-                ai::put(*a, false);
-            g_worn.erase(std::remove_if(g_worn.begin(), g_worn.end(), [&](const Worn& w) { return w.item == p.item; }), g_worn.end());
+            for (const uint32_t h : {p.item, p.picture_item})  // (whichever of its two pieces is worn)
+                if (const ai::Added* a = h ? ai::added(h) : nullptr; a && a->in_cat)
+                    ai::put(*a, false);
+            g_worn.erase(std::remove_if(g_worn.begin(), g_worn.end(), [&](const Worn& w) { return w.item == p.item || w.item == p.picture_item; }), g_worn.end());
             world_note(p, "Taken off.", false);
             continue;
         }
-        const ai::Added* a = ai::added(p.item);
-        if (!a || !a->in_cat) {
-            ai::g_add_why.clear();
-            ai::add(mgs::u8(p.kit), 0, false);
-            a = ai::added(p.item);
+        // its own picture first; where the game does not take that, the plain piece in one colour, as in 0.42.0
+        std::string one_colour = p.one_colour;
+        const ai::Added* a = p.picture_kit.empty() ? nullptr : listed(p.picture_kit, p.picture_item);
+        if (!p.picture_kit.empty() && !a) {
+            one_colour = ai::g_add_why.empty() ? "the game's list did not take it" : ai::g_add_why;
+            logf("garment studio: %s goes on in one colour, without its own picture - %s", p.id.c_str(), one_colour.c_str());
         }
-        if (!a || !a->in_cat) {
+        if (!a)
+            a = listed(p.kit, p.item);
+        if (!a) {
             world_note(p, "Not worn: " + (ai::g_add_why.empty() ? std::string("the game's list did not take it (see modmee.log)") : ai::g_add_why), true);
             continue;
         }
-        if (!ai::put(*a, true)) {
+        if (!ai::put(*a, true, p.gave_up)) {
             world_note(p, "Added, but the game did not put it on" + std::string(real_player_ped().valid() ? "" : " (no played body)") +
                               ". Try again from My imports.", true);
             continue;
         }
         Worn w;
-        w.item = p.item, w.colours = p.colours, w.regions = p.regions, w.next = g_now + 1.5;
+        w.item = a->kit, w.colours = p.colours, w.regions = p.regions, w.next = g_now + 1.5;
         w.check = g_now + 5.0, w.label = a->label, w.lead = p.lead;
-        g_worn.erase(std::remove_if(g_worn.begin(), g_worn.end(), [&](const Worn& x) { return x.item == w.item; }), g_worn.end());
+        if (a->picture) {  // (its colours are in the picture)
+            w.picture = a->picture, w.regions = 0, w.next = w.check;
+            w.plain = std::make_shared<Pending>(p);
+            w.plain->picture_kit.clear(), w.plain->picture_item = 0, w.plain->hold = {}, w.plain->gave_up = a->kit;
+            w.plain->one_colour = "the game did not draw its own colours";
+        }
+        if (p.gave_up)
+            ai::retire(p.gave_up, *a);
+        g_worn.erase(std::remove_if(g_worn.begin(), g_worn.end(), [&](const Worn& x) { return x.item == p.item || x.item == p.picture_item || x.item == w.item; }),
+                     g_worn.end());
         g_worn.push_back(w);
-        world_note(p, "Wearing '" + a->label + "' on " + name + ".", false);
-        logf("garment studio: %s worn as %08x", p.id.c_str(), p.item);
+        world_note(p, "Wearing '" + a->label + "' on " + name + (one_colour.empty() ? "." : ", in one colour: " + one_colour + "."), false);
+        logf("garment studio: %s worn as %08x%s", p.id.c_str(), w.item, w.picture ? " (its own picture)" : "");
     }
     // 0.41.2: this ran only while another change was waiting (the return above was "or nothing waits"), so the region
     // colours never went on after a Wear, and nothing looked whether the game kept the piece on.
     for (auto& w : g_worn) {
-        if (w.regions > 1 && !w.block && w.tries < 6 && g_now >= w.next) {
+        if (w.regions && !w.block && w.tries < 6 && g_now >= w.next) {
             w.next = g_now + 2.0;
             ++w.tries;
-            apply_regions(w);
+            if (std::string why; !apply_regions(w, why) && why != w.said) {
+                w.said = why;
+                logf("garment studio: the colours of %08x did not go on (try %d of 6) - %s", w.item, w.tries, why.c_str());
+            }
         }
+        if (w.picture && g_now >= w.next)
+            picture_look(w);
         if (w.check > 0 && g_now >= w.check) {  // one look, nothing put on again
             const double after = g_now - w.check + 5.0;  // (later than 5 s when F5 was open again by then)
             w.check = 0;
@@ -705,9 +819,9 @@ void world_tick()
             for (const auto& i : capture(me))
                 now.push_back(i.h);
             const std::string lost = mgs::wear::after_put(now, w.item, w.label, w.lead == 2 ? "Lucia" : "Jason");
-            if (lost.empty()) {
+            if (lost.empty())
                 logf("garment studio: %08x still on %.0f s after the put-on (%zu pieces worn)", w.item, after, now.size());
-            } else {
+            else {
                 g_notes.add(lost, true);
                 logf("garment studio: %08x NOT on %.0f s after the put-on - the game or a Modmee re-dress took it off (%zu pieces worn)", w.item, after,
                      now.size());
@@ -889,7 +1003,7 @@ void gs_models_page(CcView& v){
 }
 bool gs_model_search(int action){return action==gstudio::browser::Search;}
 bool gs_models_open(){return gstudio::browser::b.open;}
-void gs_shutdown() { gstudio::stop(true); gstudio::browser::shutdown(); }  // joins the F5 slot-picture worker before unload
+void gs_shutdown() { garment_picture::seen_on(); gstudio::stop(true); gstudio::browser::shutdown(); }  // joins the F5 slot-picture worker before unload
 
 // wear_ui.inc: the Clothes page. Closed: one button above the wardrobe. Open: its pages instead of the wardrobe.
 bool gs_rows(CcView& v, int page)

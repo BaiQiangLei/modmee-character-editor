@@ -407,6 +407,49 @@ struct Args {
 
 #include "helper_furrvi.inc"  // characters already on the game's skeleton (FurrVI Studio, VicePeds)
 
+// modmee.ini as it stands ("" without one)
+std::string mod_ini(const fs::path& plugins)
+{
+    std::error_code ec;
+    try {
+        if (fs::is_regular_file(plugins / "modmee.ini", ec))
+            return read_text(plugins / "modmee.ini", 1 << 20);
+    } catch (const Error&) {
+        log_line("modmee.ini not read");
+    }
+    return {};
+}
+// a switch of modmee.ini, read as Modmee itself reads it (plugin.cpp load_cfg); not in the file: `otherwise`
+bool ini_on(const fs::path& plugins, const char* key, bool otherwise)
+{
+    const std::string v = ref::ini_value(mod_ini(plugins), key);
+    return v.empty() ? otherwise : v == "1" || v == "true" || v == "on" || v == "yes";
+}
+// Fit a garment. modmee.ini garment_fit=0 places it the way 0.42.0 did; so does a fit that fails the new way, with a note.
+pipe::FitOut fit_it(const Plan& plan, const fs::path& plugins, const Job& job)
+{
+    if (!ini_on(plugins, "garment_fit", true))
+        return pipe::fit(plan, plugins, job, true);
+    std::string why;
+    try {
+        return pipe::fit(plan, plugins, job);
+    } catch (const Cancelled&) {
+        throw;
+    } catch (const std::exception& e) {  // (whatever it was: the old way is still there)
+        why = reason(e);
+    }
+    if (plan.finished)
+        fail(why);  // (kept as it is: nothing was placed)
+    log_line("the fit failed (" + why + "): trying the way of 0.42.0");
+    try {
+        auto r = pipe::fit(plan, plugins, job, true);
+        r.summary += "note fitted the way 0.42.0 did, because this failed: " + label_text(why, 120) + "\n";
+        return r;
+    } catch (const Error&) {
+        fail(why);
+    }
+}
+
 int run(const Args& a)
 {
     Job job;
@@ -451,11 +494,7 @@ int run(const Args& a)
             if(a.get("--rig-mode")=="finished")args.push_back("--finished");
             // modmee.ini character_limbs=1 (GUESS, off): arms and legs on the game's own joints. Otherwise, and with the
             // pack.py of an earlier release, they go where 0.41.2 placed them.
-            std::error_code ec;
-            std::string ini;
-            try{if(fs::is_regular_file(plugins/"modmee.ini",ec))ini=read_text(plugins/"modmee.ini",1<<20);}
-            catch(const Error&){log_line("avatar: modmee.ini not read");}
-            if(ref::ini_value(ini,"character_limbs")=="1"&&pack_takes(pack,"--limbs-on-joints"))args.push_back("--limbs-on-joints");
+            if(ref::ini_value(mod_ini(plugins),"character_limbs")=="1"&&pack_takes(pack,"--limbs-on-joints"))args.push_back("--limbs-on-joints");
             int rc=run_capture(python,args,output,600,&job);
             if(rc!=0){
                 if(rc==-2)fail("Conversion timed out. Check Imported characters first, then try a simpler mesh.");
@@ -549,7 +588,7 @@ int run(const Args& a)
                 }
             plan = parse_plan(lines + "end\n");
             write_text_atomic(jobdir / "plan.txt", plan.text());
-            const std::string sha = pipe::write_fit(pipe::fit(plan, plugins, job), jobdir);
+            const std::string sha = pipe::write_fit(fit_it(plan, plugins, job), jobdir);
             job.step(100, "done");
             say("OK", "fit " + sha);
             return 0;
@@ -569,7 +608,7 @@ int run(const Args& a)
                 plan.source_sha256 = pipe::file_sha256(glb, plan.source_size);
             }
             if (a.cmd == "fit") {
-                const auto r = pipe::fit(plan, plugins, job);
+                const auto r = fit_it(plan, plugins, job);
                 const std::string sha = pipe::write_fit(r, jobdir);
                 job.step(100, "done");
                 say("OK", "fit " + sha);
@@ -589,17 +628,20 @@ int run(const Args& a)
             write_file_atomic(jobdir / "fit.mgf", mgf);
             const std::string sha = sha256_hex(mgf);
             job.step(10, "building the kit");
-            std::string why;
-            std::optional<kit::Result> kit;
+            std::string why, plain;
+            std::optional<pipe::Kits> kit;
             const fs::path kits = jobdir / "kit";
             std::error_code ec;
             fs::remove_all(kits, ec);
             fs::create_directories(kits, ec);
-            kit = pipe::build_kit(f, sha, plan, plugins, kits, job, why);
+            kit = pipe::build_kits(f, sha, plan, plugins, jobdir, kits, job, why, plain);
             if (!kit)
                 log_line("no kit: " + why);
+            else if (!kit->picture)
+                log_line("the garment goes on in one plain colour: " + plain);
             job.step(96, "saving");
-            const auto e = lib::save(plugins, plan, jobdir, kit, a.get("--replace"));
+            const auto e = kit ? lib::save(plugins, plan, jobdir, kit->plain, a.get("--replace"), kit->picture)
+                               : lib::save(plugins, plan, jobdir, std::nullopt, a.get("--replace"));
             job.step(100, "done");
             say("OK", "save " + e.id + " " + (kit ? "kit" : "nokit") + (kit ? std::string() : " " + why));
             return 0;
@@ -618,10 +660,10 @@ int run(const Args& a)
             const fs::path work = lib::jobs_dir(plugins) / ("build-" + lib::stamp());
             std::error_code ec;
             fs::create_directories(work, ec);
-            std::string why;
-            std::optional<kit::Result> kit;
+            std::string why, plain;
+            std::optional<pipe::Kits> kit;
             try {
-                kit = pipe::build_kit(f, sha256_hex(fit_bytes), plan, plugins, work, job, why);
+                kit = pipe::build_kits(f, sha256_hex(fit_bytes), plan, plugins, entry, work, job, why, plain);
             } catch (...) {
                 fs::remove_all(work, ec);
                 throw;
@@ -630,19 +672,27 @@ int run(const Args& a)
                 fs::remove_all(work, ec);
                 fail(why);
             }
-            // the old kit (if any) goes aside, the new one in, then the entry line
-            const fs::path old_kit = entry / ("additem-" + e.kit_name);
-            const fs::path aside = work / "old";
-            if (e.has_kit() && fs::exists(old_kit, ec))
-                fs::rename(old_kit, aside, ec);
-            fs::rename(kit->dir, entry / kit->dir.filename(), ec);
-            if (ec) {
-                if (fs::exists(aside))
-                    fs::rename(aside, old_kit, ec);
+            if (!kit->picture)
+                log_line("the garment goes on in one plain colour: " + plain);
+            // the old kits (if any) go aside, the new ones in, then the entry line
+            std::vector<std::pair<fs::path, fs::path>> moved;
+            auto move = [&](const fs::path& from, const fs::path& to) {
+                fs::rename(from, to, ec);
+                if (!ec)
+                    moved.push_back({from, to});
+                return !ec;
+            };
+            for (const std::string& name : {e.kit_name, e.picture_kit})
+                if (const fs::path was = entry / ("additem-" + name); !name.empty() && fs::exists(was, ec))
+                    move(was, work / ("old-" + name));
+            if (!move(kit->plain.dir, entry / kit->plain.dir.filename()) || (kit->picture && !move(kit->picture->dir, entry / kit->picture->dir.filename()))) {
+                for (auto m = moved.rbegin(); m != moved.rend(); ++m)
+                    fs::rename(m->second, m->first, ec);
                 fs::remove_all(work, ec);
                 fail("the kit could not be put in place");
             }
-            e.kit_name = kit->name, e.kit_manifest_sha256 = kit->manifest_sha256;
+            e.kit_name = kit->plain.name, e.kit_manifest_sha256 = kit->plain.manifest_sha256;
+            e.picture_kit = kit->picture ? kit->picture->name : "", e.picture_manifest_sha256 = kit->picture ? kit->picture->manifest_sha256 : "";
             write_text_atomic(entry / "entry.txt", lib::entry_text(e));
             fs::remove_all(work, ec);
             say("OK", "build " + e.id);
@@ -706,7 +756,7 @@ int main(int argc, char** argv)
     std::vector<std::string> v(argv + 1, argv + argc);
 #endif
     if (v.size() == 1 && v[0] == "--version") {
-        puts("Modmee Garment Studio 1 (0.42.0)");
+        puts("Modmee Garment Studio 1 (0.42.1)");
         return 0;
     }
 #ifdef MGS_TEST_PINS

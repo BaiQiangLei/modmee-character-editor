@@ -25,6 +25,8 @@ alignas(16) uint8_t g_gt_slots[8][16];
 who_of = "uint32_t gt_who_of(uintptr_t){return g_who_played;}"
 assert code.count(who_of) == 1
 code = code.replace(who_of, "uint32_t gt_who_of(uintptr_t p){return p==77?0:g_who_played;}")  # 77: someone of the world
+code = code.replace("struct GtRegs{uintptr_t rcx=11;", "struct GtRegs{uint64_t r9=0;uintptr_t rcx=11;", 1)  # no load here: a second step is as before
+code = code.replace("bool enabled=true,body_meshes=true,", "bool start_dress=true,enabled=true,body_meshes=true,", 1)
 code += r"""
 #define __try try
 #define __except(x) catch (...)
@@ -50,6 +52,7 @@ std::atomic<uint32_t> g_gt_busy{0},g_gt_own_seen{0},g_gt_faults{0},g_gt_calls{0}
 double g_gt_own_at=-100;
 std::atomic<bool> g_gt_own_far{false};
 uint32_t g_gt_waited=0,g_gt_failed=0;
+""" + ("std::atomic<uint32_t> g_gt_tops{0},g_gt_other_tops{0};\nredress::Steps g_gt_steps;\n" if "g_gt_steps" in gate else "") + r"""
 std::atomic<uintptr_t> g_gt_copy_missed{0},g_pg_missed{0};
 struct GtCopy{int cur=-1;};
 GtCopy* gt_copy_of(uintptr_t,bool){return nullptr;}

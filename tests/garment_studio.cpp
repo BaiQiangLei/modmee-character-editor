@@ -946,6 +946,33 @@ static int replay(const char* helper, const char* plugins, const char* fixtures,
         s.expanded = -1;
     }
     puts("PASS Save after Edit the fit replaces that garment: one row of that name, the old one in the trash");
+    // Save after Edit the fit without a new fit (only a colour changed), with the original file there or moved: the new
+    // job of the edit has the saved fit
+    for (const bool moved : {false, true}) {
+        const std::string id = s.saved[0].id;
+        const fs::path source = parse_plan(read_text(s.saved[0].dir / "plan.txt", 1 << 16)).source, away = fs::path(source) += ".away";
+        if (moved)
+            fs::rename(source, away);
+        s.expanded = 0;
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::Edit));
+        CHECK(s.page == ui::Page::Adjust && s.exact && (s.note.find("original file was moved") != std::string::npos) == moved);
+        const uint32_t rgb = moved ? 0xC02060 : 0x30A040;
+        s.colour(0, rgb);
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::Save));
+        settle(s, h);
+        if (s.note_bad)
+            fprintf(stderr, "note: %s\n", s.note.c_str());
+        r = rows_of(s);
+        CHECK(s.page == ui::Page::Home && !s.note_bad && s.saved.size() == 1 && s.saved[0].id == id && s.saved[0].ok && s.saved[0].has_kit());
+        CHECK(mgf_read(read_file(s.saved[0].dir / "fit.mgf", 64 << 20)).colours[0] ==
+              (std::array<uint8_t, 3>{uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb)}));
+        if (moved)
+            fs::rename(away, source);
+        s.expanded = -1;
+    }
+    puts("PASS Save after Edit the fit with only a colour changed, the original file there or moved");
     // Jason in the editor: Lucia's garment is not offered to him, a running job of Lucia's is dropped
     h.lead_ = 1;
     s.tick();

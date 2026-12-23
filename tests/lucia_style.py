@@ -172,6 +172,29 @@ int main(){
     FILE* profile=tmpfile();assert(profile);wd_write(profile,old);rewind(profile);
     g_companion_style.read(profile);fclose(profile);
     assert(g_companion_style.picks.kinds==old.kinds);
+    // Those editors read 64 pieces of a row (128 of wearbase), so a full stack was saved again with the two after it.
+    // The stack keeps its own pieces: what is saved again must pass the reader every save is checked with.
+    for (const char* row : {"wear", "wearwas", "wearbase"}) {
+        const size_t room = strcmp(row, "wearbase") ? 64 : 128;
+        std::string line = std::string(row) + " 38";
+        size_t n = 0;
+        for (const auto& p : wd::PIECES)
+            if (p.cat == 38 && p.h != 0xa5cb7a04u && p.h != 0xeae86823u && n < room) {
+                char piece[16];
+                snprintf(piece, sizeof piece, " %08x", p.h);
+                line += piece, ++n;
+            }
+        WearSet full;
+        assert(n == room && wd_read_line(line.c_str(), full));
+        assert(wd_read_line((std::string(row) + " 42 a5cb7a04 eae86823").c_str(), full));
+        const auto& rows = !strcmp(row, "wear") ? full.kinds : !strcmp(row, "wearwas") ? full.was : full.base;
+        assert(rows.at(38).size() == room && !rows.count(42));
+        FILE* saved = tmpfile(); assert(saved);
+        wd_write(saved, full); rewind(saved);
+        modmee::Document again;
+        assert(again.read(saved, WD_N));  // (closes it)
+    }
+    puts("PASS a full tattoo stack from an older profile keeps its own pieces and is saved again");
     FILE* partial=tmpfile();assert(partial);
     fputs("# Modmee profile 2\nsize 1.0\nwear 31 1db87671\n",partial);
     rewind(partial);g_companion_style.read(partial);fclose(partial);

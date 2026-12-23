@@ -26,21 +26,97 @@ inline int limb_of(int region, float x)
     return 0;
 }
 
+// ---------------------------------------------------------------- which limb a joint turns with
+struct LimbPart {
+    int8_t limb = 0;     // 0 trunk, 1/2 arms L/R, 3/4 legs L/R
+    bool lower = false;  // forearm and hand, calf and foot
+};
+// The skin follows many small joints (muscles, creases, rolls) that hang on the main ones. A * is the side. What is not listed
+// moves with the trunk; so do the shoulder caps (deltoids), which hang on the collar bones.
+inline LimbPart limb_part(uint32_t joint)
+{
+    static const std::unordered_map<uint32_t, LimbPart> all = [] {
+        static const struct {
+            int limb;
+            bool lower;
+            const char* names;
+        } list[] = {
+            {1, false, "SKEL_*_UpperArm BM_*_UpperArm BM_*_UpperArmLo BM_*_Bicep BM_*_BicepDefinition BM_*_Tricep BM_*_DeltoidDefinition MH_*_Bicep "
+                       "MH_*_BicepBulge MH_*_TricepLower MH_*_ElbowCrease MH_*_ElbowUpper MH_*_ForearmUpper RB_*_Shoulder01 RB_*_Shoulder02 RB_*_Shoulder03 "
+                       "OH_*_Arm_Twist"},
+            {1, true, "SKEL_*_Forearm BM_*_Forearm BM_*_Brachioradialis MH_*_ElbowLower MH_*_OuterElbow MH_*_InnerElbow RB_*_Wrist01 RB_*_Wrist02 RB_*_Wrist03 "
+                      "MH_*_WristVolumeTop MH_*_WristVolumeLow MH_*_WristVolumeIn MH_*_WristVolumeOut MH_*_WristVolumeSide SKEL_*_Hand SKEL_*_Finger00 "
+                      "SKEL_*_Finger01 SKEL_*_Finger02 SKEL_*_Finger10 SKEL_*_Finger11 SKEL_*_Finger12 SKEL_*_Finger13 SKEL_*_Finger20 SKEL_*_Finger21 "
+                      "SKEL_*_Finger22 SKEL_*_Finger23 SKEL_*_Finger30 SKEL_*_Finger31 SKEL_*_Finger32 SKEL_*_Finger33 SKEL_*_Finger40 SKEL_*_Finger41 "
+                      "SKEL_*_Finger42 SKEL_*_Finger43 MH_*_Finger00 MH_*_Finger01 MH_*_Finger01Bulge MH_*_Finger01Top MH_*_Finger11 MH_*_Finger10Bulge "
+                      "MH_*_Finger10Stretch MH_*_Finger10Top MH_*_Finger21 MH_*_Finger20Top MH_*_Finger20Bulge MH_*_Finger31 MH_*_Finger30Bulge "
+                      "MH_*_Finger30Top MH_*_Finger41 MH_*_Finger40Top MH_*_Finger40Bulge MH_*_HandSide"},
+            {3, false, "SKEL_*_Thigh BM_*_Thigh BM_*_ThighInner MH_*_Thigh RB_*_Thigh01 RB_*_Thigh02 RB_*_Thigh03 RB_*_Hip RB_*_ThighRoll BM_*_Quadriceps "
+                       "BM_*_Hamstrings MH_*_KneeRear"},
+            {3, true, "SKEL_*_Calf BM_*_Calf BM_*_AnkleCounter MH_*_Knee MH_*_KneeCrease MH_*_Calf MH_*_SockHeight SKEL_*_Foot BM_*_Foot BM_*_Metatarsals "
+                      "BM_*_Sole MH_*_HeelFoot BM_*_ToeCrease BM_*_Toe SKEL_*_Toe0 SKEL_*_Toe10 SKEL_*_Toe20"},
+        };
+        std::unordered_map<uint32_t, LimbPart> m;
+        for (const auto& l : list)
+            for (const std::string& name : words(l.names))
+                for (int side = 0; side < 2; ++side) {
+                    std::string n = name;
+                    n[n.find('*')] = side ? 'R' : 'L';
+                    m[joaat(n)] = {int8_t(l.limb + side), l.lower};
+                }
+        return m;
+    }();
+    const auto it = all.find(joint);
+    return it == all.end() ? LimbPart{} : it->second;
+}
+// The joint cloth follows where the skin follows this one: a cuff goes with the hand, not with single fingers, a hood with the head,
+// not with an ear or the jaw. (It also leaves room in the garment's joint table, which holds far fewer joints than a body has.)
+inline uint32_t cloth_joint(uint32_t joint)
+{
+    static const std::unordered_map<uint32_t, uint32_t> all = [] {
+        std::unordered_map<uint32_t, uint32_t> m;
+        for (const std::string side : {"L", "R"}) {
+            const uint32_t hand = joaat("SKEL_" + side + "_Hand");
+            for (int finger = 0; finger < 5; ++finger)
+                for (int bone = 0; bone < 4; ++bone) {
+                    const std::string n = "_" + side + "_Finger" + std::to_string(finger) + std::to_string(bone);
+                    for (const char* kind : {"", "Top", "Bulge", "Stretch"})
+                        m[joaat("MH" + n + kind)] = hand;
+                    m[joaat("SKEL" + n)] = hand;
+                }
+            m[joaat("MH_" + side + "_HandSide")] = hand;
+            for (const char* part : {"Canal", "Top", "Inner", "Side", "Lobe"})
+                m[joaat("EarRig_" + side + "_" + part)] = joaat("BM_Head");
+            m[joaat("EarJaw_" + side)] = joaat("BM_Head");
+            m[joaat("BM_" + side + "_Cheek")] = joaat("BM_Head");
+        }
+        m[joaat("BM_Chin")] = joaat("BM_Head");
+        return m;
+    }();
+    const auto it = all.find(joint);
+    return it == all.end() ? joint : it->second;
+}
+
 struct Body {
     int sex = 1;  // 1 male body (mr1, Jason), 2 female body (fr1, Lucia)
     bool real = false;
+    bool as_0420 = false;  // garments are fitted to it the way 0.42.0 did (modmee.ini garment_fit=0)
     std::string source = "mannequin";
     std::vector<V3> pos, nrm;
     std::vector<std::array<uint32_t, 3>> tris;
     std::vector<uint8_t> region;
     std::vector<std::array<uint32_t, 4>> joint;  // joint hash ids (joaat of the bone name)
     std::vector<std::array<float, 4>> weight;    // sum 1
-    Joints joints;
+    Joints joints;                               // measures: where the body narrows and bends, told by its surface
+    Joints rest;                                 // where its limbs really turn: the joints of the game's skeleton at rest
+    std::vector<std::array<float, 5>> share;     // per point: how much of its weight is trunk, arm L, arm R, leg L, leg R
     std::vector<uint32_t> palette;  // every joint id the body uses, sorted
     std::vector<uint32_t> known;    // every joint id its tables list, sorted (also the ones no point of it uses)
     Box box;
     float floor = 0, top = 0, neck = 0, shoulder_hw = 0, chest_hw = 0, hip_hw = 0;
     int limb(size_t v) const { return limb_of(region[v], pos[v][0]); }
+    // may cloth that belongs to this limb only (0: to no arm) follow this point?
+    bool of_limb(size_t v, int l) const { return l == 0 ? share[v][1] + share[v][2] < 0.35f : share[v][size_t(l)] > 0.25f; }
 };
 
 // ---------------------------------------------------------------- closest point on a triangle (Ericson 5.1.5)
@@ -125,9 +201,10 @@ public:
         }
         for (size_t v = 0; v < b.pos.size(); ++v)
             vert_cells_[index(coord(b.pos[v][0], 0), coord(b.pos[v][1], 1), coord(b.pos[v][2], 2))].push_back(uint32_t(v));
+        sides();
     }
-    // the nearest point of the surface within reach (sd = 1e9 when none)
-    Hit closest(const V3& p, float reach = 0.3f) const
+    // the nearest point of the surface within reach (sd = 1e9 when none); `only` one limb's, see Body::of_limb
+    Hit closest(const V3& p, float reach = 0.3f, int only = -1) const
     {
         Hit h;
         float best = reach * reach;
@@ -137,35 +214,31 @@ public:
         for (int r = 0; r <= rings; ++r) {
             if (h.tri >= 0 && float(r - 1) * cell_ > std::sqrt(best))
                 break;
-            for (int x = c[0] - r; x <= c[0] + r; ++x)
-                for (int y = c[1] - r; y <= c[1] + r; ++y)
-                    for (int z = c[2] - r; z <= c[2] + r; ++z) {
-                        if (std::max({std::abs(x - c[0]), std::abs(y - c[1]), std::abs(z - c[2])}) != r)
-                            continue;
-                        if (x < 0 || y < 0 || z < 0 || x >= dim_[0] || y >= dim_[1] || z >= dim_[2])
-                            continue;
-                        for (uint32_t t : tri_cells_[index(x, y, z)]) {
-                            const auto& T = body_->tris[t];
-                            float bary[3];
-                            const V3 q = closest_on_tri(p, body_->pos[T[0]], body_->pos[T[1]], body_->pos[T[2]], bary);
-                            const float d = dist2(p, q);
-                            if (d < best) {
-                                best = d, h.q = q, h.tri = int(t);
-                                h.bary[0] = bary[0], h.bary[1] = bary[1], h.bary[2] = bary[2];
-                            }
-                        }
+            ring(c, r, [&](size_t cell) {
+                for (uint32_t t : tri_cells_[cell]) {
+                    const auto& T = body_->tris[t];
+                    if (only >= 0 && !(body_->of_limb(T[0], only) && body_->of_limb(T[1], only) && body_->of_limb(T[2], only)))
+                        continue;
+                    float bary[3];
+                    const V3 q = closest_on_tri(p, body_->pos[T[0]], body_->pos[T[1]], body_->pos[T[2]], bary);
+                    const float d = dist2(p, q);
+                    if (d < best) {
+                        best = d, h.q = q, h.tri = int(t);
+                        h.bary[0] = bary[0], h.bary[1] = bary[1], h.bary[2] = bary[2];
                     }
+                }
+            });
         }
         if (h.tri < 0)
             return h;
         const auto& T = body_->tris[size_t(h.tri)];
         h.n = unit(add(add(mul(body_->nrm[T[0]], h.bary[0]), mul(body_->nrm[T[1]], h.bary[1])), mul(body_->nrm[T[2]], h.bary[2])));
         const float d = std::sqrt(best);
-        h.sd = dot(sub(p, h.q), h.n) >= 0 ? d : -d;
+        h.sd = dot(sub(p, h.q), body_->as_0420 ? h.n : side(size_t(h.tri), h.bary)) >= 0 ? d : -d;
         return h;
     }
     // up to k nearest body vertices within reach: (squared distance, vertex)
-    void nearest(const V3& p, size_t k, float reach, std::vector<std::pair<float, uint32_t>>& out) const
+    void nearest(const V3& p, size_t k, float reach, std::vector<std::pair<float, uint32_t>>& out, int only = -1) const
     {
         out.clear();
         const int c[3] = {coord(p[0], 0), coord(p[1], 1), coord(p[2], 2)};
@@ -173,31 +246,97 @@ public:
         for (int r = 0; r <= rings; ++r) {
             if (out.size() >= k && float(r - 1) * cell_ > std::sqrt(out.back().first))
                 break;
-            for (int x = c[0] - r; x <= c[0] + r; ++x)
-                for (int y = c[1] - r; y <= c[1] + r; ++y)
-                    for (int z = c[2] - r; z <= c[2] + r; ++z) {
-                        if (std::max({std::abs(x - c[0]), std::abs(y - c[1]), std::abs(z - c[2])}) != r)
-                            continue;
-                        if (x < 0 || y < 0 || z < 0 || x >= dim_[0] || y >= dim_[1] || z >= dim_[2])
-                            continue;
-                        for (uint32_t v : vert_cells_[index(x, y, z)]) {
-                            const float d = dist2(p, body_->pos[v]);
-                            if (out.size() < k || d < out.back().first) {
-                                out.insert(std::upper_bound(out.begin(), out.end(), std::make_pair(d, v)), {d, v});
-                                if (out.size() > k)
-                                    out.pop_back();
-                            }
-                        }
+            ring(c, r, [&](size_t cell) {
+                for (uint32_t v : vert_cells_[cell]) {
+                    if (only >= 0 && !body_->of_limb(v, only))
+                        continue;
+                    const float d = dist2(p, body_->pos[v]);
+                    if (out.size() < k || d < out.back().first) {
+                        out.insert(std::upper_bound(out.begin(), out.end(), std::make_pair(d, v)), {d, v});
+                        if (out.size() > k)
+                            out.pop_back();
                     }
+                }
+            });
         }
     }
 
 private:
+    // the cells in ring r round cell c, always in the same order. Only the ones of the grid: a garment that is far too big for the
+    // body took minutes when the empty ones outside were tried as well.
+    template <class F> void ring(const int (&c)[3], int r, F&& each) const
+    {
+        const int from[3] = {std::max(c[0] - r, 0), std::max(c[1] - r, 0), std::max(c[2] - r, 0)};
+        const int to[3] = {std::min(c[0] + r, dim_[0] - 1), std::min(c[1] + r, dim_[1] - 1), std::min(c[2] + r, dim_[2] - 1)};
+        for (int x = from[0]; x <= to[0]; ++x)
+            for (int y = from[1]; y <= to[1]; ++y) {
+                if (std::abs(x - c[0]) == r || std::abs(y - c[1]) == r) {
+                    for (int z = from[2]; z <= to[2]; ++z)
+                        each(index(x, y, z));
+                    continue;
+                }
+                if (c[2] - r >= 0 && c[2] - r < dim_[2])
+                    each(index(x, y, c[2] - r));
+                if (c[2] + r >= 0 && c[2] + r < dim_[2])
+                    each(index(x, y, c[2] + r));
+            }
+    }
     const Body* body_ = nullptr;
     float cell_ = 0.03f;
     V3 lo_{0, 0, 0};
     int dim_[3] = {1, 1, 1};
     std::vector<std::vector<uint32_t>> tri_cells_, vert_cells_;
+    // Which side of the surface a point is on: next to an edge or a corner the normal of one triangle gives the wrong answer (behind
+    // the rim of an ear cloth counted as deep inside the head). With the normals of all triangles that meet there, at a corner by
+    // their angles, it is always right: Baerentzen and Aanaes, "Signed distance computation using the angle weighted pseudonormal", 2005.
+    std::vector<V3> face_, corner_;
+    std::vector<uint32_t> same_;  // one number for the points at one place
+    std::unordered_map<uint64_t, V3> edge_;
+    static uint64_t pair_of(uint32_t a, uint32_t b) { return uint64_t(std::min(a, b)) << 32 | std::max(a, b); }
+    void sides()
+    {
+        const Body& b = *body_;
+        same_.assign(b.pos.size(), 0), corner_.clear(), edge_.clear();
+        face_.assign(b.tris.size(), V3{0, 0, 0});
+        std::map<std::array<float, 3>, uint32_t> at;
+        for (size_t v = 0; v < b.pos.size(); ++v)
+            same_[v] = at.try_emplace({b.pos[v][0] + 0.f, b.pos[v][1] + 0.f, b.pos[v][2] + 0.f}, uint32_t(at.size())).first->second;
+        corner_.assign(at.size(), V3{0, 0, 0});
+        double turn = 0;  // (do the triangles turn the way the normals point?)
+        for (size_t t = 0; t < b.tris.size(); ++t) {
+            const auto& T = b.tris[t];
+            const V3 n = cross(sub(b.pos[T[1]], b.pos[T[0]]), sub(b.pos[T[2]], b.pos[T[0]]));
+            if (len(n) > 1e-12f)
+                face_[t] = unit(n);
+            for (uint32_t v : T)
+                turn += double(dot(n, b.nrm[v]));
+        }
+        for (size_t t = 0; t < b.tris.size(); ++t) {
+            const auto& T = b.tris[t];
+            if (turn < 0)
+                face_[t] = mul(face_[t], -1);
+            for (size_t k = 0; k < 3; ++k) {
+                const uint32_t v = T[k], x = T[(k + 1) % 3], y = T[(k + 2) % 3];
+                const V3 p = sub(b.pos[x], b.pos[v]), q = sub(b.pos[y], b.pos[v]);
+                const float l = len(p) * len(q);
+                if (l > 1e-12f)
+                    corner_[same_[v]] = add(corner_[same_[v]], mul(face_[t], std::acos(std::clamp(dot(p, q) / l, -1.f, 1.f))));
+                V3& e = edge_.try_emplace(pair_of(same_[v], same_[x]), V3{0, 0, 0}).first->second;
+                e = add(e, face_[t]);
+            }
+        }
+    }
+    const V3& side(size_t t, const float (&bary)[3]) const
+    {
+        const auto& T = body_->tris[t];
+        size_t on[3], n = 0;
+        for (size_t k = 0; k < 3; ++k)
+            if (bary[k] > 1e-4f)
+                on[n++] = k;
+        if (n == 2)
+            return edge_.at(pair_of(same_[T[on[0]]], same_[T[on[1]]]));
+        return n == 1 ? corner_[same_[T[on[0]]]] : face_[t];
+    }
     int coord(float v, int k) const
     {
         const float c = (v - lo_[size_t(k)]) / cell_;
@@ -205,6 +344,38 @@ private:
     }
     size_t index(int x, int y, int z) const { return (size_t(z) * size_t(dim_[1]) + size_t(y)) * size_t(dim_[0]) + size_t(x); }
 };
+
+// Where the limbs of the two leads turn in the rest pose, in metres (left side; the right one mirrors x): the joints of the game's
+// skeleton. The skin does not tell it, for where a limb bends the skin follows small helper joints and not the two main ones.
+inline Joints rest_joints(int sex)
+{
+    static const struct {
+        int joint;
+        float fr1[3], mr1[3];
+    } list[] = {
+        {Hips, {0.f, 0.f, -.032f}, {0.f, .012f, .056f}},
+        {Spine, {0.f, .008f, .155f}, {0.f, .046f, .245f}},
+        {Neck, {0.f, .028f, .419f}, {0.f, .037f, .526f}},
+        {Head, {0.f, -.016f, .555f}, {0.f, -.015f, .649f}},
+        {Clavicle, {.027f, -.011f, .382f}, {.024f, .005f, .459f}},
+        {Arm, {.157f, .015f, .376f}, {.186f, .038f, .451f}},
+        {Forearm, {.361f, -.013f, .198f}, {.410f, .007f, .255f}},
+        {Hand, {.516f, -.161f, .046f}, {.563f, -.139f, .106f}},
+        {Thigh, {.092f, -.004f, -.093f}, {.093f, -.008f, -.038f}},
+        {Calf, {.121f, .009f, -.510f}, {.128f, .006f, -.482f}},
+        {Foot, {.149f, .064f, -.920f}, {.159f, .063f, -.902f}},
+        {Toe, {.153f, -.053f, -.969f}, {.164f, -.082f, -.963f}},
+    };
+    Joints j;
+    for (const auto& r : list) {
+        const float* p = sex == 2 ? r.fr1 : r.mr1;
+        if (r.joint == Hips || r.joint == Spine || r.joint == Neck || r.joint == Head)
+            j[{r.joint, 0}] = {p[0], p[1], p[2]};
+        else
+            j[{r.joint, 1}] = {p[0], p[1], p[2]}, j[{r.joint, 2}] = {-p[0], p[1], p[2]};
+    }
+    return j;
+}
 
 // ---------------------------------------------------------------- shared
 inline void finish(Body& b)
@@ -225,6 +396,18 @@ inline void finish(Body& b)
         for (int k = 0; k < 4; ++k)
             if (b.weight[v][size_t(k)] > 0)
                 ids.insert(b.joint[v][size_t(k)]);
+    b.share.assign(b.pos.size(), {});
+    {
+        std::map<uint32_t, int> of;
+        for (uint32_t id : ids)
+            of[id] = limb_part(id).limb;
+        for (size_t v = 0; v < b.joint.size(); ++v)
+            for (int k = 0; k < 4; ++k)
+                if (b.weight[v][size_t(k)] > 0)
+                    b.share[v][size_t(of[b.joint[v][size_t(k)]])] += b.weight[v][size_t(k)];
+    }
+    if (b.rest.empty())
+        b.rest = b.joints;
     b.palette.assign(ids.begin(), ids.end());
     ids.insert(b.known.begin(), b.known.end());
     ids.erase(0);
@@ -554,6 +737,7 @@ inline Body from_pieces(int sex, const std::vector<Piece>& pieces)
         b.joints[{Neck, 0}] = p;
     if (zone("BM_Neck1", "BM_Head", p))
         b.joints[{Head, 0}] = p;
+    b.rest = rest_joints(sex);
     finish(b);
     return b;
 }

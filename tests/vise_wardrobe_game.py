@@ -23,7 +23,7 @@ HOOKS = {
         ('#include "vise_wardrobe.inc"  // the imported clothes in the game\'s own wardrobe (VISE 0.9.5; game_wardrobe, off)', '#include "garment_studio.inc"'),
     ],
     "local_garment.inc": [("    vw_tick();  // vise_wardrobe.inc", None)],
-    "garment_studio.inc": [("        vw_rows(v);  // vise_wardrobe.inc", None)],
+    "garment_studio.inc": [("        vw_rows(v);  // vise_wardrobe.inc", None), ("bool vw_on();  // vise_wardrobe.inc", None)],
     "creator.inc": [("    if(g_cc.page==P_WD-3 && !g_pe.on && !g_wear_cross && vw_press(r,chip))return;  // vise_wardrobe.inc", None)],
     "import_ui.inc": [("    vw_shutdown();  // vise_wardrobe.inc", "    iu::shutdown();")],
 }
@@ -36,7 +36,7 @@ def hooks():
         for line, before in lines:
             assert text.count(line) == 1, (name, line)
             assert before is None or text[text.index(line) - 1].startswith(before), (name, line)
-    print("hook lines: 7 in 5 files", flush=True)
+    print(f"hook lines: {sum(map(len, HOOKS.values()))} in {len(HOOKS)} files", flush=True)
 
 
 def build(folder, name):

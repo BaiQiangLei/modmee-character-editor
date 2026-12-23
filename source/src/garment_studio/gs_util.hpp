@@ -25,6 +25,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <new>
 #include <numeric>
 #include <random>
 #include <set>
@@ -46,6 +47,13 @@ struct Cancelled : std::runtime_error {
     Cancelled() : std::runtime_error("cancelled") {}
 };
 [[noreturn]] inline void fail(const std::string& m) { throw Error(m); }
+// What stopped a step that has another way open, in words for the player.
+inline std::string reason(const std::exception& e)
+{
+    if (dynamic_cast<const std::bad_alloc*>(&e))
+        return "it needs more memory than allowed";
+    return dynamic_cast<const Error*>(&e) ? e.what() : std::string("internal error: ") + e.what();
+}
 inline void require(bool ok, const char* m)
 {
     if (!ok)

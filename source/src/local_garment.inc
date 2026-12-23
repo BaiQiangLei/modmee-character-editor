@@ -1,5 +1,6 @@
 // Private local wardrobe importer. Only fitted garments from the local
 // converter may enter this path. No replacement of an existing item.
+#include "garment_picture.inc"  // a garment's own colour picture (garment_picture=1)
 namespace ai {
 constexpr uintptr_t RVA_MGR = 0x0AB566B0u, RVA_CATS = 0x0AB566C0u, RVA_LOCK = 0x098D4618u, RVA_LOCK_FN = 0x00004B40u,
                     RVA_UNLOCK_FN = 0x04D9DAB0u, RVA_INSERT = 0x03E4A090u, RVA_REMOVE = 0x03E4A410u, RVA_REGISTER = 0x0258E220u,
@@ -158,6 +159,7 @@ struct PItem {
     uint8_t sex = 0;
     std::vector<PFile> files;
     std::vector<PMap> map;
+    garment_name::Look look;  // the garment's own picture (garment_picture.inc); empty: the donor's, as until 0.42.0
 };
 // a piece added this session
 struct Added {
@@ -186,6 +188,7 @@ struct Added {
     std::vector<std::string> host_of;                   // "kit base -> host" (status)
     std::unordered_map<std::string, uint64_t> host_to;  // kit base stem -> the host base name64 the states get
     int mode = 0;                                       // 0 full, 1 plain copy (nothing written), 2 states only
+    uint64_t picture = 0;                               // the colour picture its states name when it is one of our own
 };
 std::vector<Added> g_items;
 std::string g_add_why;  // INGAME-IMPORT: the last add's refusal / NOT-added reason (import_ui.inc shows it in F5)
@@ -751,6 +754,24 @@ bool cat_in(const PItem& it, Added& a, std::string& why)
             }
         }
     }
+    // A garment's own picture is in the states before the game sees them (as an imported character's is): the game copies
+    // these states, not the donor's. Without one the donor's states are copied, picture and all.
+    std::vector<uint8_t> own_states;
+    if (it.look) {
+        uint32_t dns = 0;
+        uintptr_t dsp = 0;
+        if (!rd(dp + 0x08, dns) || !rd(dp + 0x10, dsp) || !dsp || !dns || dns > 64) {
+            why = "the donor's states cannot be read";
+            return false;
+        }
+        own_states.resize(size_t(dns) * STATE);
+        if (!safe_read(dsp, own_states.data(), own_states.size())) {
+            why = "the donor's states cannot be read";
+            return false;
+        }
+        garment_name::dress(rec, own_states.data(), dns, it.look);
+        donor_mem.insert(reinterpret_cast<uintptr_t>(own_states.data()));  // (the game keeps a copy, never ours)
+    }
     memcpy(rec, &it.kit, 4);  // KitName: ours; the rest (template, place, states, maps) is the donor's, deep-copied by the game
     const uint32_t cnt0 = c.cnt;
     if (!seh_insert(rec)) {
@@ -789,6 +810,16 @@ bool cat_in(const PItem& it, Added& a, std::string& why)
         a.in_cat = false;
         why = "the copy's states ARE the donor's array (alias, review 12) - nothing written, taken out again";
         return false;
+    }
+    if (it.look) {
+        garment_picture::Mem mem;
+        if (const std::string w = garment_name::check(mem, p, ns, it.look); !w.empty()) {
+            seh_remove(it.kit);
+            a.in_cat = false;
+            why = w + " - taken out again";
+            return false;
+        }
+        a.picture = it.look.picture;
     }
     if (sp && ns && ns <= 64)
         for (uint32_t k = 0; k < ns; ++k) {
@@ -937,6 +968,33 @@ void list_out(const Added& a)
     ++g_wd_gen;
 }
 
+// the colour picture a piece of the game's list names in its first state (0: not read)
+uint64_t picture_of(uint32_t h)
+{
+    Lock lk;
+    Cat c;
+    uint64_t key = 0;
+    uintptr_t sp = 0;
+    if (const uintptr_t p = lk.held && cat_read(c) ? cat_find(c, h) : 0; p && rd(p + 0x10, sp) && sp)
+        rd(sp + 0x10, key);
+    return key;
+}
+
+// A piece of this session that shows its own picture goes on again: are the picture and its name still there? Asking puts
+// back what is missing (a load may start the game's tables anew). false: g_add_why says why, and the plain kit is worn.
+bool picture_again(const std::filesystem::path& dir, const Added& a)
+{
+    garment_name::Look look;
+    g_add_why.clear();
+    if (!garment_picture::ready(dir, a.label, picture_of(a.donor), look, g_add_why))
+        return false;
+    if (look.picture == a.picture)
+        return true;
+    garment_picture::seen_on();
+    g_add_why = "its kit holds another picture now";
+    return false;
+}
+
 // f5_ok (INGAME-IMPORT, import_add_open=1 only - GUESS): the add runs with F5 open
 void add(const std::string& arg, int mode = 0, bool f5_ok = false)
 {
@@ -991,17 +1049,28 @@ void add(const std::string& arg, int mode = 0, bool f5_ok = false)
         }
         Added a;
         a.name = name, a.tag = it.tag, a.label = it.label, a.kit_name = it.kit_name, a.kit = it.kit, a.donor = it.donor, a.sex = it.sex, a.mode = mode;
+        PItem pit = it;
+        // A kit with the garment's own picture: all or nothing. Its cloth is laid out for that picture, so it is refused
+        // without it and the caller takes the plain kit (garment_studio.inc).
+        if (std::error_code ec; mode == 0 && std::filesystem::exists(dir / mgs::picnote::NOTE_NAME, ec) &&
+                                !garment_picture::ready(dir, it.label, picture_of(it.donor), pit.look, why)) {
+            logf("additem: %s '%s' NOT added with its own picture, the game's list untouched - %s", it.tag.c_str(), it.label.c_str(), why.c_str());
+            g_add_why = why;
+            continue;
+        }
         if (mode != 1 && !files_in(dir, name, it, a, why)) {  // (plain: the copy only, no files - review 12 positive control)
+            garment_picture::seen_on();  // (given up without a fault)
             host_back(a, "not added");
             logf("additem: %s '%s' NOT added, the game's list untouched - %s", it.tag.c_str(), it.label.c_str(), why.c_str());
             g_add_why = why;
             continue;
         }
-        PItem pit = it;  // ADDFIX: the states point at the host's base (host route), else at the kit's new name
+        // ADDFIX: the states point at the host's base (host route), else at the kit's new name
         for (auto& m : pit.map)
             if (const auto h = a.host_to.find(m.stem); h != a.host_to.end())
                 m.to = h->second;
         if (!cat_in(pit, a, why)) {
+            garment_picture::seen_on();
             host_back(a, "not added");
             logf("additem: %s '%s' NOT added - %s (its files stay bound; nothing points at them)", it.tag.c_str(), it.label.c_str(), why.c_str());
             g_add_why = why;
@@ -1022,6 +1091,7 @@ void add(const std::string& arg, int mode = 0, bool f5_ok = false)
              a.label.c_str(), a.sex == 1 ? "men" : a.sex == 2 ? "women" : "anyone", a.kit, a.kit_name.c_str(), a.donor, a.place,
              a.kind >= 0 && a.kind < WD_N ? WD_SHORT[a.kind] : "?", a.v, a.patched, a.states, a.names, tp.empty() ? " none" : tp.c_str(),
              mode == 1 ? "PLAIN copy (nothing written: draws the donor's look)" : a.held.empty() ? "new-name files" : "host route:", ho.c_str());
+        logf("additem: %08x draws %s picture %016llx", a.kit, a.picture ? "its own" : "the donor's", (unsigned long long)(a.picture ? a.picture : picture_of(a.kit)));
         if (Added* old = added(a.kit))
             *old = std::move(a);
         else
@@ -1053,8 +1123,9 @@ bool sets_out(uint32_t kit)
     }
     return changed;
 }
-// the played one: its pieces now with (on) or without (off) the import in the import's place. true: a put-on was asked
-bool put(const Added& a, bool on)
+// the played one: its pieces now with (on) or without (off) the import in the import's place. without: a piece that goes
+// off in the same put-on (0: none). true: a put-on was asked
+bool put(const Added& a, bool on, uint32_t without = 0)
 {
     const auto me = real_player_ped();
     if (!me.valid())
@@ -1062,7 +1133,7 @@ bool put(const Added& a, bool on)
     auto now = capture(me);
     std::vector<Item> w;
     for (const auto& i : now)
-        if (i.h != a.kit && !(on && a.place && wd_slot(i.h) == a.place))
+        if (i.h != a.kit && !(without && i.h == without) && !(on && a.place && wd_slot(i.h) == a.place))
             w.push_back(i);
     if (on)
         w.push_back(Item{a.kit, a.v});
@@ -1111,6 +1182,28 @@ void remove(const std::string& arg)
     logf("additem: removing %zu piece(s): out of F5%s, %d taken off the played one; out of the game's list once he no longer wears them (at most 15 s)", kits.size(),
          sets ? " and the sets" : "", off);
 }
+// A piece the game did not draw in its own colours, and `now` is worn in its place (garment_studio.inc picture_look): it
+// leaves F5's cards, and `now` stands in the sets where it stood. It stays in the game's list until the game ends, as its
+// picture does. Taking it out as well (remove) would put a changed set on once more, without the garment, and take a
+// piece from the game that the body still wore a moment ago.
+void retire(uint32_t kit, const Added& now)
+{
+    Added* a = added(kit);
+    if (!a || a->kit == now.kit)
+        return;
+    list_out(*a);
+    a->kind = -1;  // (no "My imports" row counts it)
+    int sets = 0;
+    for (WearSet* w : {&g_wear, &g_wear_alt})
+        for (auto* m : {&w->kinds, &w->was, &w->base})
+            for (auto& [k, v] : *m)
+                for (auto& i : v)
+                    if (i.h == kit)
+                        i = Item{now.kit, now.v}, ++sets;
+    if (sets)
+        cc_touch();  // the character file is saved with the piece that is worn
+    logf("additem: '%s' %08x is out of F5, %08x stands in its place%s", a->label.c_str(), kit, now.kit, sets ? " (in the sets too)" : "");
+}
 void cat_out(Added& a)
 {
     Lock lk;
@@ -1140,6 +1233,7 @@ void tick()
 {
     if (!g_known_read)
         known_read();
+    garment_picture::tick();
     host_tick();
     if (g_rm.st != 1 || g_now < g_rm.next)
         return;

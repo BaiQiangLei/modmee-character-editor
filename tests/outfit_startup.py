@@ -156,6 +156,14 @@ int main(int,char** argv){
         b[0]=0xE9;memcpy(&b[1],&distance,4);for(int i=5;i<12;++i)b[i]=0xCC;
         put(game+S_LOCK_ENTER.rva,b);
         tick();started(game,1);
+    }else if(test=="lock_hook"){              // an ordinary hook on the same function (#129): five bytes, nothing filled in
+        g_host.named=game;image(game,PAGE_EXECUTE_READ);
+        regions.push_back({runner,0x1000,PAGE_EXECUTE_READ,runner});
+        auto b=S_LOCK_ENTER.bytes;
+        const int32_t distance=int32_t(int64_t(runner)-int64_t(game+S_LOCK_ENTER.rva+5));
+        b[0]=0xE9;memcpy(&b[1],&distance,4);
+        put(game+S_LOCK_ENTER.rva,b);
+        tick();started(game,4);
     }else if(test=="changed" || test=="changed_named"){  // unknown code: refused, and told as it is in the game's image
         image(game,PAGE_EXECUTE_READ);
         other_dll(big,300u<<20);              // the biggest image is another program library (#115)
@@ -171,6 +179,20 @@ int main(int,char** argv){
         g_host.named=game;image(game,PAGE_EXECUTE_READ);
         *(uint8_t*)(game+S_LOCK_LEAVE.rva+3)=0xCC;
         run_to(1);refused(game,"leave mismatch","game+04d9dab0 has 48 8b 01 cc 49");
+        assert(!strstr(pool_hint(),"lock_leave_front"));   // any other change: the setting would not help
+    }else if(test=="front_off" || test=="front_on"){   // another mod's function in front of lock-leave (#127)
+        g_host.named=game;image(game,PAGE_EXECUTE_READ);
+        regions.push_back({runner,0x1000,PAGE_EXECUTE_READ,runner});
+        auto b=S_LOCK_LEAVE.bytes;
+        const int32_t distance=int32_t(int64_t(runner)-int64_t(game+S_LOCK_LEAVE.rva+5));
+        b[0]=0xE9;memcpy(&b[1],&distance,4);b[5]=0xCC;
+        put(game+S_LOCK_LEAVE.rva,b);
+        g_leave_front=test=="front_on";
+        if(g_leave_front){tick();started(game,4);}
+        else{
+            run_to(1);refused(game,"leave mismatch","game+04d9dab0 has e9 ");
+            assert(strstr(pool_hint(),"lock_leave_front=1") && said.find(pool_hint())!=std::string::npos);
+        }
     }else if(test=="recovers"){               // a runner still at work on the page: no verdict before 20 s
         g_host.named=game;image(game,PAGE_EXECUTE_READ);
         const auto own=S_LOCK_ENTER.bytes;auto half=own;half[0]=0xE9;
@@ -186,5 +208,5 @@ with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/'startup'
     subprocess.run(['clang++','-std=c++20','-O1','-Wall','-Werror','-Wno-format-security','-Wno-unused-function','-Wno-unused-variable','-fsanitize=address,undefined','-x','c++','-','-o',exe],
                    input=code,text=True,check=True)
-    for case in ('header','late','code','vise','copy','copy_alone','lock','changed','changed_named','leave','recovers'):
+    for case in ('header','late','code','vise','copy','copy_alone','lock','lock_hook','changed','changed_named','leave','front_off','front_on','recovers'):
         subprocess.run([exe,case],check=True)

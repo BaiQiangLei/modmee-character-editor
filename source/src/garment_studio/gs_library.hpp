@@ -30,6 +30,9 @@ struct Entry {
     bool ok = false;
     std::string problem;
     bool has_kit() const { return !kit_name.empty(); }
+    // the second kit, which shows the garment's own picture (the first one is worn where the game does not take it)
+    std::string picture_kit, picture_manifest_sha256;
+    bool has_picture() const { return !picture_kit.empty(); }
 };
 inline std::string entry_text(const Entry& e)
 {
@@ -40,6 +43,8 @@ inline std::string entry_text(const Entry& e)
     s += "regions " + std::to_string(e.regions) + "\nbody " + (e.real_body ? "reference" : "mannequin") + "\n";
     if (e.has_kit())
         s += "kit " + e.kit_name + " " + e.kit_manifest_sha256 + "\n";
+    if (e.has_picture())
+        s += "picture_kit " + e.picture_kit + " " + e.picture_manifest_sha256 + "\n";  // (0.42.0 and older do not read this line)
     s += "created " + std::to_string(e.created) + "\nend\n";
     return s;
 }
@@ -87,11 +92,12 @@ inline Entry parse_entry(const std::string& text)
             e.regions = std::clamp(atoi(v.c_str()), 1, 8);
         else if (k == "body")
             e.real_body = v == "reference";
-        else if (k == "kit") {
+        else if (k == "kit" || k == "picture_kit") {
             const auto w = words(v);
-            if (w.size() != 2 || w[0].size() < 3 || w[0].size() > 24 || !hex64s(w[1]))
+            if (w.size() != 2 || w[0].size() < 3 || w[0].size() > 24 || !hex64s(w[1]) ||
+                w[0].find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string::npos)
                 fail("a saved garment has a bad kit line");
-            e.kit_name = w[0], e.kit_manifest_sha256 = w[1];
+            (k == "kit" ? e.kit_name : e.picture_kit) = w[0], (k == "kit" ? e.kit_manifest_sha256 : e.picture_manifest_sha256) = w[1];
         } else if (k == "created")
             e.created = strtoull(v.c_str(), nullptr, 10);
     }
@@ -126,6 +132,12 @@ inline Entry check(const fs::path& dir)
             const auto man = read_text(dir / ("additem-" + r.kit_name) / "manifest.txt", 1 << 20);
             if (sha256_hex(man) != r.kit_manifest_sha256)
                 fail("its kit changed");
+        }
+        if (r.has_picture()) {  // (not worth the garment: it is worn without)
+            const fs::path m = dir / ("additem-" + r.picture_kit) / "manifest.txt";
+            std::error_code ec;
+            if (!r.has_kit() || !fs::is_regular_file(m, ec) || sha256_hex(read_text(m, 1 << 20)) != r.picture_manifest_sha256)
+                r.picture_kit.clear(), r.picture_manifest_sha256.clear();
         }
         r.ok = true;
         return r;
@@ -173,8 +185,9 @@ inline fs::path to_trash(const fs::path& plugins, const fs::path& dir, const std
 // Make an entry from finished files: plan.txt, fit.mgf, fit.txt (and a kit folder, optional) in `from`.
 // replace (0.41.2): the id of the garment this one was edited from (Edit the fit): it goes to the trash once this one is in
 // place. Its id is the name and the fit's shape, so a changed fit got a new id and the old entry stayed beside it.
+// shown (0.42.1): the second kit, with the garment's own picture; the picture itself lies beside the fit in `from`.
 inline Entry save(const fs::path& plugins, const Plan& plan, const fs::path& from, const std::optional<kit::Result>& kit,
-                  const std::string& replace = {})
+                  const std::string& replace = {}, const std::optional<kit::Result>& shown = std::nullopt)
 {
     const auto fit = read_file(from / "fit.mgf", 64 << 20, "fitted garment");
     const Fitted f = mgf_read(fit);
@@ -193,6 +206,8 @@ inline Entry save(const fs::path& plugins, const Plan& plan, const fs::path& fro
     e.id = slug(e.label, 24) + "-" + plan.shape_key().substr(0, 8);
     if (kit)
         e.kit_name = kit->name, e.kit_manifest_sha256 = kit->manifest_sha256;
+    if (kit && shown)
+        e.picture_kit = shown->name, e.picture_manifest_sha256 = shown->manifest_sha256;
     const fs::path dir = lead_dir(plugins, plan.sex);
     std::error_code ec;
     fs::create_directories(dir, ec);
@@ -217,6 +232,14 @@ inline Entry save(const fs::path& plugins, const Plan& plan, const fs::path& fro
             if (ec)
                 fail("the kit could not be moved into the saved garment");
         }
+        if (kit && shown) {
+            fs::rename(shown->dir, stage / shown->dir.filename(), ec);
+            if (ec)
+                fail("the kit with its picture could not be moved into the saved garment");
+        }
+        // (without the player's colours: for the next change of them)
+        if (fs::is_regular_file(from / picnote::PICTURE_NAME, ec))
+            write_file_atomic(stage / picnote::PICTURE_NAME, read_file(from / picnote::PICTURE_NAME, picnote::MOST, "picture file"));
         write_text_atomic(stage / "entry.txt", entry_text(e));
         const fs::path final_dir = dir / e.id;
         if (fs::exists(final_dir, ec))

@@ -148,6 +148,31 @@ int run(){
     CHECK(click(Toggle,0) && studio::count()==2 && click(Try) && !g_wear.kinds.count(4));
     CHECK(click(Back) && ui.detail.empty() && says("Night out"));
 
+    // A piece of the look that is not selected - unticked, or it did not stay on before - leaves its place as it is worn:
+    // only what the look does not have comes off.
+    {
+        const Item boots=piece(15,0,1);
+        CHECK(boots.h && boots.h!=shoes.h);
+        const int kept_n=kept.n;
+        g_wear={};g_wd_seen={own,tee,boots,jeans2,hat};
+        CHECK(click(Select,0) && studio::count()==3);
+        for(size_t i=0;i<studio::st.rows.size();++i)if(studio::st.rows[i].put.h==shoes.h || studio::st.rows[i].put.h==jeans.h)CHECK(click(Toggle,int(i)));
+        CHECK(studio::count()==1 && click(Try));
+        now=wd_merge(g_wd_seen,g_wear,false);
+        CHECK(contains(now,jacket.h) && contains(now,boots.h) && contains(now,jeans2.h) && !contains(now,hat.h));
+        CHECK(!g_wear.kinds.count(15) && !g_wear.kinds.count(10) && g_wear.kinds.at(17).empty());
+        CHECK(click(Paste) && kept.set.kinds.at(4)==vector<Item>{jacket} && !kept.set.kinds.count(15) && !kept.set.kinds.count(10) && kept.set.kinds.at(17).empty());
+        kept.n=kept_n;
+        CHECK(click(Back));
+        hidden={shoes.h};
+        g_wear={};g_wd_seen={own,boots};
+        CHECK(click(Select,0) && studio::count()==2 && says("did not stay on last time") && click(Try));
+        now=wd_merge(g_wd_seen,g_wear,false);
+        CHECK(contains(now,boots.h) && !g_wear.kinds.count(15));
+        hidden.clear();
+        CHECK(click(Back));
+    }
+
     // A look with pieces this game does not have: each is named with the reason, and nothing else is taken off for it.
     g_wear={};g_wd_seen={own,tee,jeans2,hat};
     CHECK(click(Select,2) && studio::count()==1 && says("Varsity jacket  /  Cannot go on: the game does not know it here"));
@@ -210,6 +235,17 @@ int run(){
         CHECK(wd_satisfied(now,g_wear,false));
     }
 
+    // A hat the Studio noted but the player did not choose there: not put on, and the hat worn now stays.
+    {
+        const Item hat2=piece(17,0,1);
+        CHECK(hat2.h && hat2.h!=hat.h);
+        g_wear={};g_wd_seen={own,hat2};
+        write(head+"look\ta\nname\tOwn hat\n"+lucia+"whole\t"+on(jacket.h)+","+on(hat.h)+"\nown\t"+hx(hat.h)+"\nend\n");
+        reopen();CHECK(click(Select,0) && says("Not chosen in the Studio") && studio::count()==1 && click(Try));
+        now=wd_merge(g_wd_seen,g_wear,false);
+        CHECK(contains(now,jacket.h) && contains(now,hat2.h) && !contains(now,hat.h) && !g_wear.kinds.count(17));
+        CHECK(click(Back));
+    }
     // Two pieces of one kind that is worn one at a time: one of them stays selected, the other can be picked instead.
     const Item tee2=piece(0,0,1),shoes2=piece(15,0,1);
     CHECK(tee2.h && tee2.h!=tee.h && shoes2.h && shoes2.h!=shoes.h && !wd_stack(0) && !wd_stack(15));

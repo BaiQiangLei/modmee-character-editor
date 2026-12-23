@@ -1,4 +1,4 @@
-Modmee Character Editor 0.42.0
+Modmee Character Editor 0.42.1
 Windows x64   |   Universal installer   |   GPL-3.0
 
 New in F5 > Clothes

@@ -12,6 +12,13 @@ message showed. Read from the code (and a 12-11 log of the owner's: "dress(addit
 This replays the production world_tick and put_on_its_way (garment_studio.inc) and the request finishing (plugin.cpp
 on_tick) against a small game: the played body, one request slot, the wardrobe keeper's own put-on. Each case also runs
 the 0.41.1 code (the same text with the old lines) to show the failure it fixes.
+
+After 0.42.0 (GUESS garment_picture=1): a garment saved with its own picture goes on from the kit that shows it; where the
+game does not take that kit, or shows something else on it at the third look, the plain kit goes on, once, and takes its place
+in F5's sets; nothing is taken out of the game's list for that, so the next Wear does not wait, and the same garment then goes
+on in one colour at once. A second Wear asks again for the picture and its name. A take-off finds either piece. The note in F5
+says why a garment is worn in one colour. Region colours that do not go on say why, one line for each reason. put(), retire()
+and picture_again() are the real ones (local_garment.inc).
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -31,6 +38,7 @@ def check(name, ok):
 
 
 studio = (src / 'garment_studio.inc').read_text()
+local = (src / 'local_garment.inc').read_text()
 plugin = (src / 'plugin.cpp').read_text()
 readme = (root / 'README.md').read_text()
 
@@ -41,9 +49,12 @@ def cut(text, start, end, inclusive=True):
     return text[i:j + (len(end) if inclusive else 0)]
 
 
-structs = cut(studio, 'struct Pending {', 'std::vector<Worn> g_worn;\n')
+structs = cut(studio, 'struct Pending {', 'std::vector<Worn> g_worn;\n') + 'std::set<uint32_t> g_not_drawn;\n'
+pieces = cut(local, 'bool picture_again(', '\n}\n') + cut(local, 'bool put(const Added& a, bool on, uint32_t without = 0)\n', '\n}\n')
+pieces += cut(local, 'void retire(uint32_t kit, const Added& now)\n', '\n}\n')
 note = cut(studio, 'void world_note(const Pending& p,', '\n}\n')
 ways = cut(studio, 'const char* put_on_its_way(uint32_t who, bool& guess)', '\n}\n')
+looks = cut(studio, 'void picture_look(Worn& w)\n{', '\n}\n') + cut(studio, 'const ai::Added* listed(const std::filesystem::path& kit, uint32_t item)\n{', '\n}\n')
 tick = cut(studio, 'void world_tick()\n{', '\n}\n')
 finish = cut(plugin, '    // request-mode apply finishing\n', '        g_pending=0xFFFFFFFF;\n        return;\n    }\n')
 hold = cut(tick, '        {  // 0.41.2: a put-on still on its way goes first', '        if (!p.on) {', inclusive=False)
@@ -63,6 +74,8 @@ code = r'''
 #include <cstdio>
 #include <filesystem>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -156,29 +169,59 @@ bool busy(std::string& why)
     return false;
 }
 }
-namespace ai {
-struct Added { uint32_t kit = 0; uint32_t v = 0; bool in_cat = true; std::string label; };
-std::vector<Added> g_items;
-std::string g_add_why;
-const Added* added(uint32_t h) { for (const auto& a : g_items) if (a.kit == h) return &a; return nullptr; }
-void add(const std::string& kit, int, bool) { g_items.push_back(Added{uint32_t(std::stoul(kit, nullptr, 16)), 0, true, "kit " + kit}); }
-bool put(const Added& a, bool on)  // local_garment.inc put: the body now, without the import, with it when on
+// ---- places (0xA00x and 0xB00x stand on the same one) and F5's sets of the two leads
+uint32_t wd_slot(uint32_t h) { return h >= 0xA000 ? 0x50 + (h & 0xF) : 0; }
+struct WearSet { std::map<int, std::vector<Item>> kinds, was, base; } g_wear, g_wear_alt;
+int g_touched = 0;
+void cc_touch() { ++g_touched; }
+bool dress(vise::NativeHandle, const std::vector<Item>& w, const char*) { dress(w); return true; }
+// ---- the picture code (garment_picture.inc, tests/garment_name.py): asked for one garment's picture
+namespace garment_name { struct Look { uint64_t picture = 0; }; }
+namespace garment_picture {
+int g_ready = 0, g_seen = 0;
+std::string g_lost;      // why the picture cannot be put back
+uint64_t g_other = 0;    // the kit holds this one now
+bool ready(const std::filesystem::path& kit, const std::string&, uint64_t, garment_name::Look& look, std::string& why)
 {
-    std::vector<Item> w;
-    for (const auto& i : g_body) if (i.h != a.kit) w.push_back(i);
-    if (on) w.push_back(Item{a.kit, a.v});
-    if (!on && w.size() == g_body.size()) return false;
-    g_dress_soft = true;
-    dress(w);
-    g_dress_soft = false;
+    ++g_ready;
+    if (!g_lost.empty()) return why = g_lost, false;
+    look.picture = g_other ? g_other : 0x7700000000ull + std::stoul(kit.string(), nullptr, 16);
     return true;
 }
+void seen_on() { ++g_seen; }
 }
-bool apply_regions_called = false;
+namespace ai {
+struct Added { uint32_t kit = 0; uint32_t v = 0; bool in_cat = true; std::string label, kit_name; uint64_t picture = 0; uint32_t place = 0, donor = 0xD0; int kind = 3; };
+std::vector<Added> g_items;
+std::string g_add_why;
+Added* added(uint32_t h) { for (auto& a : g_items) if (a.kit == h) return &a; return nullptr; }
+int g_adds = 0;
+std::string g_refuse_picture;  // why the game does not take a kit with a picture (from 0xB000 on)
+std::vector<uint32_t> g_out;   // pieces that left F5's cards
+void list_out(const Added& a) { g_out.push_back(a.kit); }
+uint64_t picture_of(uint32_t h) { return h; }
+void add(const std::string& kit, int, bool)
+{
+    const uint32_t h = uint32_t(std::stoul(kit, nullptr, 16));
+    ++g_adds;
+    if (h >= 0xB000 && !g_refuse_picture.empty()) { g_add_why = g_refuse_picture; return; }
+    g_items.push_back(Added{h, 0, true, "kit " + kit, "gs" + kit, h >= 0xB000 ? 0x7700000000ull + h : 0, wd_slot(h)});
+}
+/*PIECES*/
+}
+namespace garment_picture {
+int g_drawn = 1, g_looks = 0;
+int drawn(uintptr_t ped, uint32_t item, uint64_t key, std::string& how) { ++g_looks; how = "asked"; return ped && key == 0x7700000000ull + item ? g_drawn : -7; }
+std::string state(uint64_t) { return "its state"; }
+}
+int g_colour_tries = 0;
+std::string (*g_colours)(int) = [](int) { return std::string("no block"); };  // why the colours do not go on, per try ("": they do)
 '''
-code += 'namespace now_ {\nnamespace gstudio {\n' + structs + '\nmgs::wear::Notes g_notes;\n' + note + '\nbool apply_regions(Worn&) { return false; }\n' + ways + '\n' + tick + '\n}\n'
+colours = 'bool apply_regions(Worn& w, std::string& why) { why = g_colours(g_colour_tries++); if (why.empty()) w.block = 1; return why.empty(); }\n'
+code = code.replace('/*PIECES*/', pieces)
+code += 'namespace now_ {\nnamespace gstudio {\n' + structs + '\nmgs::wear::Notes g_notes;\n' + note + '\n' + colours + ways + '\n' + looks + tick + '\n}\n'
 code += 'void finish(bool is_lucia)\n{\n    const auto ped = g_me;\n' + finish + '}\n}\n'
-code += 'namespace old_ {\nnamespace gstudio {\n' + structs + '\nmgs::wear::Notes g_notes;\n' + note + '\nbool apply_regions(Worn&) { return false; }\n' + old_tick + '\n}\n'
+code += 'namespace old_ {\nnamespace gstudio {\n' + structs + '\nmgs::wear::Notes g_notes;\n' + note + '\n' + colours + looks + old_tick + '\n}\n'
 code += 'void finish(bool is_lucia)\n{\n    const auto ped = g_me;\n' + old_finish + '}\n}\n'
 code += r'''
 int failed = 0;
@@ -199,8 +242,12 @@ void reset(uint32_t who)
     g_who_played = g_cc_who = who, g_body = base(), g_set.clear(), g_pending = 0xFFFFFFFF, g_pending_soft = false;
     g_asked.clear(), g_replaced = g_applied = 0, g_wd_keep_kick = 0, g_wd_keep_done_at = -1e9, g_keep = {}, g_ol_stuck = false;
     iu::g_copy = false, ai::g_items.clear(), g_log.clear(), g_ol.who = who;
+    ai::g_adds = 0, ai::g_refuse_picture.clear(), ai::g_out.clear(), g_colour_tries = 0, g_wear = {}, g_wear_alt = {}, g_touched = 0;
+    garment_picture::g_ready = 0, garment_picture::g_lost.clear(), garment_picture::g_other = 0;
+    g_colours = [](int) { return std::string("no block"); };
+    garment_picture::g_drawn = 1, garment_picture::g_looks = garment_picture::g_seen = 0;
     now_::gstudio::g_pending.clear(), now_::gstudio::g_worn.clear(), old_::gstudio::g_pending.clear(), old_::gstudio::g_worn.clear();
-    now_::gstudio::g_notes.clear(), old_::gstudio::g_notes.clear();
+    now_::gstudio::g_notes.clear(), old_::gstudio::g_notes.clear(), now_::gstudio::g_not_drawn.clear();
     now_::gstudio::world_tick(), old_::gstudio::world_tick();  // (F5 open: the close stamp starts again)
 }
 // F5 closes at 100 s; passes every 0.1 s: the studio first (gs_tick), then the keeper (cc_tick), then the request
@@ -320,6 +367,120 @@ int main()
     CHECK(has(0xA009) && logged("imp9 waits - his look machine is still at work (at most 10 s) (GUESS wear_waits=1)") &&
           logged("imp9 goes on after 10 s though his look machine is still at work"));
     puts("PASS GUESS wear_waits=1: a Wear waits for the changed set the close puts on (0: the set took it off); capped at 10 s");
+
+    // 5. GUESS garment_picture=1: the kit with the garment's own picture first (0xB00x), the plain one (0xA00x) in its place
+    auto both = [](uint32_t plain, uint32_t picture, int regions = 3) {
+        auto p = wear<now_::gstudio::Pending>(plain, 95);
+        char k[16];
+        snprintf(k, sizeof k, "%x", picture);
+        p.picture_kit = k, p.picture_item = picture, p.regions = regions;
+        return p;
+    };
+    auto lines = [](const char* s) { return std::count_if(g_log.begin(), g_log.end(), [&](const std::string& l) { return l.find(s) != std::string::npos; }); };
+    for (const uint32_t who : {PERSCHAR_JASON, PERSCHAR_LUCIA}) {  // shown: it stays, one look, no colours put on over it
+        reset(who);
+        now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+        run(NOW, 140);
+        CHECK(has(0xB001) && !has(0xA001) && g_applied == 1 && ai::g_adds == 1 && garment_picture::g_looks == 1 && garment_picture::g_seen == 1 && !g_colour_tries);
+        CHECK(logged("imp1 worn as 0000b001 (its own picture)") && logged("0000b001 shows its own picture (asked; its state)") && logged("0000b001 still on"));
+        CHECK(now_::gstudio::g_pending.empty() && !now_::gstudio::g_worn.back().picture && !now_::gstudio::g_worn.back().plain);
+    }
+    // the game does not take it: the plain one in the same pass, and the log says why
+    reset(PERSCHAR_LUCIA);
+    ai::g_refuse_picture = "the table is full";
+    now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+    run(NOW, 140);
+    CHECK(has(0xA001) && !has(0xB001) && g_applied == 1 && ai::g_adds == 2 && !garment_picture::g_looks &&
+          logged("imp1 goes on in one colour, without its own picture - the table is full") && logged("imp1 worn as 0000a001") && !logged("(its own picture)") &&
+          now_::gstudio::g_notes.text() == "Wearing 'kit a001' on Lucia, in one colour: the table is full.");
+    // the game shows something else on it: looked at 5, 10 and 15 s after, then the plain one goes on, once
+    reset(PERSCHAR_LUCIA);
+    garment_picture::g_drawn = 0;
+    now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+    run(NOW, 114);
+    CHECK(has(0xB001) && !has(0xA001) && garment_picture::g_looks == 2 && !garment_picture::g_seen);
+    run(NOW, 170);
+    CHECK(!has(0xB001) && has(0xA001) && g_body.size() == base().size() + 1);
+    CHECK(g_applied == 2 && ai::g_adds == 2 && garment_picture::g_looks == 3 && lines("does NOT show its own picture (asked; its state) - worn in one colour instead") == 1);
+    CHECK(now_::gstudio::g_pending.empty() && !logged("0000a001 shows") && now_::gstudio::g_not_drawn.count(0xB001) &&
+          now_::gstudio::g_notes.text().find("Wearing 'kit a001' on Lucia, in one colour: the game did not draw its own colours.") != std::string::npos);
+    // that piece left F5's cards, and it stays in the game's list: nothing waits for a remove
+    CHECK(ai::g_out == std::vector<uint32_t>{0xB001} && ai::added(0xB001) && ai::added(0xB001)->in_cat && ai::added(0xB001)->kind == -1 && !g_touched);
+    // F5 was open in between and its set holds the piece: the plain one takes its place there, on both leads' sets
+    reset(PERSCHAR_JASON);
+    garment_picture::g_drawn = 0;
+    now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+    run(NOW, 104);
+    g_wear.kinds[3] = {{0x101, 0}, {0xB001, 0}}, g_wear.was[3] = {{0x102, 0}}, g_wear_alt.base[3] = {{0xB001, 0}};
+    run(NOW, 170);
+    CHECK(has(0xA001) && !has(0xB001) && g_wear.kinds[3].size() == 2 && g_wear.kinds[3][0].h == 0x101 && g_wear.kinds[3][1].h == 0xA001 && g_wear.was[3][0].h == 0x102 &&
+          g_wear_alt.base[3][0].h == 0xA001 && g_touched == 1 && logged("0000b001 is out of F5, 0000a001 stands in its place (in the sets too)"));
+    // it cannot be read: it stays as it is
+    reset(PERSCHAR_LUCIA);
+    garment_picture::g_drawn = -1;
+    now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+    run(NOW, 170);
+    CHECK(has(0xB001) && !has(0xA001) && g_applied == 1 && garment_picture::g_looks == 3 && ai::g_out.empty() &&
+          lines("whether it shows its own picture cannot be read") == 1);
+    // something else is worn by then: nothing is put on
+    reset(PERSCHAR_LUCIA);
+    garment_picture::g_drawn = 0;
+    now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+    run(NOW, 103);
+    g_body = base();
+    run(NOW, 170);
+    CHECK(!has(0xB001) && !has(0xA001) && g_applied == 1 && !garment_picture::g_looks && lines("0000b001 is not worn any more") == 1);
+    puts("PASS GUESS garment_picture=1: the kit with the picture goes on; refused, or shown without it at the third look, the plain kit goes on once, in the sets too");
+    // a second Wear: the piece is in the list already; the picture and its name are asked for again (a load may have lost them)
+    for (int k = 0; k < 3; ++k) {
+        reset(PERSCHAR_LUCIA);
+        now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+        run(NOW, 110);
+        CHECK(has(0xB001) && ai::g_adds == 1 && !garment_picture::g_ready);
+        g_body = base();  // (a load: the game dresses her itself)
+        if (k == 1) garment_picture::g_lost = "the game's table of picture names is full (9 of 9)";
+        if (k == 2) garment_picture::g_other = 5;
+        const int seen = garment_picture::g_seen;
+        now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+        now_::gstudio::g_pending.back().at = g_now;
+        run(NOW, 130);
+        CHECK(garment_picture::g_ready == 1 && has(k ? 0xA001 : 0xB001) && !has(k ? 0xB001 : 0xA001) && ai::g_adds == (k ? 2 : 1));
+        CHECK(garment_picture::g_looks == (k ? 1 : 2) && garment_picture::g_seen == seen + (k == 1 ? 0 : 1));
+        CHECK(!k || logged(k == 1 ? "without its own picture - the game's table of picture names is full (9 of 9)" : "without its own picture - its kit holds another picture now"));
+    }
+    puts("PASS a second Wear asks again for the picture and its name; what cannot be put back is worn in one colour");
+    // take-off: whichever of the two is worn
+    for (const uint32_t worn : {0xA001u, 0xB001u}) {
+        reset(PERSCHAR_LUCIA);
+        g_body.push_back({worn, 0});
+        ai::g_items.push_back({worn, 0, true, "kit", "gs", 0});
+        auto p = both(0xA001, 0xB001);
+        p.on = false;
+        now_::gstudio::g_pending.push_back(p);
+        run(NOW);
+        CHECK(!has(worn) && g_body.size() == 3 && g_applied == 1 && now_::gstudio::g_notes.text() == "Taken off.");
+    }
+    puts("PASS a take-off finds the piece with the picture and the plain one");
+
+    // 6. region colours of the plain piece: also with one region, six tries, one line for each reason
+    for (const int regions : {1, 3}) {
+        reset(PERSCHAR_LUCIA);
+        g_colours = [](int n) { return n < 2 ? std::string("no played body") : std::string("the game gives it no colour block"); };
+        auto p = wear<now_::gstudio::Pending>(0xA001, 95);
+        p.regions = regions;
+        now_::gstudio::g_pending.push_back(p);
+        run(NOW, 170);
+        CHECK(g_colour_tries == 6 && lines("the colours of 0000a001 did not go on") == 2 && lines("(try 1 of 6) - no played body") == 1 &&
+              lines("(try 3 of 6) - the game gives it no colour block") == 1);
+    }
+    reset(PERSCHAR_LUCIA);
+    g_colours = [](int n) { return n < 1 ? std::string("no played body") : std::string(); };
+    auto p = wear<now_::gstudio::Pending>(0xA001, 95);
+    p.regions = 2;
+    now_::gstudio::g_pending.push_back(p);
+    run(NOW, 170);
+    CHECK(g_colour_tries == 2 && lines("did not go on") == 1);
+    puts("PASS region colours that do not go on say why, one line for each reason (0.42.0: silence)");
     return failed ? 1 : 0;
 }
 '''
@@ -354,6 +515,20 @@ check('put_on_its_way: the Wear\'s own request first and always; the GUESS list 
       ways.index('guess = true;'))
 check('world_tick: no polling - nothing is put on again; the hold re-queues the Wear, the cap is 10 s',
       'q.hold.step(busy ? busy : "", g_now, 10.0, fresh)' in tick and tick.count('ai::put(') == 2)
+# (the game test decides whether it goes out as 1 or 0: code, new ini and README have to say the same)
+picture_on = 'bool garment_picture = true;' in plugin
+check('ini: garment_picture is on or off by default (GUESS), is read, written to a new ini and logged',
+      picture_on != ('bool garment_picture = false;' in plugin) and 'k == "garment_picture"' in plugin and '"garment_picture=%d\\n"' % picture_on in plugin and
+      'config: garment_picture=%d (GUESS' in plugin and 'int(g_cfg.garment_picture)' in plugin)
+check('a garment the game did not draw in its own colours goes on in one colour at once the next time; the note in F5 says why',
+      'g_not_drawn.count(picture_item_of(e))' in studio and studio.count('p.one_colour = no_picture = ') == 3 and 'g_not_drawn.insert(w.item);' in looks and
+      'ai::put(*a, true, p.gave_up)' in tick and 'ai::retire(p.gave_up, *a);' in tick and 'ai::remove(' not in studio)
+check('README: the garment_picture row', '| `garment_picture` | %d (the default; new in 0.42.1)' % picture_on in readme)
+check('ini: garment_fit defaults on, is read, written to a new ini and logged; Garment Studio reads the same line',
+      'bool garment_fit = true;' in plugin and 'k == "garment_fit"' in plugin and '"garment_fit=1\\n"' in plugin and
+      'config: garment_fit=%d (' in plugin and 'int(g_cfg.garment_fit)' in plugin and
+      'ini_on(plugins, "garment_fit", true)' in (src / 'garment_studio/helper_main.cpp').read_text())
+check('README: the garment_fit row', '| `garment_fit` | 1 (the default; new in 0.42.1)' in readme)
 check('README: the wear_waits row', '| `wear_waits` | 1 (the default; new in 0.41.2)' in readme)
 if failures:
     print('wear_close: FAILED ' + ', '.join(failures))

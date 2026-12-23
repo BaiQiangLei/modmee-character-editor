@@ -833,6 +833,23 @@ int main(int argc, char** argv)
         for (const std::string& bad : bads)
             CHECK(!ix::copyface_line("copyface", bad, o));
         CHECK(ix::copyface_line("copyfacebefore", "jaw_s 0.0500", o) && !ix::copyface_line("copyfacebefore", "jaw_s 99", o) && !ix::copyface_line("copyfacename", "", o));
+        // the donor's name keeps its letters (a saved character named with Ctrl+V, its face copied: "<name> (<person>)");
+        // control characters and direction overrides never travel, and a name with nothing left to show is still refused
+        const std::string lin = "\xe6\x9e\x97", lusia = "\xd0\x9b\xd1\x83\xd1\x81\xd0\xb8\xd1\x8f";
+        CHECK(ix::copyface_line("copyfacename", lin + " (Mia)", o) && o == "copyfacename " + lin + " (Mia)");
+        CHECK(ix::copyface_line("copyfacename", "Zo\xc3\xab", o) && o == "copyfacename Zo\xc3\xab");
+        CHECK(ix::copyface_line("copyfacename", lusia + " " + lusia, o) && o == "copyfacename " + lusia + " " + lusia);
+        CHECK(ix::copyface_line("copyfacename", "Mia\xe2\x80\xae (Andy)\x01", o) && o == "copyfacename Mia (Andy)");
+        CHECK(!ix::copyface_line("copyfacename", "\xe2\x80\xae \x01", o));
+        // Share names an unnamed character after its card's label, which names the copied face: the same letters stay,
+        // an ASCII title is as before, and a long one is still cut at 80 bytes, between characters
+        CHECK(ix::export_title("", false, 1, "Mandy with the face of " + lin + " (Mandy)") == "Lucia 1 - Mandy with the face of " + lin + " (Mandy)");
+        CHECK(ix::export_title("", false, 2, "own look with the face of " + lin) == "Lucia 2 - own look with the face of " + lin);
+        CHECK(ix::export_title("", true, 12, "Zo\xc3\xab\xe2\x80\xae\x01 ") == "Jason 12 - Zo\xc3\xab");
+        CHECK(ix::export_title("", true, 3, "") == "Jason 3" && ix::export_title("", false, 4, std::string(100, 'a')) == "Lucia 4 - " + std::string(70, 'a'));
+        std::string lins, fits;
+        for (int i = 0; i < 40; ++i) { lins += lin; if (i < 23) fits += lin; }
+        CHECK(ix::export_title("", false, 5, lins) == "Lucia 5 - " + fits);
         const std::vector<std::string> body = {"look ", "face jaw_s 0.00000", "face head_w 0.10000", head, "copyfacename Mia", "copyfacebefore jaw_s 0.0500",
                                                "copyfacebefore nose_w -0.0300", "x" + andy, "xcopyfacename Andy"};
         std::vector<std::string> rec = {"person 00000000000000b2 1.000000 1.000000", "item " + hex8(H_MIA) + " 00000004", "item 22222224 00000000", "item 33333335 00000000",
@@ -841,6 +858,13 @@ int main(int argc, char** argv)
         h.version = 1, h.kind = "saved", h.who = "lucia", h.sex = "female", h.name = "Party";
         ix::File f;
         CHECK(ix::parse(ix::write(h, body, {}, rec), f, [](uint32_t) { return true; }) && f.dropped == 0 && f.body == body && f.rec == rec);
+        {  // Share's own check (ix_write_new): every row comes back, none dropped - also with names in other scripts
+            std::vector<std::string> named = body;
+            named[4] = "copyfacename " + lin + " (Mia)";
+            named[8] = "xcopyfacename " + lusia;
+            ix::File nf;
+            CHECK(ix::parse(ix::write(h, named, {}, rec), nf, [](uint32_t) { return true; }) && nf.dropped == 0 && nf.body == named);
+        }
         CHECK(ix::copyface_model(f.body, false) == MIA && ix::copyface_model(f.body, true) == ANDY);
         const auto onJason = ix::saved_rows(f, true);  // Jason's slot: the woman's face goes with his set for a woman's body
         CHECK(std::count(onJason.begin(), onJason.end(), "x" + head) == 1 && std::count(onJason.begin(), onJason.end(), andy) == 1);

@@ -18,6 +18,9 @@ barber = (root/'tests/barber_swaps.py').read_text()
 exec(barber[:barber.index('int main(){')] + '"""')
 gate = (src/'dressgate.inc').read_text()
 rule = src/'salon.inc'
+if 'start_dress' not in code:
+    code = code.replace('bool dress_v2=false,', 'bool start_dress=true,dress_v2=false,', 1)
+    code = code.replace('#include <cstring>\n', '#include <cstring>\n#include "core/redress.hpp"\n', 1)
 if 'salon_picks' not in code:
     code = code.replace('bool dress_v2=false,', 'bool dress_v2=false,salon_picks=true,', 1)
 code = code.replace('#include <cstring>\n', '#include <cstring>\n#include <array>\n#include <atomic>\n#include <memory>\n#include <set>\n', 1)
@@ -29,7 +32,7 @@ bool available(uint32_t,const WearSet&){return false;}
 bool mixed_cut(uint32_t,const WearSet&,const Row&,const Item&){return false;}
 }
 namespace vise { struct NativeHandle{uint64_t lo=0,hi=0;bool valid()const{return lo!=0;}}; }
-struct GtRegs{uint64_t rcx=11,rdx=0;};
+struct GtRegs{uint64_t r9=0,r8=1,rdx=0,rcx=11;};
 uint64_t g_base=1;
 bool talk=false;
 void gt_say(const char* f,...){if(!talk)return;va_list a;va_start(a,f);vprintf(f,a);va_end(a);puts("");}
@@ -97,7 +100,7 @@ const char* gt_why_not(uint32_t who,bool=false){  // the reasons of the source t
     if(who!=PERSCHAR_JASON && who!=PERSCHAR_LUCIA)return "not Lucia or Jason";
     return "";
 }
-int touched=0;
+""" + ("redress::Steps g_gt_steps;\nuint32_t g_gt_steps_left=0;\n" if "g_gt_steps" in gate else "") + r"""int touched=0;
 void cc_touch(){++touched;}
 void gt_note_game(uint32_t who,Row pieces,bool from_game){
     if((who==PERSCHAR_LUCIA||who==PERSCHAR_JASON) && who==g_who_played && story_body::own(who,story_body::inspect(pieces)))

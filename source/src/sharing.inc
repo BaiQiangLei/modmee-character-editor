@@ -197,6 +197,10 @@ void restore(const Card& c,const std::string& bytes)
             if (ec || !writeNew(slot(c.who,n),bytes)) {
                 g_cc_note="Restore failed. Check modmee_saved access. Existing saves kept."; return;
             }
+            // The place may be a removed character's: its portrait goes, as for an import.
+            const uint32_t key=tb_slot_key(c.who==PERSCHAR_JASON,n);
+            if (!g_su_thumb_dir.empty()) DeleteFileW(tb_path(SU_TB_PORTRAIT,key).c_str());
+            tb_set_have(SU_TB_PORTRAIT,key,2);
             cc_slots_scan();
             g_pe_slots_at=-1e9;
             g_focus_slot=n;

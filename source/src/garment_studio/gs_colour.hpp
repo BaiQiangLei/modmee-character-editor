@@ -30,13 +30,16 @@ inline V3 seen(const std::array<uint8_t, 3>& c)
 
 struct Input {
     const std::vector<image::Picture>* pictures = nullptr;
+    const std::vector<image::Picture>* large = nullptr;  // the same ones as fine as they are worth keeping (empty: no finer)
     std::vector<int> picture_of_part;                    // part -> picture (-1)
     std::vector<std::array<uint8_t, 3>> colour_of_part;  // part -> sRGB material colour
 };
 
-inline const image::Picture* picture(const Work& w, const Input& in, uint32_t v)
+inline const image::Picture* picture(const Work& w, const Input& in, uint32_t v, bool large = false)
 {
     const int p = w.part[v] < in.picture_of_part.size() ? in.picture_of_part[w.part[v]] : -1;
+    if (large && p >= 0 && w.any_uv && in.large && size_t(p) < in.large->size() && !(*in.large)[size_t(p)].px.empty())
+        return &(*in.large)[size_t(p)];
     return p >= 0 && w.any_uv && in.pictures && size_t(p) < in.pictures->size() ? &(*in.pictures)[size_t(p)] : nullptr;
 }
 

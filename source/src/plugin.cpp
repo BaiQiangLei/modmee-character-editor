@@ -104,13 +104,15 @@
 // <random>, <optional>, <set>) must not be opened inside it.
 #include "garment_studio/gs_ui.hpp"
 #include "garment_studio/gs_wear.hpp"  // (here, outside the anonymous namespace garment_studio.inc is read in)
+#include "garment_studio/gs_picnote.hpp"
+#include "core/garment_name.hpp"  // (garment_picture.inc)
 #include "garment_studio/gs_export.hpp"  // (furrvi_studio.inc)
 #include "gtafits.hpp"
 #include "models/wire.hpp"
 #include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.42.0"
+#define CORE_VERSION "0.42.1"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -435,11 +437,14 @@ bool runs_code(uintptr_t a, size_t n)
 // game's lock-enter: a jump over its first 12 bytes (e9 and the distance, then seven cc), the rest of the function as it was.
 // Every caller in the game goes through that jump, with the same argument and the game's own lock-leave, so ours may too.
 // Only this exact form counts, and only when the jump ends in code outside the game's image: any other change still refuses.
-bool lock_enter_replaced(const uint8_t* now, const Site& s, uintptr_t base)
+// GUESS (0.42.1, #129, from one player's log on Vodka 0.8.1; not tried in the game): something else there puts an ordinary hook
+// on the same function. The jump then takes five bytes, exactly the first three instructions, and nothing is filled in behind it.
+// The game's callers go through it all the time as well. 0.42.0 stopped before the editor here, so F5 never opened.
+bool lock_jump(const uint8_t* now, const Site& s, uintptr_t base, int cut)  // `cut` = how many of the 16 bytes are not the game's
 {
-    if (s.rva != S_LOCK_ENTER.rva || s.bytes.size() != 16 || now[0] != 0xE9 || memcmp(now + 12, s.bytes.data() + 12, 4) != 0)
+    if (s.bytes.size() != 16 || now[0] != 0xE9 || memcmp(now + cut, s.bytes.data() + cut, 16 - cut) != 0)
         return false;
-    for (int i = 5; i < 12; ++i)
+    for (int i = 5; i < cut; ++i)
         if (now[i] != 0xCC)
             return false;
     int32_t distance = 0;
@@ -447,13 +452,28 @@ bool lock_enter_replaced(const uint8_t* now, const Site& s, uintptr_t base)
     const uintptr_t to = base + s.rva + 5 + static_cast<intptr_t>(distance);
     return (to < base || to >= base + IMAGE_SIZE_1021) && runs_code(to, 1);
 }
+bool lock_enter_replaced(const uint8_t* now, const Site& s, uintptr_t base)
+{
+    return s.rva == S_LOCK_ENTER.rva && (lock_jump(now, s, base, 12) || lock_jump(now, s, base, 5));
+}
+// GUESS (#127; modmee.ini lock_leave_front, off = as 0.42.0: Modmee stops before the editor): another mod puts a function of
+// its own in front of the game's lock-leave before the game starts: a jump over the first six bytes (e9 and the distance, then one
+// cc), the rest as it was. That function has work of its own only for the lock of the game's scripts and always runs the game's
+// lock-leave afterwards, so the outfit pool's lock can go through it. The two mods were never seen running together.
+bool g_leave_front = false;  // load_cfg
+bool g_leave_found = false;  // the last refusal was this form: pool_hint names the setting
+bool lock_leave_fronted(const uint8_t* now, const Site& s, uintptr_t base)
+{
+    return s.rva == S_LOCK_LEAVE.rva && lock_jump(now, s, base, 6);
+}
 PoolResult site_result(const Site& s)
 {
     uint8_t buf[32] = {};
     if (!g_base || s.bytes.empty() || s.bytes.size() > sizeof buf ||
         !safe_read(g_base + s.rva, buf, s.bytes.size()))
         return PoolResult::Unreadable;
-    return memcmp(buf, s.bytes.data(), s.bytes.size()) == 0 || lock_enter_replaced(buf, s, g_base) ? PoolResult::Ok : PoolResult::Mismatch;
+    return memcmp(buf, s.bytes.data(), s.bytes.size()) == 0 || lock_enter_replaced(buf, s, g_base) ||
+                   (g_leave_front && lock_leave_fronted(buf, s, g_base)) ? PoolResult::Ok : PoolResult::Mismatch;
 }
 bool site_ok(const Site& s) { return site_result(s) == PoolResult::Ok; }
 // VISE hooks a routine of the game with a jump over its first five bytes and leaves the rest as it was (its jump_hook.hpp).
@@ -481,6 +501,9 @@ std::string g_pool_found;  // ... and what is there instead: a log then shows wh
 // This advice never affects validation and never changes the launcher.
 const char* pool_hint()
 {
+    if (g_leave_found)
+        return "Another mod has put its own function in front of this one, so Modmee does not start. lock_leave_front=1 in modmee.ini lets it "
+               "start next to that mod after the next start of the game (new, not tried in the game yet). Else only one of the two can run.";
     if (strstr(pool_note(), "mismatch"))
         return "The runner or another mod has changed this part of the game in a way Modmee does not know. Update the runner, VISE and Modmee, "
                "then start once without other mods: that shows which one it is.";
@@ -492,10 +515,12 @@ void pool_found(const Site& s)
     char b[12];
     snprintf(b, sizeof b, "%08x", s.rva);
     g_pool_found = std::string("game+") + b;
+    g_leave_found = false;
     if (s.bytes.size() > sizeof now || !safe_read(g_base + s.rva, now, s.bytes.size())) {
         g_pool_found += " cannot be read";
         return;
     }
+    g_leave_found = lock_leave_fronted(now, s, g_base);
     auto hex = [&](const uint8_t* p) {
         std::string t;
         for (size_t i = 0; i < s.bytes.size(); ++i)
@@ -1949,10 +1974,25 @@ struct Config {
     // that hair on the main character not played when the game re-dresses them with their own stock cut. 0 = as 0.41.1
     // (the stock cut passed as the look and stayed until the player switched to them)
     bool companion_hair = true;
+    // GUESS (0.42.1, core/redress.hpp 5, dressgate.inc gt_body): the game puts some outfits on in two steps. While it
+    // loads, both steps keep the outfit the game asked for, and the mod's follows right after. 0 = as 0.42.0 (the second
+    // step could get the mod's; #125: Jason was not dressed by the game any more after a start like that)
+    bool start_dress = true;
+    // GUESS (0.42.1, lock_leave_fronted above, #127): Modmee also starts when another mod has put its own function in front of
+    // the game's lock-leave. Off, because the two have never been seen together: 0 = as 0.42.0, no key opens the editor then
+    bool lock_leave_front = false;
     // GUESS (0.41.2, garment_studio.inc put_on_its_way, garment_studio/gs_wear.hpp Hold): a Wear done when F5 closes
     // waits (at most 10 s) while Modmee's own put-ons for the close are on their way - the changed set, the look, the
     // original outfit - which are built from the body before it and would take it off again. 0 = as 0.41.1 (at once)
     bool wear_waits = true;
+    // GUESS (0.42.1, garment_picture.inc): a garment imported and saved from then on is worn with its own colours, as
+    // a picture the game loads. Where the game does not take the picture, the garment is worn in one colour as in 0.42.0
+    // (modmee.log says why). 0 = always as 0.42.0
+    bool garment_picture = true;
+    // 0.42.1 (read by the Garment Studio's helper, helper_main.cpp fit_it; here only for the log): sleeves and legs
+    // of a garment are laid onto the character's own, and cloth is lifted off skin that would show through. Counts for the
+    // next import or Edit. 0 = placed as in 0.42.0
+    bool garment_fit = true;
     // #118 (creator.inc pg_scene_part): changed people of the world keep their head, hair, skin and body in a scene, in
     // the scene's clothes. 0 = as 0.39.0 to 0.41.2 (they are themselves until the scene is over)
     bool npc_scenes = true;
@@ -1985,6 +2025,10 @@ struct Config {
     // GUESS (#104, iris_live.inc lookup_ok): other code in front of the game's locked texture lookup no longer refuses the
     // eye colours; that code is not called, the game's own find is asked under its lock. 0 = as 0.41.2 (no eye colours)
     bool iris_own_lookup = true;
+    // GUESS (0.42.1, #124, iris_live.inc kept_find): eye colours, imported characters and a garment's own picture get past another
+    // mod's jump in front of the game's texture find when it keeps the game's code behind it: Modmee calls that code, not the
+    // other mod's. Read from that mod's public source; the two were not seen together in the game. 0 = as 0.42.0 (refused)
+    bool lookup_front = true;
     // iris_live.inc game_roots (#124): the game's folder is also looked for on the runner's command line, in lmb.toml, in
     // game_dir below and in the other launchers' settings, after the places of 0.41.2. 0 = only those
     bool iris_find_folder = true;
@@ -2228,8 +2272,16 @@ const char* DEFAULT_INI =
     "look_redress=1\n"
     "# A swap whose look has its own hair: the one you are not playing keeps that hair, not their own stock haircut: 1 on, 0 as before 0.41.2\n"
     "companion_hair=1\n"
+    "# When a game starts, the game finishes dressing Jason (or Lucia) itself and your choices follow right after: 1 on, 0 as before 0.42.1\n"
+    "start_dress=1\n"
+    "# Start Modmee also next to a mod that has put its own function in front of one Modmee uses (modmee.log then says \"leave mismatch\"). Not tried in the game yet: 1 on, 0 as before 0.42.1\n"
+    "lock_leave_front=0\n"
     "# Wear in Custom clothing: the garment waits (at most 10 s) until the set or look that closing F5 puts on is on: 1 on, 0 as before 0.41.2\n"
     "wear_waits=1\n"
+    "# Experimental: garments you import and save from now on are worn in their own colours: 1 on, 0 in one colour as in 0.42.0\n"
+    "garment_picture=1\n"
+    "# Garments you import are laid onto the arms and legs, and no skin shows through. It counts for the next import or Edit: 1 on, 0 placed as in 0.42.0\n"
+    "garment_fit=1\n"
     "# Experimental: arms and legs of a character you import turn on the game's own joints. It counts for the next import: 1 on, 0 as before 0.42.0\n"
     "character_limbs=0\n"
     "# Experimental: the game's own wardrobe also lists the garments you saved in Custom clothing. Needs VISE 0.9.5 or newer; the game saves these items: 1 on, 0 off\n"
@@ -2256,6 +2308,8 @@ const char* DEFAULT_INI =
     "copied_head=1\n"
     "# Eye colours also work when other code stands in front of the game's texture lookup: 1 on, 0 as before 0.42.0\n"
     "iris_own_lookup=1\n"
+    "# Eye colours also work when another mod, such as ExtendedShops, has hooked the game's texture search: 1 on, 0 as before 0.42.1\n"
+    "lookup_front=1\n"
     "# Eye colours find the game's folder in more launchers' settings: 1 on, 0 as before 0.42.0\n"
     "iris_find_folder=1\n"
     "# Face sliders, height, bounce and clothes fit also work after another mod has posed somebody through VISE: 1 on, 0 as before 0.42.0\n"
@@ -2305,6 +2359,7 @@ FILE* open_held(const std::filesystem::path& path)
         Sleep(25);
     }
 }
+namespace iris_live::pool { extern bool g_front; }  // iris_live.inc
 void load_cfg(bool force)
 {
     const auto path = g_dir / MM_BASE L".ini";
@@ -2448,7 +2503,11 @@ void load_cfg(bool force)
         else if (k == "own_target") c.own_target = on;
         else if (k == "look_redress") c.look_redress = on;
         else if (k == "companion_hair") c.companion_hair = on;
+        else if (k == "start_dress") c.start_dress = on;
+        else if (k == "lock_leave_front") c.lock_leave_front = on;
         else if (k == "wear_waits") c.wear_waits = on;
+        else if (k == "garment_picture") c.garment_picture = on;
+        else if (k == "garment_fit") c.garment_fit = on;
         else if (k == "npc_scenes") c.npc_scenes = on;
         else if (k == "npc_own_face") c.npc_own_face = on;
         else if (k == "face_any_runner") c.face_any_runner = on;
@@ -2459,6 +2518,7 @@ void load_cfg(bool force)
         else if (k == "rest_sliders") c.rest_sliders = on;
         else if (k == "copied_head") c.copied_head = on;
         else if (k == "iris_own_lookup") c.iris_own_lookup = on;
+        else if (k == "lookup_front") c.lookup_front = on;
         else if (k == "iris_find_folder") c.iris_find_folder = on;
         else if (k == "pose_front") c.pose_front = on;
         else if (k == "stock") {
@@ -2485,6 +2545,8 @@ void load_cfg(bool force)
     }
     hollow_fix_set(c.hollow_fix, c.hollow_cut, c.both_leads);  // hollow_fix: the pure story checks read it (story_body.inc)
     g_gt_own_target = c.own_target;               // GtOwn (GUESS LMB-C)
+    g_leave_front = c.lock_leave_front;           // lock_leave_fronted (GUESS #127): asked for when the game starts
+    iris_live::pool::g_front = c.lookup_front;    // kept_find (GUESS #124)
     g_cfg = std::move(c);
     g_wd_wear_any = g_cfg.wear_any;
     g_stack_clothes = g_cfg.layered_clothing == 1;
@@ -2511,6 +2573,8 @@ void load_cfg(bool force)
          int(g_cfg.look_redress), int(g_cfg.companion_hair));
     logf("config: wear_waits=%d (GUESS, 0.41.2: a Wear done when F5 closes waits, at most 10 s, for the set or look the close puts on; "
          "0 = as before 0.41.2)", int(g_cfg.wear_waits));
+    logf("config: garment_picture=%d (GUESS: an imported garment is drawn with its own colour picture; 0 = in one colour, as 0.42.0)", int(g_cfg.garment_picture));
+    logf("config: garment_fit=%d (the next import or Edit: sleeves and legs laid onto the character's, no skin through the cloth; 0 = placed as 0.42.0)", int(g_cfg.garment_fit));
     logf("config: npc_scenes=%d (0.42.0: changed people keep face, hair and body in a cutscene; 0 = as before)", int(g_cfg.npc_scenes));
     logf("config: npc_own_face=%d (GUESS, 0.42.0: people with a beard, hair or clothes from F5 keep their own head and eyes; 0 = as 0.41.2)", int(g_cfg.npc_own_face));
     logf("config: face_any_runner=%d (0.42.0: face sliders on runner builds not known byte for byte; 0 = known builds only)", int(g_cfg.face_any_runner));
@@ -2524,8 +2588,11 @@ void load_cfg(bool force)
     logf("config: rest_sliders=%d (GUESS, 0.42.0: both characters keep their body sliders while one sleeps or has a shower; 0 = as 0.41.2)", int(g_cfg.rest_sliders));
     logf("config: copied_head=%d (GUESS, 0.42.0: a copied head that comes into memory after a load or a switch goes on then; 0 = as 0.41.2)", int(g_cfg.copied_head));
     logf("config: iris_own_lookup=%d (GUESS, 0.42.0: eye colours do without the game's locked texture lookup when other code stands there; 0 = as 0.41.2)", int(g_cfg.iris_own_lookup));
+    logf("config: lookup_front=%d (GUESS, 0.42.1: eye colours, imported characters and garment pictures go past another mod's jump in front of the game's texture find; 0 = as 0.42.0)", int(g_cfg.lookup_front));
     logf("config: iris_find_folder=%d (0.42.0: eye colours find the game's folder in more places; 0 = as 0.41.2)", int(g_cfg.iris_find_folder));
     logf("config: pose_front=%d (GUESS, 0.42.0: the pose hook also goes in front of VISE's when another mod has posed somebody first; 0 = as 0.41.2)", int(g_cfg.pose_front));
+    logf("config: start_dress=%d (GUESS, 0.42.1: while the game loads, the second step of its dress keeps the outfit of the first; 0 = as 0.42.0)", int(g_cfg.start_dress));
+    logf("config: lock_leave_front=%d (GUESS, 0.42.1: 1 also starts next to a mod with its own function in front of the game's lock-leave; 0 = as 0.42.0)", int(g_cfg.lock_leave_front));
     if (!bad_key.empty())
         logf("config: editor_key=%s cannot open the editor - F5 stays. Use F1 to F24, INSERT, HOME, END, PAUSE, SCROLLLOCK or a virtual-key code such as 0x7A; not a "
              "key the editor uses itself (arrows, Enter, Esc, Delete ...), one that types in its search box, or F4 (the trainer menu's)",
@@ -5789,6 +5856,7 @@ void recover_old_garments(){
 #include "furrvi_workshop.inc"  // FurrVI Studio's projects and VicePeds characters in the importer
 #endif
 #endif
+#include "photonote.inc"  // #126: two lines in modmee.log after a pause (photo mode), nothing else
 bool clothing_rgb::busy()
 {
     // Temporary outfits can still be replaced by the wardrobe on this tick.
@@ -5862,6 +5930,7 @@ void tick_steps(double dt)
     tk_begin(tk_asked);
     if (dt > 0 && dt < 5)
         g_now += dt;
+    pn_tick();  // photonote.inc: what a pause with photo mode found (#126)
     {  // nopoll counters: once a minute
         static double wc_at = -1;
         if (wc_at < 0 || g_now < wc_at)
@@ -5978,6 +6047,8 @@ void tick_steps(double dt)
         logf("ped spawn %s", g_spawn_ok ? "ok" : "MISMATCH");
         logf("game image at %p (found by %s); outfit pool %s, outfit request %s, body controls %s, handle->entity %s", reinterpret_cast<void*>(g_base), image_how(),
              g_pool_ok ? "ok" : "MISMATCH", g_req_ok ? "ok" : "MISMATCH", g_shape_ok ? "ok" : "MISMATCH", site_ok(S_HANDLE_TO_ENTITY) ? "ok" : "MISMATCH");
+        if (uint8_t now[16]; g_pool_ok && safe_read(g_base + S_LOCK_ENTER.rva, now, sizeof now) && lock_jump(now, S_LOCK_ENTER, g_base, 5))
+            logf("another mod's function stands in front of the game's lock-enter (GUESS, 0.42.1, #129: Modmee starts next to it)");
         g_lucia_model = vise::game::model_hash64("player_lucia");
         g_copy_models = {g_lucia_model, 0x6B13B6B43F959856ull};
         for (const char* n : {"cs_lucia", "csb_lucia", "ig_lucia", "lucia", "player_lucia_cs", "cs_player_lucia"}) {

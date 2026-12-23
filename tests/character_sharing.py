@@ -18,6 +18,8 @@ code=code.replace('mode[0]==\'r\'?"rb":"wb"', 'mode[0]==\'r\'?"rb":mode[2]==\'x\
 code=code.replace('struct CcRow {','struct CcRow {').replace('transaction=0;','transaction=0;bool shareable=false,naming=false;').replace('std::string keys;', 'std::string keys,enter;')
 code=code.replace('int GetLastError()', 'bool failMove=false;int GetLastError()').replace('if(!(flags&2)', 'if(failMove)return false; if(!(flags&2)')
 impex=(src/'impex.inc').read_text()
+thumbs=(src/'thumbs.inc').read_text()
+shop=(src/'shopui.inc').read_text()
 code+=r'''
 constexpr unsigned PERSCHAR_LUCIA=1,PERSCHAR_JASON=2;
 int g_ix_probe_left,g_ix_probe_asked,g_wd_gen;
@@ -47,6 +49,33 @@ void ix_log_read(std::wstring,const ix::File&){}
 std::string ix_read_note(const ix::File&){return "";}
 std::string ix_face_recs(ix::File&){return "";}
 int ix_add_slot(const ix::File&){assert(false);return 0;}
+// The saved characters' portraits (thumbs.inc, shopui.inc) in a folder of this run
+constexpr int MAX_PATH=260;
+using HANDLE=void*;
+HANDLE const INVALID_HANDLE_VALUE=nullptr;
+struct WIN32_FIND_DATAW {wchar_t cFileName[MAX_PATH];};
+fs::path wide(const wchar_t* p){std::wstring w(p);std::replace(w.begin(),w.end(),L'\\',L'/');return w;}
+bool DeleteFileW(const wchar_t* p){return fs::remove(wide(p));}
+struct Found {std::vector<std::wstring> names;size_t at=0;};
+bool found_next(HANDLE h,WIN32_FIND_DATAW* fd){
+    auto& f=*static_cast<Found*>(h);
+    if(f.at>=f.names.size())return false;
+    wcsncpy(fd->cFileName,f.names[f.at++].c_str(),MAX_PATH-1);
+    return true;
+}
+HANDLE FindFirstFileW(const wchar_t* pattern,WIN32_FIND_DATAW* fd){
+    auto f=new Found;
+    std::error_code ec;
+    for(auto& e:fs::directory_iterator(wide(pattern).parent_path(),ec))
+        if(e.path().extension()==".png")f->names.push_back(e.path().filename().wstring());
+    if(f->names.empty()){delete f;return INVALID_HANDLE_VALUE;}
+    found_next(f,fd);
+    return f;
+}
+bool FindNextFileW(HANDLE h,WIN32_FIND_DATAW* fd){return found_next(h,fd);}
+void FindClose(HANDLE h){delete static_cast<Found*>(h);}
+int _wcsicmp(const wchar_t* a,const wchar_t* b){return wcscasecmp(a,b);}
+''' + part(shop,'std::wstring g_su_thumb_dir;','struct SuThumb {') + part(thumbs,'uint32_t tb_slot_key(','uint32_t tb_who_key()') + part(thumbs,'std::wstring tb_dir(','// ---- PER LOOK') + r'''
 #include "sharing_files.inc"
 namespace sharing {
 void exportError(){g_cc_note="Share failed";}
@@ -256,6 +285,38 @@ int main(int argc,char**argv){
         CHECK(sh::identical("B/collision","OK")&&sh::identical("B/collision.0.pending","interrupted"));
         CHECK(!fs::exists("world.txt"));
         puts("PASS edited recovery, legacy mmnpc + person routing, ordinary world draft, missing items, failed move and abandoned stage");
+        // Recovery copies: a story backup restored into the place of a removed character does not keep that one's portrait
+        depart();
+        g_su_thumb_dir=L"thumbs/";
+        auto profile=[](const char* name,const char* look,const char* size){
+            return std::string("# name ")+name+"\n"+modmee::Document::header+"\nlook "+look+"\nsize "+size+"\n"+
+                   modmee::Document::trailer+"\n";
+        };
+        const auto removed=profile("Removed","cs_a","1.0500"),kept=profile("Kept","g_b","0.9500");
+        CHECK(sh::writeNew(sh::slot(PERSCHAR_LUCIA,2),kept) && sh::backup(sh::slot(PERSCHAR_LUCIA,2),PERSCHAR_LUCIA));
+        fs::remove(sh::slot(PERSCHAR_LUCIA,2));
+        CHECK(sh::writeNew(sh::slot(PERSCHAR_LUCIA,1),removed) && sh::backup(sh::slot(PERSCHAR_LUCIA,1),PERSCHAR_LUCIA));
+        const uint32_t place=tb_slot_key(false,1),others[]={tb_slot_key(false,3),tb_slot_key(true,1)};
+        fs::create_directories(wide(tb_dir(SU_TB_PORTRAIT).c_str()));
+        for(auto k:{place,others[0],others[1]})std::ofstream(wide(tb_path(SU_TB_PORTRAIT,k).c_str()))<<"face "<<k;
+        CHECK(tb_have(SU_TB_PORTRAIT,place)==1 && tb_have(SU_TB_PORTRAIT,others[0])==1);
+        fs::create_directories(sh::home()/"removed");
+        fs::rename(sh::slot(PERSCHAR_LUCIA,1),sh::home()/"removed"/sh::slot(PERSCHAR_LUCIA,1).filename());
+        sh::history=true;sh::scan();
+        int stories=0;
+        for(auto c:sh::cards){
+            std::string b;
+            if(!c.who)continue;
+            ++stories;
+            CHECK(sh::dataFor(c,b));
+            if(b==kept)sh::restore(c,b);
+        }
+        CHECK(stories==2 && sh::identical(sh::slot(PERSCHAR_LUCIA,1),kept) && !sh::history);
+        CHECK(g_cc_note.find("Lucia slot 1")!=std::string::npos);
+        CHECK(!fs::exists(wide(tb_path(SU_TB_PORTRAIT,place).c_str())) && tb_have(SU_TB_PORTRAIT,place)==2);
+        for(auto k:others)CHECK(fs::exists(wide(tb_path(SU_TB_PORTRAIT,k).c_str())) && tb_have(SU_TB_PORTRAIT,k)==1);
+        g_su_thumb_dir.clear();
+        puts("PASS story recovery copy restored to a removed character's place without that one's portrait, other portraits kept");
     }
     printf("PASS %s: %d checks for same-model variants 3/7; no world file\n",argv[1],checks);
 }

@@ -4703,8 +4703,8 @@ void separate_layers(){
     struct Case {int a,b;bool listed;};
     // (The catalog has no Hoodies and no women's Vests.)
     const Case pairs[]={{6,1,true},{6,0,true},{6,2,true},{4,8,true},{4,7,true},{4,9,true},{9,10,true},
-                        {7,12,true},{7,14,true},{11,13,true},{12,14,true},{10,11,true},
-                        {0,8,false},{1,8,false},{10,12,false},{7,8,false},{8,14,false}};
+                        {7,12,true},{7,14,true},{8,13,true},{8,14,true},{11,13,true},{12,14,true},{10,11,true},
+                        {0,8,false},{1,8,false},{10,12,false},{7,8,false},{8,10,false},{8,11,false},{8,12,false}};
     unsigned cases=0;
     for(auto [ka,kb,listed]:pairs)for(bool shared:{false,true}){
         const auto a=piece(ka),b=piece(kb);
@@ -4741,7 +4741,7 @@ void separate_layers(){
     }
     g_shared_place.clear();g_wear={};g_wd_outer={};g_wd_fitting={};
     g_stack_clothes=layered;simulateSlot=slots;g_wd_seen=seen;g_cc_who=who;g_who_played=played;sex=body;
-    printf("PASS %u separate-layer cases: bra under tops, jacket over one-pieces, bodysuit or coverall with bottoms, bikini or leggings under bottoms, shorts over pants; shared places and unlisted pairs still one or the other\n",cases);
+    printf("PASS %u separate-layer cases: bra under tops, jacket over one-pieces, bodysuit or coverall with bottoms, dress or romper with bikini bottoms or leggings, bikini or leggings under bottoms, shorts over pants; shared places and unlisted pairs still one or the other\n",cases);
 }
 """ + section('outfitlib.inc','constexpr int SU_OUTFIT_PAGES[]','\n') + section(
     'outfitlib.inc','bool su_outfit_kind(int k)\n{','// The file checked whole first') + section(
@@ -4841,7 +4841,7 @@ void live_one_piece(){
     struct Case {int one,layer;bool listed;};
     // (The catalog has no women's Vests.)
     const Case pairs[]={{8,4,true},{7,4,true},{9,4,true},{9,10,true},{7,12,true},{7,14,true},{9,11,true},
-                        {8,0,false},{8,10,false}};
+                        {8,13,true},{8,14,true},{8,0,false},{8,10,false}};
     unsigned cases=0;
     for(auto [kone,klayer,listed]:pairs)for(bool shared:{false,true}){
         const Item one=piece(kone),layer=piece(klayer);

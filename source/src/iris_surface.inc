@@ -361,12 +361,11 @@ bool prepare(Lease& s,uintptr_t p,uint32_t who,int rgb,bool preview_only=false,b
     if (pool::g_fault) return fault();
     if (const auto reason=incompatible()) {
         const bool renderer=std::string_view(reason)=="renderer";
-        logf("IRIS: incompatible %s at +%llx, requires supported 1.0.2.1 layout - %s",reason,(unsigned long long)pool::probe_site,
-            renderer?renderer_why:probe_text().c_str());
-        if (renderer)
-            return fail(reason,"Unsupported renderer layout for 1.0.2.1. Eye changes disabled. No textures edited.");
-        return fail(reason,std::string("Unsupported ")+reason+". Check game 1.0.2.1 and renderer compatibility.");
+        logf("IRIS: incompatible %s at %s, requires supported 1.0.2.1 layout%s%s",reason,probe_line().c_str(),renderer?" - ":"",
+            renderer?renderer_why:"");
+        return fail(reason,probe_advice("Eye colours"));
     }
+    note_front();
     const auto src=source_for(who,&s==&copy,true);
     if (pool::g_fault) return fault();
     if (!src.map) return fail("eye source","This look has no supported eye texture.");
@@ -394,7 +393,7 @@ bool prepare(Lease& s,uintptr_t p,uint32_t who,int rgb,bool preview_only=false,b
     const bool drawn=scan(p,src.item,eye);
     if (retry.until && !same_owner(retry.owner,eye))
         return fail("owner changed","Actor changed while loading. Select the colour again.");
-    if (!stock.known) return fail("lookup","Unsupported texture lookup. Check game 1.0.2.1.");
+    if (!stock.known) return fail("lookup",probe_advice("Eye colours"));
     if (drawn && !independent(eye))
         return fail("shared","Eye material shared or ownership unknown. Try another look.");
     if (!stock.ready() || !drawn || !all(eye,stock.entry)) {
@@ -602,11 +601,13 @@ void tick() {
             char seen[3*sizeof renderer_seen+1]{};
             for (size_t i=0;i<sizeof renderer_seen;++i) snprintf(seen+3*i,4,"%02x ",renderer_seen[i]);
             if (std::string_view(why)=="renderer")
-                logf("IRIS: layout check failed at renderer +%llx (%s): %s",(unsigned long long)pool::probe_site,renderer_why,seen);
+                logf("IRIS: layout check failed at renderer %s: %s, %s",probe_line().c_str(),renderer_why,seen);
             else
-                logf("IRIS: layout check failed at %s +%llx (%s)",why,(unsigned long long)pool::probe_site,probe_text().c_str());
-        } else
+                logf("IRIS: layout check failed at %s %s",why,probe_line().c_str());
+        } else {
             logf("IRIS: renderer and material layout checks passed");
+            note_front();
+        }
         look_due(0.65);
     }
     const uint32_t who=g_who_played;
