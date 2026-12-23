@@ -2037,6 +2037,7 @@ struct Config {
     // GUESS posehook.inc: the pose hook also goes in front of VISE's own, which another mod uses. 0 = as 0.41.2 (face
     // sliders, height, bounce and clothes fit stay off for that session)
     bool pose_front = true;
+    bool face_only = false;       // "Face and body only": donor face/body/body shape, Lucia's own hair, hair colour and clothes
 };
 Config g_cfg;
 std::atomic<bool> g_knee_fix{true};  // animation jobs read this independently of ini reloads
@@ -2073,6 +2074,7 @@ bool src_cross()
     static uint64_t model = 0;
     static int sex = 0;
     static double at = -1e9;
+    if (g_cfg.face_only) return false;
     const uint64_t m = g_cfg.src_model ? g_cfg.src_model : DEFAULT_SOURCE_MODEL;
     if (m != model || (!sex && g_now - at > 1.0))
         model = m, sex = wd_sex_of_model(m), at = g_now;
@@ -2083,7 +2085,7 @@ bool src_cross()
 bool full_pick(uint32_t who, uint64_t source);
 bool full_pending(uint32_t who);
 void full_target(uint32_t who, uint64_t source);
-bool src_clothes() { return (g_cfg.source_clothes || src_cross()) && !src_default(); }
+bool src_clothes() { return !g_cfg.face_only && (g_cfg.source_clothes || src_cross()) && !src_default(); }
 bool ol_clothing(uint32_t h);  // other_look.inc: clothing, also pieces that are in no table
 // A person's clothing piece that stays off her: her clothes are the game wardrobe's, as with any played character.
 bool src_cloth_off(uint32_t h) { return !src_default() && !src_clothes() && ol_clothing(h); }
@@ -2186,6 +2188,8 @@ const char* DEFAULT_INI =
     "# " MM_NAME ".ini - read again whenever it changes (no restart needed)\n"
     "# 0: Lucia stays herself. 1: she wears the look of the person chosen in the menu or in the editor\n"
     "enabled=0\n"
+    "# 1: with enabled=1, take the person's face and body (shape/size/skin); Lucia's hair, hair colour and clothes stay hers\n"
+    "face_only=0\n"
     "# 1 uses donor meshes. 0 keeps native meshes (Jason needs a same-rig look)\n"
     "body_meshes=1\n"
     "# copy the person's body controls (shape, weight, height ...)\n"
@@ -2434,6 +2438,7 @@ void load_cfg(bool force)
         else if (k == "source_kit") c.source_kit = static_cast<uint32_t>(parse_hex(v));
         else if (k == "source_clothes") c.source_clothes = on;
         else if (k == "head_model") c.head_model = parse_hex(v);  // experimental: "Head from"
+        else if (k == "face_only") c.face_only = on;
         else if (k == "pad") c.pad = on;
         else if (k == "pad_open") c.pad_open = v;
         else if (k == "ui3") c.ui3 = on;
@@ -2602,6 +2607,9 @@ void load_cfg(bool force)
     logf("config: pose_front=%d (GUESS, 0.42.0: the pose hook also goes in front of VISE's when another mod has posed somebody first; 0 = as 0.41.2)", int(g_cfg.pose_front));
     logf("config: start_dress=%d (GUESS, 0.42.1: while the game loads, the second step of its dress keeps the outfit of the first; 0 = as 0.42.0)", int(g_cfg.start_dress));
     logf("config: lock_leave_front=%d (GUESS, 0.42.1: 1 also starts next to a mod with its own function in front of the game's lock-leave; 0 = as 0.42.0)", int(g_cfg.lock_leave_front));
+    logf("config: frame=%d glasses=%d stand=%d custom_looks=%d source_clothes=%d dress_gate=%d dress_v2=%d body_swap=%d hair_hit=%d face_only=%d pad=%d pad_open=%s editor_key=%s",
+         g_cfg.frame, g_cfg.glasses, g_cfg.stand, g_cfg.custom_looks, g_cfg.source_clothes, g_cfg.dress_gate, g_cfg.dress_v2, g_cfg.body_swap, g_cfg.hair_hit, g_cfg.face_only,
+         g_cfg.pad, g_cfg.pad_open.c_str(), g_cfg.editor_key.c_str());
     if (!bad_key.empty())
         logf("config: editor_key=%s cannot open the editor - F5 stays. Use F1 to F24, INSERT, HOME, END, PAUSE, SCROLLLOCK or a virtual-key code such as 0x7A; not a "
              "key the editor uses itself (arrows, Enter, Esc, Delete ...), one that types in its search box, or F4 (the trainer menu's)",
@@ -3054,6 +3062,14 @@ int appear_sub(uint32_t h)
 }
 // Sub-pages that belong to the face itself and always follow the person: eyebrows, eyelashes, teeth.
 bool sub_is_face(int sub) { return sub == 7 || sub == 9 || sub == 44; }
+// "Face and body only": donor hair (style, colour, accessories) is never taken; Lucia's own hair stays hers.
+bool face_body_only_hair(uint32_t h)
+{
+    const uint32_t sl = wd_slot(h);
+    if (sl == story_body::hair || sl == story_body::colour) return true;
+    const int sub = appear_sub(h);
+    return sub == 0 || sub == 1 || sub == 2;
+}
 // A look piece the player chose in the game (barber, salon, tattoo shop ...): an appearance item on Lucia
 // that is neither her stock hair nor one of the person's own pieces.
 bool is_custom_look(uint32_t h, int sub)
@@ -3250,7 +3266,7 @@ bool src_cloth_back(std::vector<Item>& list, const std::vector<Item>* look)
 std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)
 {
     // a man's look: nothing she wears of her own goes with it (see below); after one: his pieces off, her own back
-    if (full_pick(PERSCHAR_LUCIA, g_cfg.src_model)) {
+    if (!g_cfg.face_only && full_pick(PERSCHAR_LUCIA, g_cfg.src_model)) {
         g_custom_text.clear();
         // Start with the source, never the previous body's unknown pieces.
         // No reverse lookup into Lucia's shop catalog is needed here.
@@ -3300,7 +3316,8 @@ std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)
     for (const auto& l : lucia) {
         const int sub = look_sub(l.h);
         bool keep;
-        if (g_cfg.remove.count(l.h) || is_old(l.h)) keep = false;
+        if (g_cfg.face_only && face_body_only_hair(l.h)) keep = true;  // face and body only: Lucia keeps her own hair
+        else if (g_cfg.remove.count(l.h) || is_old(l.h)) keep = false;
         else if (g_cfg.keep.count(l.h)) keep = true;
         else if (cross && is_body_mesh(l.h) && !g_cfg.body_meshes) keep = true;
         else if (cross) keep = false;  // a man's look: his pieces and clothes only (re-added from his list below)
@@ -3332,6 +3349,7 @@ std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)
     std::string lf;     // lookfilter: the person's pieces that stay off (piece@place)
     std::string marks;  // #6: the person's freckles and moles left off
     for (const auto& m : g_src_items) {
+        if (g_cfg.face_only && face_body_only_hair(m.h)) continue;  // face and body only: never the donor's hair
         if ((is_wearable(m.h) && !src_clothes()) || g_cfg.skip.count(m.h) || src_cloth_off(m.h)) {
             if (!g_cfg.skip.count(m.h)) {
                 char b[16];
@@ -3882,6 +3900,12 @@ void src_head_from(const std::vector<Item>& v)
             g_src_head = i.h;
             break;
         }
+    if (!g_src_head)
+        for (const auto& i : v)
+            if (wd_slot(i.h) == story_body::head) {
+                g_src_head = i.h;
+                break;
+            }
     if (!g_src_head && contains(v, SRC_HEAD_ITEM_DEFAULT))
         g_src_head = SRC_HEAD_ITEM_DEFAULT;
 }
