@@ -205,18 +205,59 @@ void cc_track(const CcLay& L, int& x0, int& x1)  // a slider's bar, left and rig
 // last one, as a shop's menu does. w.scroll is where the list should be; g_sua.scroll is where it is drawn (and clicked).
 struct SuAnim {
     float scroll = 0, bar_y = -1, bar_h = 0;  // bar: in the list's own pixels (scroll not taken off)
-    ULONGLONG t = 0;
+    double t = 0;       // (these times: su_motion_ms)
     bool busy = false;  // still moving: the panel is drawn again next time round
-    ULONGLONG page_t = 0;  // a new page came: its list fades and rises in (160 ms)
+    bool over = false;  // what moves is not (only) the list: the whole picture is drawn again
+    ULONGLONG again = 0;  // nothing moves, but the picture is another one from this moment on (GetTickCount64; 0: never)
+    bool covered = false;  // a curtain hangs or RESET waits for its second press: no row is lit under a mouse that rests
+    double page_t = 0;  // a new page came: its list fades and rises in (160 ms)
     float rise = 0;        // how far below its place the list is drawn now (the fade's rise): clicks follow it
     // ui1: the loading curtain over the picture - on at once (nothing half made may show), off in 220 ms once the copy is calm
     float curtain = 0;
-    ULONGLONG curtain_t = 0;
+    double curtain_t = 0;
     int load = 0, load_slot = 0, load_ms = 0;  // what the card said last (it stays on the card while the curtain fades)
     std::string load_who, load_how;
     uint32_t load_key = 0;  // ui2: the portrait of the one coming in
 } g_sua;
 bool g_su_still = false;
+// The clock of the menu's own movement, in ms. GetTickCount64 goes in steps of 15.6 ms: a list that was drawn every 15 ms
+// stood still in one picture and went two steps in the next. smooth_motion=0: that clock, as before.
+constexpr double SU_STEP_MS = 7;  // from one picture of a movement to the next
+// A picture that took long to draw is not followed at once by the next one: at most half of this thread's time goes into
+// them, and the wait is never longer than the 15 ms of before.
+double su_step_ms(double cost) { return std::max(SU_STEP_MS, std::min(2 * cost, cost + 15)); }
+double su_motion_ms()
+{
+    if (!g_cfg.smooth_motion)
+        return static_cast<double>(GetTickCount64());
+    static double per = 0;
+    LARGE_INTEGER t{};
+    if (per == 0) {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        per = f.QuadPart > 0 ? 1000.0 / static_cast<double>(f.QuadPart) : 0;
+    }
+    if (per == 0 || !QueryPerformanceCounter(&t))
+        return static_cast<double>(GetTickCount64());
+    return static_cast<double>(t.QuadPart) * per;
+}
+// Wait for the next picture of a movement, or for a message. A wait of 15 ms ends at a step of Windows' clock, up to
+// 16 ms late; this timer keeps the time. false: there is no such timer (before Windows 10 1803), nothing was waited.
+bool su_pace(HANDLE timer, double ms)
+{
+    LARGE_INTEGER due{};
+    due.QuadPart = -static_cast<LONGLONG>(std::clamp(ms, 0.5, 15.0) * 10000.0);  // in 100 ns, from now
+    if (!timer || !SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+        return false;
+    MsgWaitForMultipleObjects(1, &timer, FALSE, 15, QS_ALLINPUT);
+    return true;
+}
+// The picture is another one from this moment on though nothing moves: a spinner's next dot, a question that runs out.
+void su_again_at(ULONGLONG t)
+{
+    if (!g_sua.again || t < g_sua.again)
+        g_sua.again = t;
+}
 int su_scroll_now() { return static_cast<int>(std::lround(g_sua.scroll - g_sua.rise)); }
 bool cc_sbar(const CcLay& L, int& bh, int& by)
 {
@@ -1013,7 +1054,15 @@ void su_spin(SuDraw& d, float cx, float cy, float r, int phase, float s, SuCol l
         d.dot(cx + std::sin(a) * r, cy - std::cos(a) * r, age == 0 ? dr * 1.3f : dr, age == 0 ? lit : su_a(SU_WHITE, age < 3 ? 0.55f : 0.2f));
     }
 }
-int su_spin_phase() { return g_su_still ? 2 : static_cast<int>((GetTickCount64() / 100) % 8); }
+int su_spin_phase()
+{
+    if (g_su_still)
+        return 2;
+    const ULONGLONG t = GetTickCount64();
+    if (g_cfg.panel_dirty)
+        su_again_at((t / 100 + 1) * 100);  // the next dot: ten pictures a second, not every picture there can be
+    return static_cast<int>((t / 100) % 8);
+}
 // a card's picture: a round badge with the initials, in the character's own colour (no game picture: cheap and never wrong)
 std::string su_initials(const std::string& n)
 {
@@ -1947,10 +1996,10 @@ void su_draw_empty(SuDraw& d, const CcRow& r, float x, float y, float wdt, float
     }
 }
 // false when nothing was drawn: the DC would not bind, or the device went away (the next frame makes a new one)
-bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
+bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
 {
     ID2D1DCRenderTarget* rt = g_su.rt;
-    const RECT rc{0, 0, W, H};
+    const RECT rc{0, 0, cols > 0 && cols < W ? cols : W, H};  // cols: nothing right of them is drawn, the last picture stays there
     if (FAILED(rt->BindDC(g_su.mem, &rc))) {
         su_free();
         return false;
@@ -1961,6 +2010,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     rt->Clear(D2D1::ColorF(0, 0, 0, 0));
     SuDraw d(rt);
     g_suh.boxes.clear();
+    g_sua.over = g_sua.covered = false, g_sua.again = 0;
     if (v.import_id && !v.model_edit && v.inline_load && v.rows.size()==3) {
         // Preserve the viewer and request ticket, with just one input target.
         g_sua.busy=false;
@@ -2228,7 +2278,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     w.last_tab = v.tab;
     w.scroll = std::clamp(w.scroll, 0, std::max(0, total - room));
     {  // motion: about 45 ms to close most of the gap; a new page, a held scroll bar: at once
-        const ULONGLONG tn = GetTickCount64();
+        const double tn = su_motion_ms();
         const float dt = g_sua.t ? std::min(0.05f, static_cast<float>(tn - g_sua.t) / 1000.f) : 1.f;
         g_sua.t = tn;
         const float k = 1.f - std::exp(-dt / 0.045f);
@@ -2253,7 +2303,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     // a new page: its list fades in and rises the last few pixels, as a shop's next rack does
     float ease = 1.f;
     {
-        const ULONGLONG tn = GetTickCount64();
+        const double tn = su_motion_ms();
         if (new_page)
             g_sua.page_t = tn;
         if (!g_su_still && g_sua.page_t && tn - g_sua.page_t < 160) {
@@ -2936,7 +2986,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     // open picture: a dark curtain covers it (on at once: nothing half made shows) with who is coming and the real steps,
     // and lifts in 220 ms once the copy is calm. Where it is drawn the mouse stays on the panel (clicks there do nothing).
     {
-        const ULONGLONG tn = GetTickCount64();
+        const double tn = su_motion_ms();
         const float dt = g_sua.curtain_t ? std::min(0.1f, static_cast<float>(tn - g_sua.curtain_t) / 1000.f) : 1.f;
         g_sua.curtain_t = tn;
         if (v.load > 0) {
@@ -2947,7 +2997,9 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             // Keep the last confirmed step while fading. A timeout did not make a copy.
         }
         if (g_sua.curtain > 0) {
-            g_sua.busy = true;  // (its spinner turns; it fades)
+            g_sua.covered = true;
+            if (!g_cfg.panel_dirty || v.load <= 0)
+                g_sua.busy = g_sua.over = true;  // it fades (while it stands only its spinner turns: su_spin_phase)
             const float ca = g_sua.curtain * g_sua.curtain * (3 - 2 * g_sua.curtain);
             ID2D1Layer* lay = nullptr;
             const bool layered = ca < 1.f && SUCCEEDED(rt->CreateLayer(&lay));
@@ -3034,7 +3086,9 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     // they're doing"): the rack's bake does not touch the editor's copy, so he stays in view - only a small pill at the
     // top of the picture says how far it is (any input pauses it; the camera is on him again in the same frame).
     if (v.bake_n > 0 && v.bake_rack) {
-        g_sua.busy = true;
+        g_sua.covered = true;
+        if (!g_cfg.panel_dirty)  // (its spinner asks for the next picture: su_spin_phase)
+            g_sua.busy = true;
         const float pw = 460 * s, ph = 46 * s, px = (PW + W) / 2.f - pw / 2, py = 92 * s;
         d.round(px, py, pw, ph, ph / 2, su_a(SU_INK, 0.72f));
         d.frame(px, py, pw, ph, ph / 2, su_a(SU_WHITE, 0.10f), 1.f * s);
@@ -3049,7 +3103,9 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
         d.round(bx, py + ph - 13 * s, bw, 3 * s, 1.5f * s, su_a(SU_WHITE, 0.12f));
         d.round(bx, py + ph - 13 * s, bw * f, 3 * s, 1.5f * s, SU_GOLD);
     } else if (v.bake_n > 0) {
-        g_sua.busy = true;  // (its spinner turns)
+        g_sua.covered = true;
+        if (!g_cfg.panel_dirty)
+            g_sua.busy = true;  // (its spinner turns)
         {
             ID2D1LinearGradientBrush* gb = nullptr;
             ID2D1GradientStopCollection* st = nullptr;
@@ -3115,8 +3171,13 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             if ((v.rows[i].kind == 6 || su_is_tile(v.rows[i])) && v.rows[i].value == "trying on")  // (ui3: a saved character tried on)
                 wear_row = i;
         const bool armed = w.reset_arm && GetTickCount64() - w.reset_arm < 4000;
-        if (armed)
-            g_sua.busy = true;  // (drawn again when the 4 s are up)
+        if (armed) {  // (drawn again when the 4 s are up)
+            g_sua.covered = true;
+            if (g_cfg.panel_dirty)
+                su_again_at(w.reset_arm + 4000);
+            else
+                g_sua.busy = true;
+        }
         struct Bb {
             int i;
             const wchar_t* icon;
@@ -3455,18 +3516,103 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     }
     return true;
 }
-// draw the view into the bitmap (W x H, the game window's size); false when it could not be drawn
-bool su_render(const CcView& v, CcWin& w, int W, int H)
+// draw the view into the bitmap (W x H, the game window's size); false when it could not be drawn. cols: only the columns
+// before this one (0: all), for a picture in which only the list moved
+bool su_render(const CcView& v, CcWin& w, int W, int H, int cols = 0)
 {
     if (!su_init() || !su_target(W, H))
         return false;
     if (!su_fonts(w.s)) return false;
-    return su_paint_into(v, w, W, H);
+    return su_paint_into(v, w, W, H, cols);
+}
+// the panel with its soft edge: nothing of the list, its bar or its scroll bar is drawn right of it
+int su_list_cols(int W)
+{
+    const int c = su_lay().pw + cc_px(27);
+    return c < W ? c : W;
+}
+// ---- the bitmap on its way to the screen. The window is as large as the game's, and every redraw handed all of it over:
+// 14.7 MB at 2560 x 1440, copied by Windows and sent to the graphics card, for a row that lights up under the mouse. Now
+// the picture is compared with the one the window has (core/last_picture.hpp) and only the rectangle that differs goes;
+// the same picture does not go at all. A window that moved or changed its size gets everything, and so does it once every
+// 5 s in which something changes. Windows refuses a part: everything, as before. panel_dirty=0: always everything.
+struct SuShown {
+    modmee::LastPicture pic;
+    HWND wnd = nullptr;
+    int x = 0, y = 0, alpha = -1;
+    ULONGLONG whole_at = 0;
+    int refused = 0;
+} g_sush;
+// What the menu's own thread did, for the log line every 5 s (read and set to 0 there, on the script thread)
+struct SuCount {
+    std::atomic<uint32_t> whole{0}, part{0}, same{0}, faded{0};  // pictures handed over whole, in part, not at all; steps of the fade
+    std::atomic<uint64_t> points{0}, us{0};                      // handed over in all; time for drawing and handing over
+    std::atomic<uint32_t> longest{0};                            // us, one picture
+} g_suct;
+void su_count(double ms)
+{
+    const uint32_t us = static_cast<uint32_t>(std::clamp(ms, 0.0, 1e6) * 1000);
+    g_suct.us += us;
+    if (us > g_suct.longest.load())
+        g_suct.longest = us;
+}
+bool su_present(HWND wnd, int x, int y, int alpha = 255, bool all = true, int cols = 0);
+// true: the window shows the picture now. false: not possible, everything has to go
+bool su_present_part(HWND wnd, int x, int y, int alpha, int cols)
+{
+    SuShown& S = g_sush;
+    GdiFlush();  // what GDI still holds back for these points is in them before they are read
+    const auto* now = static_cast<const uint32_t*>(g_su.bits);
+    if (!now || wnd != S.wnd || x != S.x || y != S.y || !S.pic.fits(g_su.W, g_su.H))
+        return false;
+    modmee::PicBox box = S.pic.changed(now, g_su.W, g_su.H, cols > 0 ? cols : g_su.W);
+    if (box.empty() && alpha == S.alpha) {
+        ++g_suct.same;
+        return true;
+    }
+    if (S.refused >= 3 || GetTickCount64() - S.whole_at > 5000)  // (3: this Windows does not take parts)
+        return false;
+    if (box.empty())
+        box = {0, 0, 1, 1};
+    HDC sdc = GetDC(nullptr);
+    if (!sdc)
+        return false;
+    POINT dst{x, y}, src{0, 0};
+    SIZE sz{g_su.W, g_su.H};
+    BLENDFUNCTION bf{AC_SRC_OVER, 0, static_cast<BYTE>(std::clamp(alpha, 0, 255)), AC_SRC_ALPHA};
+    const RECT part{box.x0, box.y0, box.x1, box.y1};
+    UPDATELAYEREDWINDOWINFO u{};
+    u.cbSize = sizeof u;
+    u.hdcDst = sdc, u.pptDst = &dst, u.psize = &sz;
+    u.hdcSrc = g_su.mem, u.pptSrc = &src;
+    u.pblend = &bf, u.dwFlags = ULW_ALPHA, u.prcDirty = &part;
+    const BOOL ok = UpdateLayeredWindowIndirect(wnd, &u);
+    ReleaseDC(nullptr, sdc);
+    if (!ok) {
+        ++S.refused;
+        return false;
+    }
+    S.pic.keep(now, g_su.W, g_su.H, box);
+    S.alpha = alpha;
+    S.refused = 0;
+    ++g_suct.part, g_suct.points += static_cast<uint64_t>(box.points());
+    return true;
+}
+// the same picture, more or less see-through (the panel comes up in 180 ms). Its last step goes with the whole picture, as
+// every step did before: whatever Windows made of the ones on the way, the panel stands there in full after them.
+void su_present_alpha(HWND wnd, int alpha)
+{
+    BLENDFUNCTION bf{AC_SRC_OVER, 0, static_cast<BYTE>(std::clamp(alpha, 0, 255)), AC_SRC_ALPHA};
+    if (alpha < 255 && UpdateLayeredWindow(wnd, nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA))
+        g_sush.alpha = alpha, ++g_suct.faded;
+    else if (alpha < 255 || !su_present(wnd, g_sush.x, g_sush.y, alpha))
+        g_ccw.dirty = true;  // (then drawn again)
 }
 // put the bitmap on the window (it covers the game window: x, y its top left on the screen)
-bool su_present(HWND wnd, int x, int y, int alpha = 255)
+bool su_present(HWND wnd, int x, int y, int alpha, bool all, int cols)
 {
     if (!g_su.mem) return false;
+    if (g_cfg.panel_dirty && !all && su_present_part(wnd, x, y, alpha, cols)) return true;
     HDC sdc = GetDC(nullptr);
     if (!sdc) return false;
     POINT dst{x, y}, src{0, 0};
@@ -3474,6 +3620,15 @@ bool su_present(HWND wnd, int x, int y, int alpha = 255)
     BLENDFUNCTION bf{AC_SRC_OVER, 0, static_cast<BYTE>(std::clamp(alpha, 0, 255)), AC_SRC_ALPHA};
     const BOOL ok=UpdateLayeredWindow(wnd, sdc, &dst, &sz, g_su.mem, &src, 0, &bf, ULW_ALPHA);
     ReleaseDC(nullptr, sdc);
+    if (ok && g_cfg.panel_dirty && g_su.bits) {
+        SuShown& S = g_sush;
+        GdiFlush();
+        S.pic.keep(static_cast<const uint32_t*>(g_su.bits), g_su.W, g_su.H, {0, 0, g_su.W, g_su.H});
+        S.wnd = wnd, S.x = x, S.y = y, S.alpha = alpha, S.whole_at = GetTickCount64();
+    } else
+        g_sush.pic.forget();
+    if (ok)
+        ++g_suct.whole, g_suct.points += static_cast<uint64_t>(g_su.W) * g_su.H;
     return ok!=FALSE;
 }
 // the bitmap as a PNG with its see-through-ness (straight alpha, as a PNG wants it)

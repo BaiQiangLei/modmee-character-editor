@@ -263,8 +263,11 @@ struct DrawWait {
     Source source{};
     double until=0, next=0;
 } retry;
+bool eye_waits=false;    // prepare() came back only because the picture is still being made beside the game
+bool visit_waits=false;  // the same for what the editor shows
 void close_copy() {
     retry={};
+    visit_waits=false;
     reset(copy);
     visit={};
     wardrobe_ready_at=0;
@@ -349,6 +352,7 @@ Source source_for(uint32_t who,bool preview,bool explain=false) {
 }
 bool prepare(Lease& s,uintptr_t p,uint32_t who,int rgb,bool preview_only=false,bool deliberate=false) {
     const bool preview=&s==&copy;
+    eye_waits=false;
     auto fail=[&](const char* code,const std::string& message) {
         logf("IRIS: %s actor %08x #%06x refused: %s (%s)",preview?"F5":"player",who,rgb,code,message.c_str());
         say(message);retry={};return false;
@@ -385,6 +389,15 @@ bool prepare(Lease& s,uintptr_t p,uint32_t who,int rgb,bool preview_only=false,b
     if (preview_only && !mounted && (g_drag_made>=DRAG_MAX || pool::g_mounts>=12)) {
         return fail("budget","Live previews used up. Apply can still test and save a colour.");
     }
+    // Made beside the game, before anything of the colour that is on is taken back (eye_beside in iris_live.inc).
+    std::filesystem::path file;
+    std::string why;
+    const auto made=eye_beside(src.map,uint32_t(rgb),key,mounted,file,why);
+    if (made==EyeMade::later) {
+        eye_waits=true;
+        say("Loading iris colour...");
+        return false;
+    }
     reset(s);
     if (pool::g_fault) return fault();
     Eye eye{};
@@ -412,9 +425,7 @@ bool prepare(Lease& s,uintptr_t p,uint32_t who,int rgb,bool preview_only=false,b
     retry={};
     logf("IRIS: %s actor %08x item %08x state %08x stock %016llx",
          &s==&copy?"F5":"player",who,src.item,src.variant,src.map);
-    std::filesystem::path file;
-    std::string why;
-    if (pool::g_fault || !own_pool(src.map,uint32_t(rgb),key,file,why,mounted) ||
+    if (pool::g_fault || !(made==EyeMade::here ? own_pool(src.map,uint32_t(rgb),key,file,why,mounted) : made==EyeMade::yes) ||
         (!mounted && (narrow(file).empty() || pool::mount(narrow(file),key,why)!=1)) || !pool::resolves(key) || pool::g_fault) {
         if (why.empty()) why = file.empty() || !narrow(file).empty()
             ? "The renderer could not load the iris pool."
@@ -555,9 +566,11 @@ void editor(uint32_t who) {
         step_lease(copy,cc_doll_ptr());
         if (copy.missing_until) return;
     }
-    if (created || changed || g_preview.on) {
+    if (visit_waits && eye_making()) return;
+    if (created || changed || g_preview.on || visit_waits) {
         auto p=cc_pose_target();
         if (!p) return;
+        visit_waits=false;
         int rgb=created?saved_rgb(who):visit.rgb;
         const bool requested=g_preview.on && g_preview.who==who;
         const bool drag=requested && g_preview.drag;
@@ -571,8 +584,9 @@ void editor(uint32_t who) {
             say("");
             if (prepare(copy,p,who,rgb,drag,requested)) {
                 copy.save_when_ready=requested && !drag && rgb>=0;
-            } else if (retry.until) {
+            } else if (retry.until || eye_waits) {
                 g_preview=request;
+                visit_waits=eye_waits;
                 return;
             } else {
                 visit.rgb=copy.entry?copy.rgb:saved_rgb(who);
@@ -637,6 +651,9 @@ void tick() {
     const int rgb=saved_rgb(who);
     g_look_at=-1;
     g_ask.on=false;
-    if ((rgb>=0 || player.entry) && !prepare(player,real_player_ptr(),who,rgb)) logf("IRIS: player material unavailable");
+    if ((rgb>=0 || player.entry) && !prepare(player,real_player_ptr(),who,rgb)) {
+        if (eye_waits) look_due(0.05);  // again in a moment, the eyes stay as they are until then
+        else logf("IRIS: player material unavailable");
+    }
 }
 } // namespace surface

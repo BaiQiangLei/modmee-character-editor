@@ -396,6 +396,21 @@ std::vector<Item> own_anatomy(uint32_t who, const std::vector<Item>& items, cons
     if (out.size() > 255 || !own(who, inspect(out))) return {};
     return out;
 }
+// The other lead's pieces on `who` are only what a look brought along: each stands in the look, state and all, and none is a
+// face, head, torso or legs. (A body read in the middle of a change of character shows more of the other lead than that.)
+bool brought_by(uint32_t who, const std::vector<Item>& items, const std::vector<Item>& look)
+{
+    const auto only = [&](const auto& other) {
+        for (const auto& i : items)
+            for (const auto& p : other) {
+                if (i.h != p.h || p.place == hair || p.place == colour) continue;
+                if (essential(p.place) || std::find(look.begin(), look.end(), i) == look.end())
+                    return false;
+            }
+        return true;
+    };
+    return who == PERSCHAR_LUCIA ? only(jason) : only(lucia);
+}
 // An intentional look can have a head private to its model (not in the catalog). In that case
 // insist on the same private pieces as the selected source, never accept just a handful of clothes.
 bool selected_parts(const Seen& s, const std::vector<Item>& items, const std::vector<Item>& source, bool meshes, uint32_t who, bool omitted_head)
@@ -403,18 +418,7 @@ bool selected_parts(const Seen& s, const std::vector<Item>& items, const std::ve
     // A fresh story outfit also contains shared NPC accessories. Never allow the
     // other protagonist's face, head or body, including parts hidden by a later
     // item. Every other overlap needs the exact variant in this selected source.
-    if (s.mixed(who)) {
-        const auto matches = [&](const auto& other) {
-            for (const auto& i : items)
-                for (const auto& p : other) {
-                    if (i.h != p.h || p.place == hair || p.place == colour) continue;
-                    if (essential(p.place) || std::find(source.begin(),source.end(),i) == source.end())
-                        return false;
-                }
-            return true;
-        };
-        if (!(who == PERSCHAR_LUCIA ? matches(jason) : matches(lucia))) return false;
-    }
+    if (s.mixed(who) && !brought_by(who, items, source)) return false;
     Seen ref = inspect(source);
     if (!meshes) {
         ref.u = {who == PERSCHAR_LUCIA ? 0x492eee75u : 0xb9bab173u, base};

@@ -297,6 +297,23 @@ std::map<std::filesystem::path,modmee::Document> cc_pending_files;
 bool cc_file_blocked = false;  // the profile is there and could not be read: it is never written over
 double cc_file_again = 0;      // when it is read again (only while nothing was edited)
 bool lc_unconfirmed();
+// The disk's part of a save: the stage is closed, read back and renamed over the file. It touches files only, so it runs
+// on any thread. A failed save removes its own stage (a saved character's is made exclusively, so never another's). Left
+// behind, 16 of them refused that place for good, also once the disk had room again.
+enum class CcPlaced { Yes, Unwritten, Refused };
+CcPlaced cc_save_place(FILE* f, const std::filesystem::path& tmp, const std::filesystem::path& file, int how, modmee::Document& staged, int tries=1)
+{
+    const auto drop=[&](CcPlaced why) { std::error_code gone; std::filesystem::remove(tmp, gone); return why; };
+    const bool ok = fflush(f)==0 && !ferror(f);
+    if (fclose(f)!=0 || !ok) return drop(CcPlaced::Unwritten);
+    if (!staged.read(_wfopen(tmp.c_str(), L"rb"), WD_N)) return drop(CcPlaced::Unwritten);
+    while (!MoveFileExW(tmp.c_str(),file.c_str(),how)) {
+        if (--tries<=0) return drop(CcPlaced::Refused);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));  // (beside the game only: the file is being read right now)
+    }
+    return CcPlaced::Yes;
+}
+FILE* cc_save_text = nullptr;  // set (cc_save_lines): cc_save_to writes the lines of the character's own file there, and that is all
 bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
 {
     if (lc_unconfirmed()) return false;
@@ -330,7 +347,7 @@ bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
             }
             if (!open()) return false;
         }
-    } else stream=_wfopen(tmp.c_str(),L"wb");
+    } else stream=cc_save_text ? cc_save_text : _wfopen(tmp.c_str(),L"wb");
     if (FILE* f = stream) {
         fprintf(f, "%s\n", modmee::Document::header);
         fprintf(f, "# Modmee character creator: what you chose on F5. Delete this file to go back to the base look.\n");
@@ -381,23 +398,18 @@ bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
         cm_write(f);  // the shape of worn pieces (clothmesh.inc)
         wd_write_both(f, su_wear_for_file());
         fprintf(f,"%s\n",modmee::Document::trailer);
-        const bool ok = fflush(f)==0 && !ferror(f);
-        // A failed save removes its own stage (a saved character's is made exclusively, so never another's). Left
-        // behind, 16 of them refused that place for good, also once the disk had room again.
-        auto drop = [&] { std::error_code gone; std::filesystem::remove(tmp, gone); return false; };
-        if (fclose(f)!=0 || !ok) return drop();
+        if (f==cc_save_text) return true;
         modmee::Document staged;
-        if (!staged.read(_wfopen(tmp.c_str(), L"rb"), WD_N)) return drop();
-        if (!MoveFileExW(tmp.c_str(),file.c_str(),(replace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH)) {
-            if (!slot) cc_pending_files[file]=std::move(staged);
-            return drop();
-        }
+        const auto placed=cc_save_place(f,tmp,file,(replace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH,staged);
+        if (placed==CcPlaced::Refused && !slot) cc_pending_files[file]=std::move(staged);
+        if (placed!=CcPlaced::Yes) return false;
         cc_pending_files.erase(file);
         return true;
     }
     return false;
 }
 uint32_t g_character_revision[2]{};
+#include "save_beside.inc"
 void cc_cmp(bool on);
 // An unreadable profile keeps its bytes under a second name; the edits then go into a new file. (Up to 0.41.2 nothing
 // was saved for that character any more, in this game and in every later one.)
@@ -440,6 +452,7 @@ bool cc_file_whole()
 void cc_save()
 {
     if (lc_unconfirmed()) return;  // stay dirty until confirmation or rollback
+    cc_save_settle();  // one still on its way goes first: these lines are newer
     cc_cmp(false);  // Compare shows the character without the edits: they come back first, or the plain ones would be saved
     if (cc_file_blocked) {
         // Read again first: only a file that opens and is damaged goes aside, never one that is held or whole.
@@ -450,6 +463,10 @@ void cc_save()
             cc_file_aside();
         } else if (GetLastError() == ERROR_FILE_NOT_FOUND)  // taken away meanwhile
             cc_file_blocked = false;
+    }
+    if (!cc_file_blocked && cc_save_beside()) {
+        g_cc_dirty = false;  // (refused on the disk: cc_save_take sets it again)
+        return;
     }
     if (cc_file_blocked || !cc_save_to(cc_char_file(), false)) {
         g_cc_dirty = true;
@@ -596,6 +613,7 @@ bool cc_load_from(const std::filesystem::path& file, std::string* look)
 void cc_load()
 {
     const auto file=cc_char_file();
+    cc_save_settle(&file);
     cc_load_from(file, nullptr);
     g_cc_dirty=cc_pending_files.count(file)!=0;
     g_cc_save_at=g_now+1.0;
@@ -1316,8 +1334,13 @@ struct CcWin {
     bool rehover = false;      // the rows moved under a still mouse (wheel, new page): find what it is on once they settle
     int hover_chip = -1;       // ui1: the mouse is on this "wearing now" chip's x
     ULONGLONG reset_arm = 0;   // ui1: RESET in the top bar was pressed once (a second press within 4 s does it)
+    bool slid = false;         // panel_dirty: only the list looks different (wheel, scroll bar, lit row): the rest of the picture stays
     CcView v;
 } g_ccw;
+void cc_slid(CcWin& w)
+{
+    (g_cfg.panel_dirty ? w.slid : w.dirty) = true;
+}
 void cc_ev(int type, int a = 0, float f = 0)
 {
     // Use the panel's displayed rows. The game may already have published a different list.
@@ -1325,6 +1348,7 @@ void cc_ev(int type, int a = 0, float f = 0)
     static editor_input::Queue queue;
     std::lock_guard<std::mutex> lk(g_ccui.mx);
     if (v.import_id!=g_ccui.view.import_id) return;
+    if (type == 5 || type == editor_input::Close) g_panel_asked.store(GetTickCount64());
     queue.push(g_ccui.ev,CcEv{type,a,f},v);
 }
 int cc_px(float v) { return static_cast<int>(std::lround(v * g_ccw.s)); }
@@ -1635,6 +1659,22 @@ void cc_type_poll(bool active)
 HHOOK g_ty_hook = nullptr;
 std::atomic<bool> g_ty_active{false};
 bool g_ty_shift = false, g_ty_ctrl = false;  // panel thread only (the hook is called on the thread that set it)
+// The editor's key and Esc as the F5 window hears them itself. The tick asks for the key once a frame: a press while the
+// game's script stands still never got there (core/steady.hpp EditorKey), and nobody took the window away (PanelGuard).
+bool g_panel_held[2] = {};  // panel thread only: Esc, the editor's key
+void cc_panel_key(int vk, bool down, DWORD time)
+{
+    bool& held = g_panel_held[vk != VK_ESCAPE];
+    const bool first = down && !held;
+    held = down;
+    if (!first || !g_ty_active.load())
+        return;
+    const DWORD late = GetTickCount() - time;  // Windows may bring it late: it counts from when it was pressed
+    const uint64_t at = GetTickCount64() - (late < 5000 ? late : 0);
+    g_panel_asked.store(at);
+    if (vk != VK_ESCAPE && !g_ccw.v.import_id)  // the import screen reads the key itself
+        g_panel_key.store(at);
+}
 LRESULT CALLBACK cc_ty_ll(int code, WPARAM wp, LPARAM lp)
 {
     if (code == HC_ACTION && lp) {
@@ -1648,6 +1688,8 @@ LRESULT CALLBACK cc_ty_ll(int code, WPARAM wp, LPARAM lp)
         else if (dn && g_ty_active.load())
             if (const int ch = cc_type_char(vk, g_ty_shift, g_ty_ctrl))
                 cc_ev(13, ch);
+        if (vk == VK_ESCAPE || vk == g_cfg.editor_vk)
+            cc_panel_key(vk, dn, k->time);
     }
     return CallNextHookEx(nullptr, code, wp, lp);
 }
@@ -1657,6 +1699,7 @@ LRESULT CALLBACK cc_ty_ll(int code, WPARAM wp, LPARAM lp)
 // happened, ours goes in front of theirs for that one question. Every other message still passes through theirs.
 // GUESS: read in that mod's source, not yet seen in the game (modmee.ini panel_pointer=0: as in 0.41.2).
 LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp);
+LRESULT CALLBACK cc_wnd_safe(HWND h, UINT m, WPARAM wp, LPARAM lp);
 WNDPROC g_cc_behind = nullptr;  // panel thread only: whose procedure stood in front of the editor's
 LRESULT CALLBACK cc_pointer_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -1672,7 +1715,7 @@ void cc_pointer_check(HWND h)  // the mouse moved here: Windows has just asked f
         return;
     SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
     const auto front = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(h, GWLP_WNDPROC));
-    if (g_cc_behind || !front || front == &cc_wndproc || front == &cc_pointer_proc)
+    if (g_cc_behind || !front || front == &cc_wndproc || front == &cc_wnd_safe || front == &cc_pointer_proc)
         return;  // nobody in front of us, or ours went there already: once per window, so two mods never take turns
     g_cc_behind = front;
     const LONG_PTR was = SetWindowLongPtrW(h, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&cc_pointer_proc));
@@ -1726,7 +1769,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             cc_ev(24, (std::max(w.v.kind, 0) + notch + nk) % nk);
         } else {
             w.scroll -= static_cast<short>(HIWORD(wp)) * cc_px(58) / 120;
-            w.dirty = true;
+            cc_slid(w);
         }
         return 0;
     }
@@ -1840,7 +1883,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 ReleaseCapture();
             } else if (int bh = 0, by = 0; m == WM_MOUSEMOVE && cc_sbar(L, bh, by))
                 w.scroll = cc_sbar_scroll(L, bh, y - w.sdrag);
-            w.dirty = true;
+            cc_slid(w);
             return 0;
         }
         if (w.drag < 0 && !w.cmp_held) {  // the scroll bar: the strip between the list and the panel's edge
@@ -1910,9 +1953,11 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         int row = kind == 10 ? idx : kind ? -1 : su_row_at(L, x, y);
         if (kind == 0 && row >= 0 && row < static_cast<int>(w.v.rows.size()) && (su_is_card(w.v.rows[row]) || su_is_tile(w.v.rows[row])))
             row = -1;  // (ui3: so are the places of the strip of saved characters)
-        if (hb != w.hover_btn || hw != w.hover_who || hv != w.hover_view || tab != w.hover_tab || row != w.hover_row || close != w.hover_close ||
+        if (hb != w.hover_btn || hw != w.hover_who || hv != w.hover_view || tab != w.hover_tab || close != w.hover_close ||
             hp != g_suh.hover_prompt || hk != w.hover_kind)
             w.dirty = true;
+        else if (row != w.hover_row)
+            cc_slid(w);  // another row is lit: nothing but the list looks different
         w.hover_btn = hb, w.hover_who = hw, w.hover_view = hv, w.hover_tab = tab, w.hover_row = row, w.hover_close = close, w.hover_kind = hk;
         g_suh.hover_prompt = hp;
         if (m != WM_LBUTTONDOWN)
@@ -2019,6 +2064,22 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     return DefWindowProcW(h, m, wp, lp);
 }
+// The F5 window has its own thread, and an error in it (a picture that cannot be read, a page that changed under it) ended the game
+// up to 0.42.2: neither script host stands around this thread. Now the window goes, the log says why, and the tick opens a new
+// one (cc_ui_watch). Windows does not carry an error out of a window procedure to the thread around it, so that one is caught
+// inside. fault_guard=0: as before.
+std::atomic<bool> g_ui_broken{false};  // the procedure failed: the thread leaves its loop
+std::atomic<bool> g_ui_gone{false};    // the thread has ended because of an error
+LRESULT CALLBACK cc_wnd_safe(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (!g_cfg.fault_guard)
+        return cc_wndproc(h, m, wp, lp);
+    LRESULT r = 0;
+    if (!g_ui_broken.load() && steady_thread("the F5 window", [&] { r = cc_wndproc(h, m, wp, lp); }))
+        return r;
+    g_ui_broken.store(true);
+    return DefWindowProcW(h, m, wp, lp);
+}
 DWORD WINAPI cc_ui_thread(void*)
 {
     ui_lang_init();
@@ -2032,7 +2093,7 @@ DWORD WINAPI cc_ui_thread(void*)
     HINSTANCE hi = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&cc_ui_thread), &hi);
     WNDCLASSW wc{};
-    wc.lpfnWndProc = &cc_wndproc;  // ours: the window is destroyed (cc_ui_stop) before this DLL is swapped
+    wc.lpfnWndProc = &cc_wnd_safe;  // ours: the window is destroyed (cc_ui_stop) before this DLL is swapped
     wc.hInstance = hi;
     wc.lpszClassName = cls;
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
@@ -2071,9 +2132,18 @@ DWORD WINAPI cc_ui_thread(void*)
     modmee::panel::Presentation frame;
     bool shown = false;
     int lw = 0, lh = 0, lx = 0, ly = 0;
+    bool moving = false;      // the list, the bar or a fade is still on its way
+    double painted = 0;       // when the last picture was begun (su_motion_ms)
+    double pause = 0;         // from there to the next picture of a movement (su_step_ms)
+    const HANDLE pace = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_MODIFY_STATE | SYNCHRONIZE);
+    steady::PanelGuard guard;
+    uint64_t asked = g_panel_asked.load();
     while (!g_ccui.quit.load()) {
+        if (g_ui_broken.load())
+            break;
         // Opening posts a wake-up. A hidden panel should not poll the desktop at 67 Hz.
-        MsgWaitForMultipleObjects(0, nullptr, FALSE, (g_ccw.v.open || !g_ccw.v.ver) ? 15 : 1000, QS_ALLINPUT);
+        if (!moving || !shown || !g_cfg.smooth_motion || !su_pace(pace, painted + pause - su_motion_ms()))
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, (g_ccw.v.open || !g_ccw.v.ver) ? 15 : 1000, QS_ALLINPUT);
         MSG m;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&m);
@@ -2106,7 +2176,20 @@ DWORD WINAPI cc_ui_thread(void*)
             game = best.first;
         }
         const HWND fg = GetForegroundWindow();
-        const bool want = v.open && game && (fg == game || fg == wnd);
+        {
+            const uint64_t press = g_panel_asked.load(), ms = GetTickCount64(), beat = v.import_id ? g_tick_beat.load() : g_editor_beat.load();
+            const auto say = guard.step(ms, beat, v.open && g_cfg.panel_guard, g_panel_loading.load(), press != asked);
+            asked = press;
+            if (say == steady::PanelGuard::Hide)
+                logf("creator: the F5 window is put away - %s (its input was last read %llu ms ago); it comes back when the mod runs again",
+                     guard.why == steady::PanelGuard::Loading ? "the game is loading or the screen is black"
+                     : guard.why == steady::PanelGuard::Asked ? "F5, Esc or the X was pressed and the game's script did not answer"
+                                                              : "the game's script has not run the editor for a while",
+                     static_cast<unsigned long long>(ms > beat ? ms - beat : 0));
+            else if (say == steady::PanelGuard::Show)
+                logf("creator: the F5 window is back, its input is read again");
+        }
+        const bool want = v.open && game && !guard.hidden && (fg == game || fg == wnd);
         if (!want && g_ty_hook) {
             UnhookWindowsHookEx(g_ty_hook);
             g_ty_hook = nullptr;
@@ -2120,6 +2203,7 @@ DWORD WINAPI cc_ui_thread(void*)
                 if (GetCapture()==wnd) ReleaseCapture();
                 ShowWindow(wnd, SW_HIDE);
                 shown = false;
+                g_sush.pic.forget();  // (it comes up with a whole picture; nothing is kept for a closed menu)
                 if (fg == wnd && game)
                     SetForegroundWindow(game);  // the game hears keys and mouse again
             }
@@ -2142,6 +2226,7 @@ DWORD WINAPI cc_ui_thread(void*)
             if (GetCapture()==wnd) ReleaseCapture();
             if (shown) ShowWindow(wnd,SW_HIDE);
             shown=false;
+            g_sush.pic.forget();
             cg_hide();
             continue;
         }
@@ -2152,7 +2237,8 @@ DWORD WINAPI cc_ui_thread(void*)
         if (!shown)
             fade_t0 = GetTickCount64();
         const ULONGLONG fade_ms = GetTickCount64() - fade_t0;
-        if (fade_ms < 200)
+        const int alpha = fade_ms < 180 ? static_cast<int>(40 + 215 * fade_ms / 180) : 255;
+        if (fade_ms < 200 && !g_cfg.panel_dirty)  // (panel_dirty: the picture is drawn once, only its see-through-ness goes on)
             g_ccw.dirty = true;
         if (moved) {
             g_ccw.W = W;
@@ -2172,6 +2258,8 @@ DWORD WINAPI cc_ui_thread(void*)
             const bool front = fpid == GetCurrentProcessId();
             if (!g_ty_hook) {
                 g_ty_shift = g_ty_ctrl = false;  // a Shift let go while nothing listened is not held
+                g_panel_held[0] = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+                g_panel_held[1] = (GetAsyncKeyState(g_cfg.editor_vk) & 0x8000) != 0;  // the press that opened it is not a new one
                 g_ty_hook = SetWindowsHookExW(WH_KEYBOARD_LL, &cc_ty_ll, GetModuleHandleW(nullptr), 0);
             }
             {
@@ -2193,14 +2281,22 @@ DWORD WINAPI cc_ui_thread(void*)
                     }
             }
         }
-        if (frame.due(v.ver,moved || g_ccw.dirty,GetTickCount64())) {
-            g_ccw.dirty = false;
+        if (g_sua.again && GetTickCount64() >= g_sua.again)
+            g_sua.again = 0, g_ccw.dirty = true;
+        const bool step = moving && (!g_cfg.smooth_motion || su_motion_ms() - painted >= pause - 0.5);
+        // Only the list moved since the last picture: what lies right of the panel is not drawn, read or handed over again.
+        const int cols = g_cfg.panel_dirty && frame.ready && !moved && !g_ccw.dirty && v.ver == frame.version && !g_sua.over ? su_list_cols(W) : W;
+        if (frame.due(v.ver,moved || g_ccw.dirty || g_ccw.slid || step,GetTickCount64())) {
+            g_ccw.dirty = g_ccw.slid = false;
+            painted = su_motion_ms();
             if (v.ver != frame.version)
                 g_ccw.rehover = true;  // a new page or new rows under a mouse that has not moved
             g_ccw.interactive=false;
-            const bool presented=su_render(v,g_ccw,W,H) &&
-                su_present(wnd,x,y,fade_ms<180 ? static_cast<int>(40+215*fade_ms/180) : 255);
+            const bool presented=su_render(v,g_ccw,W,H,cols) && su_present(wnd,x,y,alpha,moved,cols);
             frame.complete(v.ver,presented,GetTickCount64());
+            moving = presented && g_sua.busy;
+            pause = su_step_ms(su_motion_ms() - painted);
+            su_count(su_motion_ms() - painted);
             if (!presented) {
                 g_ccui.panel_ratio.store(0);
                 g_suh.boxes.clear();
@@ -2213,9 +2309,7 @@ DWORD WINAPI cc_ui_thread(void*)
             }
             g_ccui.panel_ratio.store(modmee::panel::camera_ratio(cc_lay().pw,H));
             g_ccw.interactive=true;
-            if (g_sua.busy)  // the list or the bar is still on its way
-                g_ccw.dirty = true;
-            else if (g_ccw.rehover) {  // settled: light what the mouse is on now, as a move there would
+            if (!g_sua.busy && !g_sua.covered && g_ccw.rehover) {  // settled: light what the mouse is on now, as a move there would
                 g_ccw.rehover = false;
                 // (review: not while a slider, the scroll bar, the view or a dot is held - a made-up move would drag it again)
                 const bool held = GetCapture() || g_ccw.drag >= 0 || g_ccw.sdrag >= 0 || g_ccw.cmp_held;
@@ -2229,6 +2323,8 @@ DWORD WINAPI cc_ui_thread(void*)
                     PostMessageW(wnd, WM_MOUSEMOVE, 0, MAKELPARAM(cp.x, cp.y));
             }
         }
+        else if (g_cfg.panel_dirty && frame.ready && alpha != g_sush.alpha)
+            su_present_alpha(wnd, alpha);  // coming up: the same picture, less see-through
         if (!frame.ready) continue;
         // Under the panel's see-through middle: the dots, and under them the window that takes the mouse there
         // (a dot is dragged, the picture itself turns the view). Both lie below the panel, so its bars cover them.
@@ -2248,6 +2344,8 @@ DWORD WINAPI cc_ui_thread(void*)
         } else
             cg_hide();
     }
+    if (pace)
+        CloseHandle(pace);
     if (g_ty_hook)
         UnhookWindowsHookEx(g_ty_hook);
     g_ty_hook = nullptr, g_ty_active = false;
@@ -2267,13 +2365,31 @@ DWORD WINAPI cc_ui_thread(void*)
     UnregisterClassW(cls, hi);
     return 0;
 }
+DWORD WINAPI cc_ui_run(void*)
+{
+    if (steady_thread("the F5 window", [] { cc_ui_thread(nullptr); }) && !g_ui_broken.load())
+        return 0;
+    // Its windows go with the thread. What the others read of them, and the keyboard, go now.
+    if (g_ty_hook)
+        UnhookWindowsHookEx(g_ty_hook);
+    g_ty_hook = nullptr, g_ty_active = false;
+    g_ccui.panel_ratio.store(0);
+    if (const HWND w = g_cc_wnd.exchange(nullptr)) {  // (cleared at the thread's own end, when the error was the window's)
+        steady_thread("what the F5 window drew with", [] { su_free(); });
+        DestroyWindow(w);
+    }
+    g_ui_gone.store(true);
+    return 0;
+}
 void cc_ui_start()
 {
     tb_init();  // ui2: the pictures' folder, set once before the panel's thread reads it
     if (g_ccui.th)
         return;
     g_ccui.quit.store(false);
-    g_ccui.th = CreateThread(nullptr, 0, &cc_ui_thread, nullptr, 0, nullptr);
+    g_ui_broken.store(false);
+    g_ui_gone.store(false);
+    g_ccui.th = CreateThread(nullptr, 0, &cc_ui_run, nullptr, 0, nullptr);
 }
 void cc_ui_stop()
 {
@@ -3178,6 +3294,16 @@ DWORD WINAPI cc_pad_thread(LPVOID)
     }
     return 0;
 }
+DWORD WINAPI cc_pad_run(LPVOID)  // an error in it (a controller's own driver runs here) must not end the game
+{
+    if (!steady_thread("the controller's thread", [] { cc_pad_thread(nullptr); })) {
+        g_cpad.xb.store(0);
+        g_cpad.rx.store(0);
+        g_cpad.ry.store(0);
+        g_cpad.xs.store(CcPad::Missing);
+    }
+    return 0;
+}
 void cc_pad_release()  // the input layer gives the buttons back to the game
 {
     if (g_cpad.page && g_cpad.held)
@@ -3202,6 +3328,36 @@ bool cc_front()
     const HWND wnd=GetForegroundWindow();
     return wnd && GetWindowThreadProcessId(wnd,&pid) && pid==GetCurrentProcessId();
 }
+// The editor's key in this tick (f5_key_sure): core/steady.hpp says which press waits for the next one.
+steady::EditorKey g_editor_key;
+bool cc_editor_key()
+{
+    const bool tapped = (GetAsyncKeyState(g_cfg.editor_vk) & 1) != 0;  // before cc_key: asking takes the mark away
+    const bool edge = cc_key(g_cfg.editor_vk, g_story_key, false);
+    if (!g_cfg.f5_key_sure)
+        return edge;
+    if (!g_cc.open)
+        g_panel_key.store(0);  // heard while it was open: it was meant to close it, never to open it again
+    const bool waited = g_editor_key.pressed != 0;
+    const bool wants = g_editor_key.wants(GetTickCount64(), edge, g_story_key.was, tapped, g_panel_key.load());
+    if (waited && !wants)
+        logf("creator: the editor's key was pressed, but no window was in front for half a second - nothing done");
+    return wants;
+}
+// It was pressed and did nothing: with another program in front it was meant for that one. Without any window in front (one
+// is just going away) the press waits.
+void cc_editor_key_unused()
+{
+    const HWND wnd = GetForegroundWindow();
+    if (!wnd && g_cfg.f5_key_sure)
+        return;
+    g_editor_key.taken();
+    static double next = 0;
+    if (g_now >= next || next - g_now > 10.0) {
+        next = g_now + 10.0;
+        logf("creator: the editor's key was pressed while %s - nothing done", wnd ? "another program's window is in front" : "no window is in front");
+    }
+}
 CcPadHit cc_pad_tick(bool front,bool model=false)
 {
     CcPadHit h;
@@ -3218,7 +3374,7 @@ CcPadHit cc_pad_tick(bool front,bool model=false)
     g_cpad.direct.store(!pg);
     if (!g_cpad.th && ((g_cc.open||model) || !pg)) {
         g_cpad.quit.store(false);
-        g_cpad.th = CreateThread(nullptr, 0, &cc_pad_thread, nullptr, 0, nullptr);
+        g_cpad.th = CreateThread(nullptr, 0, &cc_pad_run, nullptr, 0, nullptr);
     }
     g_cpad.want.store((g_cc.open||model) || !pg);  // the sticks are only wanted in the editor; the buttons too when there is no page
     const int source = g_cpad.xs.load();
@@ -4009,6 +4165,39 @@ std::string cc_person_tags(int i)
         return sx == 1 ? "woman" : "man";
     return {};
 }
+// What the list says of the person at i, looked up once: their tag, their sex and their words. A page of 2,200 people
+// looked all of that up three times for each of them in every build (2 to 3 ms). An answer is for the model name it was
+// made from: after the list was read again, in another order or with other people, it is looked up again.
+struct CcPerson {
+    std::string name, words;
+    const PTag* tag = nullptr;
+    int sex = 0;               // 1 woman, 2 man, 0 not known
+    std::string label, find;   // the search box: what it looks in, for this label ("" not asked yet)
+};
+CcPerson& cc_person_known(int i)
+{
+    static std::vector<CcPerson> known;
+    if (known.size() != g_people.size())
+        known.assign(g_people.size(), {});
+    CcPerson& p = known[static_cast<size_t>(i)];
+    const std::string& name = g_people[static_cast<size_t>(i)].first;
+    if (p.name != name) {
+        p = {};
+        p.name = name, p.words = cc_person_tags(i);
+        p.tag = cc_tag(name), p.sex = cc_sex(name, p.tag);
+    }
+    return p;
+}
+const CcPerson& cc_person(int i) { return cc_person_known(i); }
+// name, words and model in small letters
+const std::string& cc_person_find(int i)
+{
+    CcPerson& p = cc_person_known(i);
+    const std::string& label = g_people[static_cast<size_t>(i)].second;
+    if (p.find.empty() || p.label != label)
+        p.label = label, p.find = cc_lower(label + " " + p.words + " " + p.name);
+    return p.find;
+}
 const std::vector<uint64_t>& cc_people_hashes()
 {
     static std::vector<uint64_t> hashes;
@@ -4039,15 +4228,15 @@ std::vector<int> cc_face_people()
     for (size_t i = 0; i < g_people.size(); ++i) {
         if (not_offered(hashes[i]))
             continue;  // the adult check refused them when everyone was read
-        const PTag* t = cc_tag(g_people[i].first);
+        const CcPerson& p = cc_person(static_cast<int>(i));
+        const PTag* t = p.tag;
         if (g_cc.f_age && (!t || t->age != g_cc.f_age))
             continue;
         if (g_cc.f_skin && (!t || t->skin != g_cc.f_skin))
             continue;
-        if (g_cc.f_sex && cc_sex(g_people[i].first, t) != g_cc.f_sex)  // only people known to be that; the rest are under "everyone"
+        if (g_cc.f_sex && p.sex != g_cc.f_sex)  // only people known to be that; the rest are under "everyone"
             continue;
-        if (!find.empty() && cc_lower(g_people[i].second + " " + cc_person_tags(static_cast<int>(i)) +
-                                      " " + g_people[i].first).find(find) == std::string::npos)
+        if (!find.empty() && cc_person_find(static_cast<int>(i)).find(find) == std::string::npos)
             continue;
         v.push_back(static_cast<int>(i));
     }
@@ -4618,6 +4807,23 @@ bool cvl_draw(uintptr_t fn, uintptr_t lock, uintptr_t enter, uintptr_t leave, fl
     reinterpret_cast<void (*)(uintptr_t)>(leave)(lock);
     return ok;
 }
+// Seconds since this was asked last, by the exact clock (GetTickCount64 goes in steps of 15.6 ms, as long as a picture).
+// One caller, the picture the game is about to draw. 0 the first time.
+double cv_since_last()
+{
+    static LONGLONG last = 0;
+    static double per = 0;
+    LARGE_INTEGER t{};
+    if (per == 0) {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        per = f.QuadPart > 0 ? 1.0 / static_cast<double>(f.QuadPart) : 0;
+    }
+    QueryPerformanceCounter(&t);
+    const double s = last ? static_cast<double>(t.QuadPart - last) * per : 0;
+    last = t.QuadPart;
+    return s;
+}
 void pc_frame(uintptr_t F);  // phone_cam.inc (#38): the phone's view while the editor's own view is off
 void cv_frame_cb(uintptr_t F)
 {
@@ -4639,7 +4845,9 @@ void cv_frame_cb(uintptr_t F)
     const ULONGLONG ms = GetTickCount64();
     const bool snap = last_frame == 0xffffffffu || ms - last_ms > 400 || !((wt[0] - ct[0]) * (wt[0] - ct[0]) + (wt[1] - ct[1]) * (wt[1] - ct[1]) + (wt[2] - ct[2]) * (wt[2] - ct[2]) < 1.f);
     last_ms = ms, last_frame = 0;
-    const float e = snap ? 1.f : std::clamp(g_cv.ease.load(), 0.02f, 1.f);
+    const double since = cv_since_last();
+    const float part = std::clamp(g_cv.ease.load(), 0.02f, 1.f);
+    const float e = snap ? 1.f : g_cfg.smooth_motion ? modmee::share_of(part, since) : part;  // smooth_motion: by time, not by pictures
     const float dh = std::remainder(wh - ch, 6.2831853f) * e;
     ch = snap ? wh : ch + dh;
     cp += (wp - cp) * e, cd += (wd - cd) * e;
@@ -4742,7 +4950,8 @@ CvHook* cv_hook_find()
         return nullptr;
     return reinterpret_cast<CvHook*>(a);
 }
-std::string cv_hook_install()
+// Plan and done as in dressgate.inc: several places can go in with one hold of the game's threads.
+std::string cv_hook_plan(StWrite& w)
 {
     if (!g_cvh)
         g_cvh = cv_hook_find();
@@ -4795,17 +5004,25 @@ std::string cv_hook_install()
         g_cvh = h;
     }
     InterlockedExchangePointer(&g_cvh->cb, reinterpret_cast<void*>(&cv_frame_cb));
-    uint8_t jmp[14] = {0xFF, 0x25, 0, 0, 0, 0};
-    const uint64_t to = reinterpret_cast<uint64_t>(g_cvh->stub);
-    memcpy(jmp + 6, &to, 8);
-    int r = -2;
-    for (int tries = 0; tries < 20 && r == -2; ++tries)
-        r = st_patch_code(target, jmp, sizeof jmp, 15);
-    if (r < 0)
-        return r == -1 ? "could not list the threads" : r == -2 ? "a thread stayed inside the routine" : "could not make the code writable";
-    g_cvh->installed = 1;
-    logf("editor view: in place at %p (stub %p, %d threads held for the write)", reinterpret_cast<void*>(target), static_cast<void*>(g_cvh->stub), r);
+    st_write_jump(w, target, g_cvh->stub, 14, 15);
     return "";
+}
+std::string cv_hook_done(const StWrite& w)
+{
+    if (w.result < 0)
+        return st_write_why(w.result, "a thread stayed inside the routine");
+    g_cvh->installed = 1;
+    logf("editor view: in place at %p (stub %p, %d threads held for the write)", reinterpret_cast<void*>(w.target), static_cast<void*>(g_cvh->stub), w.result);
+    return "";
+}
+std::string cv_hook_install()
+{
+    StWrite w;
+    const std::string why = cv_hook_plan(w);
+    if (!why.empty() || !w.n)
+        return why;
+    st_patch_all(&w, 1);
+    return cv_hook_done(w);
 }
 // The second place: where the game hands that final picture to the screen each frame. Ours goes over it just before.
 const Site S_CAM_TO_VIEW{0x00A81B08, {0x48, 0x8d, 0x15, 0x31, 0xb4, 0x5a, 0x09, 0x48, 0x89, 0xf9, 0xe8, 0x99, 0xdd, 0x92, 0x04, 0x48}};
@@ -4821,7 +5038,7 @@ CvHook* cv_hook2_find()
         return nullptr;
     return reinterpret_cast<CvHook*>(a);
 }
-std::string cv_hook2_install()
+std::string cv_hook2_plan(StWrite& w)
 {
     if (!g_cvh2)
         g_cvh2 = cv_hook2_find();
@@ -4865,18 +5082,43 @@ std::string cv_hook2_install()
         g_cvh2 = h;
     }
     InterlockedExchangePointer(&g_cvh2->cb, reinterpret_cast<void*>(&cv_frame_cb));
-    uint8_t jmp[15] = {0xFF, 0x25, 0, 0, 0, 0};
-    const uint64_t to = reinterpret_cast<uint64_t>(g_cvh2->stub);
-    memcpy(jmp + 6, &to, 8);
-    jmp[14] = 0x90;
-    int r = -2;
-    for (int tries = 0; tries < 20 && r == -2; ++tries)
-        r = st_patch_code(target, jmp, sizeof jmp, 15);
-    if (r < 0)
-        return r == -1 ? "could not list the threads" : r == -2 ? "a thread stayed inside the routine" : "could not make the code writable";
-    g_cvh2->installed = 1;
-    logf("editor view: second place in at %p (stub %p, %d threads held for the write)", reinterpret_cast<void*>(target), static_cast<void*>(g_cvh2->stub), r);
+    st_write_jump(w, target, g_cvh2->stub, 15, 15);
     return "";
+}
+std::string cv_hook2_done(const StWrite& w)
+{
+    if (w.result < 0)
+        return st_write_why(w.result, "a thread stayed inside the routine");
+    g_cvh2->installed = 1;
+    logf("editor view: second place in at %p (stub %p, %d threads held for the write)", reinterpret_cast<void*>(w.target), static_cast<void*>(g_cvh2->stub), w.result);
+    return "";
+}
+std::string cv_hook2_install()
+{
+    StWrite w;
+    const std::string why = cv_hook2_plan(w);
+    if (!why.empty() || !w.n)
+        return why;
+    st_patch_all(&w, 1);
+    return cv_hook2_done(w);
+}
+// Both places of the picture with one hold (each used to hold the game by itself: 62 and 65 ms in the picture F5 opens in,
+// run 1223-062744). "" or why the first one that is missing is not in place, as the two calls one after the other say it.
+std::string cv_hooks_install()
+{
+    StWrite w[2];
+    if (const std::string why = cv_hook_plan(w[0]); !why.empty())
+        return why;
+    const std::string second = cv_hook2_plan(w[1]);
+    if (w[0].n || w[1].n)
+        st_patch_all(w, 2);
+    std::string why = w[0].n ? cv_hook_done(w[0]) : "";
+    if (second.empty() && w[1].n) {
+        const std::string other = cv_hook2_done(w[1]);
+        if (why.empty())
+            why = other;
+    }
+    return why.empty() ? second : why;
 }
 void cv_hook_release()  // the mod is being reloaded: the stub stays, it just calls nothing
 {
@@ -5070,20 +5312,49 @@ void pg_load()
     fclose(f);
     logf("person edit: %zu places and %zu pieces known as clothes or the body's own (modmee_pieces.txt)", g_pg_place.size(), g_pg_cls.size());
 }
+struct PgWrite {
+    std::filesystem::path tmp, file;
+    std::vector<std::pair<uint32_t, uint8_t>> places, pieces;
+    bool ok = false;
+    std::atomic<bool> done{false};  // set last
+};
+std::shared_ptr<PgWrite> g_pg_write;
+bool pg_put(const PgWrite& w)  // files only: any thread
+{
+    FILE* f = _wfopen(w.tmp.c_str(), L"wb");
+    if (!f)
+        return false;
+    fprintf(f, "# Modmee: what a body wears, split as the game splits it (its appearance, or clothing). Rebuilt by itself if deleted.\n");
+    for (const auto& [h, c] : w.places)
+        fprintf(f, "place %08x %u\n", h, static_cast<unsigned>(c));
+    for (const auto& [h, c] : w.pieces)
+        fprintf(f, "piece %08x %u\n", h, static_cast<unsigned>(c));
+    return fclose(f) == 0 && MoveFileExW(w.tmp.c_str(), w.file.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
 void pg_save()
 {
+    if (g_pg_write) {  // the one before
+        if (!g_pg_write->done.load(std::memory_order_acquire))
+            return;
+        g_pg_dirty |= !g_pg_write->ok;
+        g_pg_write.reset();
+    }
     if (!g_pg_dirty)
         return;
-    const auto tmp = g_dir / L"modmee_pieces.tmp";
-    FILE* f = _wfopen(tmp.c_str(), L"wb");
-    if (!f)
-        return;
-    fprintf(f, "# Modmee: what a body wears, split as the game splits it (its appearance, or clothing). Rebuilt by itself if deleted.\n");
-    for (const auto& [h, c] : g_pg_place)
-        fprintf(f, "place %08x %u\n", h, static_cast<unsigned>(c));
-    for (const auto& [h, c] : g_pg_cls)
-        fprintf(f, "piece %08x %u\n", h, static_cast<unsigned>(c));
-    if (fclose(f) == 0 && MoveFileExW(tmp.c_str(), pg_file().c_str(), MOVEFILE_REPLACE_EXISTING))
+    auto w = std::make_shared<PgWrite>();
+    w->tmp = g_dir / L"modmee_pieces.tmp", w->file = pg_file();
+    w->places.assign(g_pg_place.begin(), g_pg_place.end());
+    w->pieces.assign(g_pg_cls.begin(), g_pg_cls.end());
+    if (g_cfg.save_worker && g_disk.give([w] {
+            struct Done {
+                PgWrite& w;
+                ~Done() { w.done.store(true, std::memory_order_release); }
+            } over{*w};
+            w->ok = pg_put(*w);
+        })) {
+        g_pg_write = std::move(w);
+        g_pg_dirty = false;
+    } else if (pg_put(*w))
         g_pg_dirty = false;
 }
 // What a body wears, split as the game splits it (the mod's tick only). false: its appearance could not be read.
@@ -7325,9 +7596,11 @@ void npc_world_tick()
             g_doll_leaving = 0, leave_at = 0;
     }
     static std::unordered_map<uint64_t, double> keep;  // a look's person stays asked for while people wear their pieces
-    if (static double saved_at = 0; g_pg_dirty && g_now - saved_at > 20.0) {
+    if (static double saved_at = 0; (g_pg_dirty || g_pg_write) && g_now - saved_at > 20.0) {
         saved_at = g_now;
+        tk_lap("people of the world");
         pg_save();
+        tk_lap("people: list of pieces");
     }
     if (static bool boot = false; !boot && g_wd_slots_done) {  // the played one's pieces, split as the game splits them: a start
         const auto pw = capture(me);
@@ -9514,6 +9787,7 @@ const char* cc_cam_whom(uintptr_t p, bool custom)  // for the log: a report "the
            : g_ccam_show == 1                  ? "the model"
                                                : "somebody else";
 }
+uint32_t cc_rows_builds();  // rows_rest.inc: how often the rows of the menu were built so far
 void cc_cam_tick(uintptr_t custom=0)  // open: every tick the point the camera circles follows the character
 {
     const uintptr_t pp = custom ? custom : cc_doll_ptr() ? cc_doll_ptr() : g_ccam_show == 1 ? cc_show_ptr() : player_ptr();
@@ -9524,9 +9798,7 @@ void cc_cam_tick(uintptr_t custom=0)  // open: every tick the point the camera c
         return;
     }
     if (!g_ccam.held) {
-        g_ccam.why = cv_hook_install();
-        if (g_ccam.why.empty())
-            g_ccam.why = cv_hook2_install();
+        g_ccam.why = cv_hooks_install();
         if (!g_ccam.why.empty()) {
             static bool said = false;
             if (!said)
@@ -9582,10 +9854,14 @@ void cc_cam_tick(uintptr_t custom=0)  // open: every tick the point the camera c
         const float raw_tall = std::clamp((hd[2] - pel[2]) / 0.64f, 1.f, 1.6f);
         const float dx = raw[0] - st_t[0], dy = raw[1] - st_t[1], dz = raw[2] - st_t[2];
         const bool jump = st_pp != pp || !(dx * dx + dy * dy < 1.f);
-        const float a = jump ? 1.f : g_ccam_settle;
+        static double st_at = 0;
+        const double st_dt = g_now - st_at;
+        st_at = g_now;
+        const auto part = [&](float a_tick) { return jump ? 1.f : g_cfg.smooth_motion ? modmee::share_of(a_tick, st_dt) : a_tick; };
+        const float a = part(g_ccam_settle);
         st_t[0] += dx * a, st_t[1] += dy * a;
-        st_t[2] += dz * (jump ? 1.f : std::max(a, 0.12f));  // up and down (zoom slides the point, the size slider) is followed faster
-        st_tall += (raw_tall - st_tall) * (jump ? 1.f : 0.12f);
+        st_t[2] += dz * part(std::max(g_ccam_settle, 0.12f));  // up and down (zoom slides the point, the size slider) is followed faster
+        st_tall += (raw_tall - st_tall) * part(0.12f);
         st_pp = pp;
     }
     g_cv.tx = st_t[0];
@@ -9640,6 +9916,17 @@ void cc_cam_tick(uintptr_t custom=0)  // open: every tick the point the camera c
                      "waiting for the dress gate's lock %.2f ms each (longest %.1f); parts, ms per tick / longest: %s",
                      g_tkp.ticks, g_tkp.tick_sum / g_tkp.ticks, g_tkp.tick_max, g_tkp.long_ticks, g_tkp.gap_sum / g_tkp.ticks, g_tkp.gap_max,
                      g_tkp.long_gaps, g_tkp.wait_sum / g_tkp.ticks, g_tkp.wait_max, top.c_str());
+            }
+            {  // 0.42.3: what the menu's own thread did meanwhile, and how often its rows were built
+                const uint32_t whole = g_suct.whole.exchange(0), part = g_suct.part.exchange(0), same = g_suct.same.exchange(0), faded = g_suct.faded.exchange(0);
+                const uint64_t points = g_suct.points.exchange(0), us = g_suct.us.exchange(0);
+                const uint32_t longest = g_suct.longest.exchange(0), drawn = whole + part + same;
+                static uint32_t built0 = 0;
+                const uint32_t built = cc_rows_builds();
+                logf("editor menu: %u pictures drawn, %.1f ms each (longest %.1f): %u handed over whole, %u in part, %u not at all (nothing changed), %u steps of the fade; %.1f MB to Windows; "
+                     "its rows were built %u times",
+                     drawn, drawn ? us / 1000.0 / drawn : 0.0, longest / 1000.0, whole, part, same, faded, points * 4 / 1e6, built - built0);
+                built0 = built;
             }
         }
         tk_reset();
@@ -9860,15 +10147,14 @@ void cc_row_skin(CcView& v, int val, int act, const char* own)
         snprintf(b, sizeof b, "%s %d %%", val > 0 ? "darker" : "lighter", std::abs(val));
     cc_row_slider(v, "Skin tone", val ? b : own, static_cast<float>(val), -100.f, 100.f, 0.f, val != 0, act, 0);
 }
-void cc_row(CcView& v, int kind, const std::string& text, int act = A_NONE, int arg = 0, const std::string& value = {}, bool on = false)
+void cc_row(CcView& v, int kind, std::string text, int act = A_NONE, int arg = 0, std::string value = {}, bool on = false)
 {
-    CcRow r;
+    CcRow& r = v.rows.emplace_back();  // (made in its place, and what was made for it is taken: every text was copied twice)
     r.kind = kind;
-    r.text = text;
-    r.value = value;
+    r.text = std::move(text);
+    r.value = std::move(value);
     r.act = act, r.arg = arg;
     r.on = on;
-    v.rows.push_back(r);
 }
 // clothmesh.inc: no shape is written while the editor works on another body than the played one's
 bool cm_rest() { return g_bs_on || g_pe.on || (g_subj.on && g_subj.cross); }
@@ -11651,6 +11937,13 @@ void cc_defaults_row(CcView& v)
     if (!cd_what().empty())
         cc_row(v, 0, "Return to Defaults", A_DEFAULTS, cd_arg(), cd_value());
 }
+// The one place every bone of a body goes through is not Modmee's: up to 0.42.2 only modmee.log said so, and the sliders of
+// these pages moved without doing anything (#127, #120).
+void cc_pose_row(CcView& v)
+{
+    if (g_cfg.hook_chain && !g_pose_why.empty())
+        cc_row(v, 4, "Face sliders, height, bounce and clothes fit do nothing at the moment: " + g_pose_why + ".");
+}
 void cc_defaults(int arg)
 {
     std::string what = cd_what();
@@ -11843,7 +12136,10 @@ void cc_build(CcView& v)
         was = mode, was_page = g_cc.page;
     }
     char b[96];
+    static size_t room = 0;  // as many rows as the page had the last time: the list of 2,200 people grew twelve times in every build
+    const struct Room { const CcView& v; size_t& n; ~Room() { n = v.rows.size(); } } leaves{v, room};
     v.rows.clear();
+    v.rows.reserve(room);
     v.modelShelf=false;v.modelStatus.clear();v.modelBack=-1;
     v.fitsList=0;
     v.dye_session = 0;
@@ -11961,6 +12257,7 @@ void cc_build(CcView& v)
             way_back();
         }
     } else if (g_cc.page == P_FACE) {
+        cc_pose_row(v);
         if (!g_pe.on && !g_npc_browse) material_rgb::rows(v);
         iris_live::rows(v);
         // Her own head bones, moved and scaled: nobody's look is copied.
@@ -12027,7 +12324,7 @@ void cc_build(CcView& v)
         cc_row(v, 2, b);
         for (int i : ppl) {
             const bool on = g_pe.on && vise::game::model_hash64(g_people[i].first.c_str()) == g_pe.model;
-            cc_row(v, 6, g_people[i].second, A_NPC, i, on ? "in the editor now" : cc_person_tags(i), on);
+            cc_row(v, 6, g_people[i].second, A_NPC, i, on ? "in the editor now" : cc_person(i).words, on);
         }
         if (g_people.empty())
             cc_row(v, 4, "People list missing, unreadable or empty. Restore modmee_people.txt beside modmee.asi. Retrying automatically.");
@@ -12096,7 +12393,7 @@ void cc_build(CcView& v)
         for (int i : ppl) {
             const uint64_t m = static_cast<size_t>(i) < hashes.size() ? hashes[i] : 0;
             const std::string on = cm_here ? cpy_row_on(m, now) : look == i ? "on now" : "";
-            cc_row(v, 6, g_people[i].second, A_PERSON, i, !on.empty() ? on : cm_here ? cpy_take_text(mode, i, budget) : cc_person_tags(i), !on.empty());
+            cc_row(v, 6, g_people[i].second, A_PERSON, i, !on.empty() ? on : cm_here ? cpy_take_text(mode, i, budget) : cc_person(i).words, !on.empty());
         }
         if (g_people.empty())
             cc_row(v, 4, "People list missing, unreadable or empty. Restore modmee_people.txt beside modmee.asi. Retrying automatically.");
@@ -12130,7 +12427,7 @@ void cc_build(CcView& v)
         cc_row(v, 2, b);
         for (int i : ppl) {
             const bool on = g_pe.look && i < static_cast<int>(hs.size()) && hs[i] == g_pe.look;
-            cc_row(v, 6, g_people[i].second, A_PE_LOOK, i, on ? (g_pe.look_apply ? "going on ..." : "on now") : cc_person_tags(i), on);
+            cc_row(v, 6, g_people[i].second, A_PE_LOOK, i, on ? (g_pe.look_apply ? "going on ..." : "on now") : cc_person(i).words, on);
         }
         if (g_people.empty())
             cc_row(v, 4, "People list missing, unreadable or empty. Restore modmee_people.txt beside modmee.asi. Retrying automatically.");
@@ -12156,6 +12453,7 @@ void cc_build(CcView& v)
             cc_row(v, 4, "Part by part: Chest, Belly and the other parts in the strip at the top.");
         }
     } else if (g_cc.page == P_BODY) {
+        cc_pose_row(v);
         if (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON)
             cc_row(v,0,"Body presets",A_BP_OPEN,0,"Keep my head and outfit");
         finish_rows(v);
@@ -12287,6 +12585,7 @@ void cc_build(CcView& v)
         else
             cc_row(v, 4, "A person's outfit puts on the clothes they wear that are their own (not in the shops). The rest stays as worn: None on the Clothes page takes a piece off.");
     } else if (g_cc.page == P_EXTRA) {
+        cc_pose_row(v);
         cc_defaults_row(v);
         cc_row(v, 2, "Clothes fit");
         cc_row(v, 7, "Naked while adjusting\x1f" "Off|On", A_NAKED, 0, un_manual_on() ? "01" : "10", un_manual_on());  // shop-ui: an option row
@@ -13125,7 +13424,9 @@ void cc_try_marks(CcView& v)
         v.tab_changed[v.tab] = std::any_of(P.kinds.begin(), P.kinds.end(), [&](int k) { return g_sup.saved.has(k); }) ? 1 : 0;
     }
 }
-void cc_publish()
+#include "rows_rest.inc"  // rows_once: when they are built again
+// made: rows built earlier in this tick, from the state made_sign says; nothing was done since (rows_once)
+void cc_publish_rows(CcView* made, uint64_t made_sign)
 {
     cc_auto_frame();
     {  // shop-ui (review): the body-swap help row comes or goes at the top of the page shown: the chosen row stays the same row
@@ -13136,15 +13437,15 @@ void cc_publish()
             g_cc.sel = std::max(0, g_cc.sel + (c ? 1 : -1));
         was_cross = c, was_page = g_cc.page;
     }
+    tk_lap("editor: clicks, keys");
     CcView v;
-    cc_build(v);
+    if (made && cc_rows_sign() == made_sign)
+        v = std::move(*made);
+    else
+        cc_build(v), ++g_rows.builds;
+    const uint64_t built_from = cc_rows_sign();  // (what the steps below change - a piece tried on, another row chosen - makes the next tick build again)
     if (v.ui3)
         cc_ui3_numbers(v);
-    // F5CLEAN GUESS S1. 16:26:03.240 ready vs 05.235 first calm body. Only extend a curtain
-    // already up on entry/remake. Never re-arm it on slider or wardrobe changes. If the body
-    // never settles, after 3 s go back to the usual 350 ms wardrobe check and its existing cap.
-    if (g_cfg.f5_reveal && g_sul.on && g_subj.on && !g_subj.cross && g_now - g_sul.t0 < 3.0 && !subj_body_ready())
-        g_sul.ready_at = 0;
     su_load_fill(v);  // ui1: a character coming into the editor - the curtain's steps
     if(finder_ui::quietPage!=g_cc.page || finder_ui::quietRow!=g_cc.sel)finder_ui::quietRow=-1;
     if(finder_ui::quietRow<0)su_open_on_worn(v);
@@ -13225,8 +13526,12 @@ void cc_publish()
         const bool opening=v.open && !g_ccui.view.open;
         publish_panel(g_ccui.view,std::move(v));
         if (opening) if (HWND wnd=g_cc_wnd.load()) PostMessageW(wnd,WM_NULL,0,0);
-    }
+        g_rows.built(g_now, built_from);
+    } else
+        g_rows.forget();
+    tk_lap("editor: rows to the screen");
 }
+void cc_publish() { cc_publish_rows(nullptr, 0); }
 // (12-11 07:20 UTC, the owner: "seems to bug out if a pedestrian attacks me while I use the menu") While the editor is
 // open the played one stands hidden in the world, and the people taken out of the picture still live: a fight with him
 // went on unseen and the copy's script stopped running the mod for 10 s (02:14:13-02:14:23 local). Now nobody may hurt
@@ -13238,6 +13543,15 @@ int bs_hurt_get(vise::NativeHandle h);              // bodyswap.inc
 void bs_hurt_put(vise::NativeHandle h, int could);  // bodyswap.inc
 constexpr uint64_t CCG_SET_EVERYONE_IGNORE_PLAYER = 0x76DA47ADCB9CF589ULL;  // PLAYER::SET_EVERYONE_IGNORE_PLAYER (Ped, b)
 constexpr uint64_t CCG_SET_POLICE_IGNORE_PLAYER = 0x3CDC5451252F7504ULL;    // PLAYER::SET_POLICE_IGNORE_PLAYER (Ped, b)
+// GUESS (0.42.3, #137): the body swap has just given this body back, with its can-be-hurt as it was before. For a picture or two
+// the game still answers 0 from the swap's hold; the editor, which opens right then, took that for his own and wrote it back at
+// the close: he could not be hurt any more. What the swap put back counts instead.
+struct HurtBack {
+    vise::NativeHandle ped{};
+    int could = -1;
+    double at = -100;
+} g_hurt_back;
+constexpr double HURT_BACK_FRESH = 2.0;  // s
 struct CcGuard {
     bool on = false;
     vise::NativeHandle ped{};
@@ -13257,6 +13571,11 @@ void cc_guard(bool on)
         if (!me.valid() || !exists(me))
             return;
         g.ped = me, g.could = bs_hurt_get(me);
+        if (const HurtBack& b = g_hurt_back; g_cfg.hurt_back && g.could == 0 && b.could > 0 && bs_same(me, b.ped) &&
+                                             g_now - b.at >= 0 && g_now - b.at < HURT_BACK_FRESH) {
+            g.could = b.could;
+            logf("editor guard: can-be-hurt still reads 0 from the body swap that ended %.2f s ago - the %d it put back counts", g_now - b.at, b.could);
+        }
         ent_call(nat::SET_ENTITY_INVINCIBLE, me, 1);
         ent_call(CCG_SET_EVERYONE_IGNORE_PLAYER, me, 1);
         ent_call(CCG_SET_POLICE_IGNORE_PLAYER, me, 1);
@@ -13373,10 +13692,30 @@ struct CcRelease {
     int rec = 0, tries = 0;
     uint64_t start = 0, next = 0;
     bool removed = false;
+    steady::OwnerWait wait;
 } g_cc_release;
+// The controls a script thread took for the editor and never gave back, because it did not run any more. It gives them back
+// should it run again after all.
+struct CcDebt {
+    uint32_t key = 0;
+    int rec = 0;
+};
+std::vector<CcDebt> g_cc_debts;
+void cc_debts_pay()
+{
+    if (g_cc_debts.empty() || g_cc.open || in_load())
+        return;
+    const uint32_t key = cur_script_key();
+    const auto it = std::find_if(g_cc_debts.begin(), g_cc_debts.end(), [&](const CcDebt& d) { return d.key == key; });
+    if (it == g_cc_debts.end() || !ccl_reasons(CCL_REASON_REMOVE, it->rec))
+        return;
+    logf("FIX3 release: thread %u runs again - its hold on the controls came off now (record %d)", key, it->rec);
+    g_cc_debts.erase(it);
+}
 void cc_release_tick()
 {
     auto& r = g_cc_release;
+    cc_debts_pay();
     if (!r.pending)
         return;
     const uint64_t now = GetTickCount64();
@@ -13386,6 +13725,20 @@ void cc_release_tick()
     if (late && r.removed) {
         logf("FIX3 release: reasons removed, position still frozen or unknown; no further position changes");
         r.pending = false;
+        return;
+    }
+    if (cur_script_key() == r.key || in_load())
+        r.wait.rest();
+    else if (g_cfg.f5_lock_free && !r.removed && r.wait.gone(now)) {
+        // (0.42.3) It waited for that thread for good: a save loaded or a mission over, and F5 did not open again until the game
+        // was started anew ("open ignored while the previous pad release is pending").
+        logf("FIX3 release: script thread %u has not run for %llu ms while others did - F5 can be opened again; that thread gives the controls back should it run again",
+             r.key, static_cast<unsigned long long>(now - r.wait.since));
+        ccl_reasons(CCL_REASON_REMOVE, r.rec);  // (does nothing for another thread's entry, as far as is known; the only thing left to try)
+        if (g_cc_debts.size() < 32)
+            g_cc_debts.push_back({r.key, r.rec});
+        g_cc_lock = CcLock{};
+        r = CcRelease{};
         return;
     }
     if (now < r.next || cur_script_key() != r.key || in_load())
@@ -13544,7 +13897,11 @@ void cc_pad_toggle()
 }
 void cc_toggle()
 {
-    if (importSwitch.running()) { importSwitch.cancel(); return; }
+    if (importSwitch.running()) {
+        logf("creator: %s asked - the import that is running is cancelled first", g_cc.open ? "close" : "open");
+        importSwitch.cancel();
+        return;
+    }
     if (g_cc_release.pending) {
         logf("FIX3 release: open ignored while the previous pad release is pending");
         return;
@@ -13554,7 +13911,10 @@ void cc_toggle()
     if (!g_cc.open)
         cc_unfreeze_mark_open();
     if (g_cc.open) {
-        if (!sharing::closing()) return;
+        if (!sharing::closing()) {
+            logf("creator: close asked - stays open for now, a person of the world has changes that are not saved (close again to leave them)");
+            return;
+        }
         if (g_ccm.st) cc_meas_end("the editor closed");
         iris_live::surface::close_copy();
         clothing_rgb::processLive(true);
@@ -13594,6 +13954,8 @@ void cc_toggle()
         g_cc_note.clear();  // shop-ui: a note from the last visit (or from the world while it was closed) is old news
         ol_stop_replay();  // report the selection and release a pending automatic request before F5 reads it
         g_npc_browse = false;  // it always opens on the one you play
+        if (!g_cc_later_note.empty())  // steady.inc: what the player must still read about a part that failed
+            g_cc_note = std::exchange(g_cc_later_note, {});
         // the editor's own place: a stand-in of the played character, so where they are (a car, a room) does not matter
         if (g_ccam_doll_auto && (g_who_played == PERSCHAR_LUCIA || g_who_played == PERSCHAR_JASON) && !g_subj.on && g_doll.st == CcDoll::Off)
             g_doll.model = 0, g_doll.up = g_ccam_doll_up, g_doll.want_who = g_who_played, g_doll.want = true;
@@ -15426,7 +15788,9 @@ void cc_tick()
     }
     cc_who_tick();
     walk_tick();  // walkstyle: the pick onto the played one, at the game's events only
+    tk_lap("the stand-in: who, walk");
     cc_doll_tick();
+    tk_lap("the stand-in: its body");
     motion_preview::tick();
     clothing_rgb::refresh();
     if (const auto sk = editor_pose::active.load()) {
@@ -15453,7 +15817,7 @@ void cc_tick()
     // table in batches. Do not classify clothes against a partial table.
     if ((!g_wd_slots_done || !g_wd_extra_done || g_wd_refresh) && !g_wd_unavailable && g_cc.loaded && !g_load_screen && g_who_played && real_player_ptr()) {
         // One deadline for the entire pipeline, including transitions between phases.
-        const WdSlice slice{wd_ms, wd_ms() + (g_cc.open ? 2.0 : 0.5)};
+        const WdSlice slice{wd_ms, wd_ms() + tick_room(g_cc.open ? 2.0 : 0.5, tick_spent(), g_cfg.one_budget)};
         wd_slots_tick(g_cc.open ? 400 : 96, slice);
         tk_lap("wardrobe slots");
         if (g_wd_slots_done && !slice.expired()) wd_kits_tick(g_cc.open ? 150 : 48, slice);
@@ -15567,15 +15931,21 @@ void cc_tick()
     tk_lap("body and fit");
     if (cc_file_blocked && !g_cc_dirty && g_now >= cc_file_again && !lc_unconfirmed() && !g_cc.cmp && !fc_pending())
         cc_file_retry();
-    if (g_cc_dirty && !lc_unconfirmed() && g_now >= g_cc_save_at && !g_cc.cmp && !fc_pending())  // (a face previewed: saved once kept or cancelled)
+    cc_save_take();
+    if (g_cc_dirty && !g_cc_saving && !lc_unconfirmed() && g_now >= g_cc_save_at && !g_cc.cmp && !fc_pending())  // (a face previewed: saved once kept or cancelled)
         cc_save();
+    tk_lap("the character's file");
     static CcKey kup, kdn, kl, kr, kent, kdel, kesc, kpu, kpd, khome, ktab;
     // (owner 12-11) the editor reads its own key in every build: nothing else reacts to F5
     if (importSwitch.pending() && !g_cc.open) return; // Keep the release ticks above, yield input to the preview.
     const bool queued = g_story_open.take();
-    const bool f5 = cc_key(g_cfg.editor_vk, g_story_key, false) || queued;  // F5, or the key set with editor_key= in the .ini
+    const bool f5 = cc_editor_key() || queued;  // F5, or the key set with editor_key= in the .ini
     // Closed gameplay needs a foreground query only on an actual open gesture.
     const bool front = (g_cc.open || f5) && cc_front();
+    if (f5) {
+        if (front) g_editor_key.taken();
+        else cc_editor_key_unused();
+    }
     CcPadHit ph = cc_pad_tick(front);
     // The default close gesture begins with RB. Wait for release before
     // navigating a wardrobe strip so closing cannot change a category.
@@ -15610,6 +15980,8 @@ void cc_tick()
         std::lock_guard<std::mutex> lk(g_ccui.mx);
         evs.swap(g_ccui.ev);
     }
+    g_editor_beat.store(GetTickCount64());  // the F5 window's input is being read (steady::PanelGuard)
+    g_panel_loading.store(false);
     if (g_cc.open) {  // rel31: any editor input pauses the card pictures (thumbs.inc tb_cam_over / tb_tick)
         cc_input_poll();
         if (!evs.empty() || g_cpad.was != 0 || ph.up || ph.dn || ph.lf || ph.rt || ph.turn != 0 || ph.zoom != 0 || g_now < g_ccfake.key_until || g_now < g_ccfake.pad_until)
@@ -15627,11 +15999,18 @@ void cc_tick()
             k->was = true, k->next = 1e18;
         g_cpad.mute |= g_cpad.was;  // the same for the pad's buttons
         g_cpad.a_at = -1;
+        g_rows.held = true;  // (rows_once: the keys are read in the first tick after opening)
+        g_rows.forget();
         return;
     }
     tk_lap("editor: keys, pad");
+    if (cc_rows_rest(evs, ph, front)) {  // nothing asked, nothing changed: the rows stay
+        tk_lap("editor: rows");
+        return;
+    }
     CcView now;  // the rows as they are: what a row does is looked up here
-    cc_build(now);
+    cc_build(now), ++g_rows.builds;
+    uint64_t now_sign = cc_rows_sign();  // rows_once: they go to the screen as they are when nothing below changes a thing
     tk_lap("editor: rows");
     auto row_ok = [&](int i) { return i >= 0 && i < static_cast<int>(now.rows.size()); };
     if (finder_ui::input(now,evs,front,ph,kent,kesc,kup,kdn)){
@@ -15850,7 +16229,12 @@ void cc_tick()
                 ((e.f!=101.f && e.f!=102.f) || now.rows[e.a].shareable))
                 if(e.f!=-1.f || !su_preview_click(now,e.a))cc_press(now.rows[e.a], static_cast<int>(e.f));
         }
-        cc_build(now);
+        if (g_cfg.rows_once) {
+            if (cc_rows_camera(e)) continue;
+            now = CcView{};
+        }
+        cc_build(now), ++g_rows.builds;
+        now_sign = cc_rows_sign();
     }
     bool up = cc_key(VK_UP, kup, true), dn = cc_key(VK_DOWN, kdn, true), lf = cc_key(VK_LEFT, kl, true), rt = cc_key(VK_RIGHT, kr, true),
          en = cc_key(VK_RETURN, kent, false), bk = cc_key(VK_ESCAPE, kesc, false), del = cc_key(VK_DELETE, kdel, false),
@@ -15870,6 +16254,9 @@ void cc_tick()
     const int page_was = g_cc.page, sel_was = g_cc.sel;
     // the pad: the same as the keys (A = Enter, B = Esc, LB/RB = PgUp/PgDn); never Delete (it removes a saved character)
     up = up || ph.up, dn = dn || ph.dn, lf = lf || ph.lf, rt = rt || ph.rt, en = en || ph.a, bk = bk || ph.b || evBack, pu = pu || ph.lb, pd = pd || ph.rb;
+    // rows_once: a key or button may change anything below, so the rows are built once more at the end; without one they are still right
+    const bool acted = !g_cfg.rows_once || up || dn || lf || rt || en || bk || del || pu || pd || home || tab || star || f2 || copyFace || copy || paste ||
+                       ph.a_down || ph.x || ph.y || ph.l3 || ph.r3 || ph.view_down || g_hc_keys.dirty || nameAction || g_slot_edit.n || g_ccm.st || g_cc.cmp;
     if (g_hc_keys.dirty && g_now - g_hc_keys.at > 0.8 && g_hc_keys.t >= 0 && g_hc_keys.t < HC_N) {  // the wheel's keys let go: one colour in the
         // The selected strand, preset or character can change before key-up. Never repaint it.
         su_hc_recent_push(g_hc_keys.t, g_hc_keys.h, g_hc_keys.s, g_hc_keys.v);
@@ -16244,7 +16631,7 @@ void cc_tick()
             }
         }
     }
-    cc_publish();
+    cc_publish_rows(acted ? nullptr : &now, now_sign);
 }
 // Called only after the owning script check. Do not leave an interactive
 // panel holding the game controls when the appearance machine has stopped.
@@ -16286,6 +16673,7 @@ void cc_shutdown()
     if (!sharing::guard()) logf("NPC draft could not be backed up on shutdown");
     if (g_cc_dirty)
         cc_save();
+    cc_save_settle();
     fs_shutdown();
     cf_shutdown();
     jg_shutdown();
@@ -16297,4 +16685,61 @@ void cc_shutdown()
     tc_stop();  // ui2: the picture taker's thread ends before the code it runs goes
     cc_ui_stop();
     cc_pad_stop();
+}
+void cc_force_close(const char* why);
+// The tick: a window whose thread ended with an error comes back, three times per opening. Then F5 closes and gives the
+// controls back; the next press of F5 tries again.
+void cc_ui_watch()
+{
+    static int again = 0;
+    if (!g_cc.open)
+        again = 0;
+    if (!g_ui_gone.load() || !g_ccui.th)
+        return;
+    cc_ui_stop();
+    g_ui_gone.store(false);
+    if (!g_cc.open)
+        return;  // the next opening starts it
+    if (++again <= 3) {
+        logf("creator: the F5 window is opened again (%d of 3)", again);
+        cc_ui_start();
+    } else
+        cc_force_close("its window failed four times");
+}
+// F5 cannot go on: its own steps, or the whole tick, were cut off three times in a row (steady.inc). It closes, so that nobody
+// stands before a window that does not answer. First the usual way, and twice: a question about changes that are not saved
+// wants a second press. When that is cut off as well, the window and the hold on the controls only. Nothing is taken off or
+// put on here: the player keeps what went on so far.
+void cc_force_close(const char* why)
+{
+    if (!g_cc.open)
+        return;
+    logf("creator: F5 is closed by the mod: %s", why);
+    const auto careful = [](const char* what, auto&& f) {
+        SteadyNote note;
+        if (!steady_try(f, note))
+            logf("creator: %s was cut off too: %s", what, note.text);
+    };
+    for (int i = 0; i < 2 && g_cc.open; ++i)
+        careful("closing it the usual way", [] { cc_failed_look(); });
+    if (g_cc.open) {
+        g_cc.open = false;
+        careful("giving the controls back", [] { cc_pad_toggle(); });
+        careful("taking the editor's guard off", [] { cc_guard(false); });
+        careful("giving the menu buttons back", [] { cc_menu_controls(); });
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_ccui.mx);
+        g_ccui.view.open = false;
+        g_ccui.ev.clear();
+    }
+    g_cc_later_note = "F5 closed by itself: a part of it kept failing. modmee.log says which one.";
+}
+// F5 as a part of the tick. A fault costs the rest of its work in this tick; with three close together it closes and rests a
+// moment. It is never switched off: the next press of the key opens it again.
+void cc_tick_part()
+{
+    static steady::Part part{"F5", true};
+    if (!steady_part(part, [] { cc_tick(); }) && !part.ready(GetTickCount64()))
+        cc_force_close("its own work was cut off three times in a row");
 }

@@ -165,6 +165,7 @@ bool bs_game_switching() { return switching; }
 #define __try try
 #define EXCEPTION_EXECUTE_HANDLER Fault
 #define __except(x) catch (const x&)
+template <class F> bool steady_thread(const char*, F&& f) { f(); return true; }  // steady.inc: a search's own guard
 #include "facemesh.inc"
 #include "slider.inc"  // sculpt.inc: the sliders, their step
 #undef memcpy

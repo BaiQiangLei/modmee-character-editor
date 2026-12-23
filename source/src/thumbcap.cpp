@@ -704,7 +704,13 @@ LRESULT CALLBACK cov_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_NCHITTEST:
         return HTTRANSPARENT;
     case WM_COV_SHOW:
-        cov_show(h);
+        try {
+            cov_show(h);
+        } catch (...) {  // no memory for the picture, or its driver: no cover, and nobody waits for it
+            ShowWindow(h, SW_HIDE);
+            g_cov.vis = false, g_cov.ok = false;
+            SetEvent(g_cov.shown);
+        }
         return 0;
     case WM_COV_HIDE:
         ShowWindow(h, SW_HIDE);
@@ -840,7 +846,9 @@ void copy_to(const std::wstring& from, const std::wstring& to)
     if (CopyFileW(from.c_str(), tmp.c_str(), FALSE) && !MoveFileExW(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING))
         DeleteFileW(tmp.c_str());
 }
-void work()
+uint32_t g_at_id = 0;   // the ask in work (this thread's), for the answer after an error
+uint32_t g_at_gen = 0;  // the cover in work
+void work_loop()
 {
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);  // client sizes in real pixels, as the frame
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
@@ -870,6 +878,7 @@ void work()
                 continue;
             }
         }
+        g_at_id = a.kind == 0 ? a.id : 0, g_at_gen = a.kind == 1 ? a.gen : 0;
         if (a.kind == 1) {  // VIEWCOVER: the frame, then the cover with it
             std::string why;
             bool up = false;
@@ -1001,6 +1010,41 @@ void work()
     g_wgc.close();
     g_wgc = Wgc{};
     winrt::uninit_apartment();
+}
+// An error nobody catches in a thread ends the game. This one works with the screen's driver and with files: what goes wrong
+// outside the places that expect it costs the picture in work, and with the fifth all pictures until the game is started again
+// (the cards keep the pictures they have, or none).
+void work()
+{
+    for (int errors = 0;;) {
+        try {
+            work_loop();
+            return;
+        } catch (...) {
+        }
+        try {
+            g_wgc.close();
+        } catch (...) {
+        }
+        std::lock_guard<std::mutex> lk(g_mx);
+        if (g_at_id) {
+            Answer& an = g_ans[g_at_id];
+            an.st = -1, an.mask = 0, an.why = "an error while the picture was taken";
+        }
+        if (g_at_gen && g_at_gen == g_cov_ask)
+            g_cov_st = -1, g_cov_want = false, g_cov_why = "an error while the cover was made";
+        g_at_id = g_at_gen = 0;
+        if (g_quit)
+            return;
+        if (++errors >= 5) {
+            g_quit = true;  // every later ask is answered "not taken"
+            for (const Ask& a : g_q)
+                if (a.kind == 0)
+                    g_ans.erase(a.id);
+            g_q.clear();
+            return;
+        }
+    }
 }
 }  // namespace
 

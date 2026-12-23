@@ -29,7 +29,7 @@ assert cb.split("\n")[2:6] == ["    if (!g_cv.on.load(std::memory_order_relaxed)
 assert "void pc_frame(uintptr_t F);" in creator[creator.index("void cv_frame_cb(uintptr_t F)") - 200:creator.index("void cv_frame_cb(uintptr_t F)")]
 inc = creator.index('#include "phone_cam.inc"')
 assert creator.index('#include "companion_fit.inc"') < inc < creator.index("void cc_tick()"), "phone_cam.inc comes in before cc_tick"
-assert creator.index("appearance::ImportSwitch importSwitch;") < inc and creator.index("std::string cv_hook2_install()") < inc
+assert creator.index("appearance::ImportSwitch importSwitch;") < inc and creator.index("std::string cv_hooks_install()") < inc
 tick = between(creator, "void cc_tick()", "\n}\n")
 assert 'if (!g_bs_on) hl_tick();\n    tk_lap("hairstyle keep");\n    pc_tick();\n    tk_lap("phone camera");' in tick, \
     "pc_tick runs every tick right after the hip lift (also with a body swap on: it stops there)"
@@ -190,6 +190,7 @@ void cv_frame_cb(uintptr_t F)
 }
 std::string cv_hook_install() { ++arms; g_cvh = &hook1; hook1.installed = 1; hook1.cb = reinterpret_cast<void*>(&cv_frame_cb); return ""; }
 std::string cv_hook2_install() { ++arms; g_cvh2 = &hook2; hook2.installed = 1; hook2.cb = reinterpret_cast<void*>(&cv_frame_cb); return ""; }
+std::string cv_hooks_install() { const std::string why = cv_hook_install(); return why.empty() ? cv_hook2_install() : why; }
 int pc_ui_open() { return sim.vise; }
 """
 

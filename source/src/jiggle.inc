@@ -1188,6 +1188,13 @@ void clothPose(uintptr_t job);
 // The two job hooks the copies need (same kind of permanent stub as the pose hook; found again after this DLL is replaced).
 void hl_copyjob_cb(uintptr_t job)
 {
+    if (g_pose_apart.load(std::memory_order_relaxed)) {  // posehook.inc: one stop per part
+        pose_one(PP_COPY, &hl_copyjob, job);
+#ifndef MODMEE_CHARACTER
+        pose_one(PP_COPY_CLOTH, &model_pose::clothCopy, job);
+#endif
+        return;
+    }
     __try {
         hl_copyjob(job);
 #ifndef MODMEE_CHARACTER
@@ -1199,6 +1206,13 @@ void hl_copyjob_cb(uintptr_t job)
 }
 void hl_posejob_cb(uintptr_t job)
 {
+    if (g_pose_apart.load(std::memory_order_relaxed)) {
+        pose_one(PP_JOB, &hl_posejob, job);
+#ifndef MODMEE_CHARACTER
+        pose_one(PP_JOB_CLOTH, &model_pose::clothPose, job);
+#endif
+        return;
+    }
     __try {
         hl_posejob(job);
 #ifndef MODMEE_CHARACTER
@@ -1236,8 +1250,9 @@ StHook* hl_job_registered(const HlJobHook& J,const char* key,uint64_t magic)
     const size_t len=J.site.bytes.size();
     if (end!=v+n || a<0x10000 || a%alignof(StHook) || len<14 || len>sizeof probe.saved ||
         !readable(a,sizeof probe) || !safe_read(a,&probe,sizeof probe) || probe.magic!=magic ||
-        probe.target!=g_base+J.site.rva || probe.installed!=1 || probe.cb || probe.busy ||
-        probe.tramp!=a+offsetof(StHook,tramp_code) ||
+        probe.target!=g_base+J.site.rva || probe.installed!=1 || probe.cb || probe.busy)
+        return nullptr;
+    if (g_cfg.hook_chain ? !entry_sound(probe,a,J.site) : probe.tramp!=a+offsetof(StHook,tramp_code) ||
         memcmp(probe.saved,J.site.bytes.data(),len) || memcmp(probe.tramp_code,probe.saved,len))
         return nullptr;
     return reinterpret_cast<StHook*>(a);
@@ -1249,50 +1264,78 @@ StHook* hl_jh_find(const HlJobHook& J)
     return hl_job_registered(J,copy?"MOTES_STUDIO_HOOK2":"MOTES_STUDIO_HOOK3",
                               copy?0x324B485345544F4DULL:0x334B485345544F4DULL);
 }
-std::string hl_jh_install()
+// Plan and done as in dressgate.inc: several places can go in with one hold of the game's threads.
+std::string hl_jh_plan(StWrite (&w)[2])
 {
-    for (HlJobHook& J : g_hl_jh) {
+    for (size_t k = 0; k < std::size(g_hl_jh); ++k) {  // both can be had, or neither is written
+        HlJobHook& J = g_hl_jh[k];
         if (!J.h)
             J.h = hl_jh_find(J);
-        if (J.h && J.h->installed)
+        if (J.h && J.h->installed && !g_cfg.hook_chain)
             continue;
-        if (J.site.bytes.size() < 14 || J.site.bytes.size() > 24 || !site_ok(J.site))
-            return std::string("the ") + J.what + " is not what this build expects";
-    }
-    for (HlJobHook& J : g_hl_jh) {
-        if (J.h && J.h->installed)
-            continue;
-        const uintptr_t target = g_base + J.site.rva;
-        const size_t n = J.site.bytes.size();
-        if (!J.h) {
-            auto* h = static_cast<StHook*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-            if (!h)
-                return "no memory for a stub";
-            st_hook_build(h, target, n, J.magic);
-            FlushInstructionCache(GetCurrentProcess(), h, 0x1000);
-            if (!RtlAddFunctionTable(&h->rf, 1, reinterpret_cast<DWORD64>(h)))
-                logf("standing height: could not register a stub's unwind data (continuing)");
-            char v[40];
-            snprintf(v, sizeof v, "%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
-            SetEnvironmentVariableA(J.env, v);
-            J.h = h;
+        EntryWrite e;
+        if (std::string why = entry_plan(e, J.h, J.site, J.env, J.what, g_cfg.hook_chain ? ENTRY_ANY : 0,
+                                         [&](StHook* h) { st_hook_build(h, g_base + J.site.rva, J.site.bytes.size(), J.magic); });
+            !why.empty()) {
+            w[0].n = w[1].n = 0;
+            return why;
         }
-        uint8_t jmp[24];
-        memset(jmp, 0x90, sizeof jmp);
-        jmp[0] = 0xFF;
-        jmp[1] = 0x25;
-        jmp[2] = jmp[3] = jmp[4] = jmp[5] = 0;
-        const uint64_t to = reinterpret_cast<uint64_t>(J.h->stub);
-        memcpy(jmp + 6, &to, 8);
-        int r = -2;
-        for (int tries = 0; tries < 20 && r == -2; ++tries)
-            r = st_patch_code(target, jmp, n, n);
-        if (r < 0)
-            return std::string(J.what) + (r == -1 ? ": could not list the threads" : r == -2 ? ": a thread stayed inside its first bytes" : ": could not make the code writable");
-        J.h->installed = 1;
-        logf("standing height: %s hook in place at %p (stub %p, %d threads held for the write)", J.what, reinterpret_cast<void*>(target), static_cast<void*>(J.h->stub), r);
+        st_write_entry(w[k], e);
     }
     return "";
+}
+std::string hl_jh_done(const StWrite (&w)[2])
+{
+    std::string why;
+    for (size_t k = 0; k < std::size(g_hl_jh); ++k) {
+        HlJobHook& J = g_hl_jh[k];
+        if (!w[k].n)
+            continue;
+        if (const std::string no = st_write_booked(w[k], J.h); !no.empty()) {
+            if (why.empty())
+                why = std::string(J.what) + ": " + no;
+            continue;
+        }
+        logf("standing height: %s hook in place at %p (stub %p, %d threads held for the write)%s", J.what, reinterpret_cast<void*>(w[k].target), static_cast<void*>(J.h->stub), w[k].result,
+             w[k].beside);
+    }
+    return why;
+}
+std::string hl_jh_install()
+{
+    StWrite w[2];
+    if (const std::string why = hl_jh_plan(w); !why.empty())
+        return why;
+    if (w[0].n || w[1].n)
+        st_patch_all(w, 2);
+    return hl_jh_done(w);
+}
+// The first lift needs the pose routine and both jobs. With one hold for the three (the three holds one after the other
+// were the pictures of 102 and 161 ms under "hairstyle keep", run 1223-025601). What does not go in here is asked for again, and answered for,
+// by st_hook_install and hl_jh_ready as before.
+void hl_hooks_together()
+{
+    static bool done = false;
+    if (done || !g_cfg.hooks_together)
+        return;
+    done = true;
+    StWrite w[3], job[2];
+    if (!st_hook_plan(w[0]).empty())
+        w[0].n = 0;
+    if (!hl_jh_plan(job).empty())
+        job[0].n = job[1].n = 0;
+    w[1] = job[0], w[2] = job[1];
+    if (int(w[0].n != 0) + int(w[1].n != 0) + int(w[2].n != 0) < 2)
+        return;  // nothing to be saved: the usual way
+    st_patch_all(w, 3, 3);
+    if (w[0].n && w[0].result > 0)
+        st_hook_done(w[0]);
+    for (int k = 0; k < 2; ++k) {
+        job[k] = w[k + 1];
+        if (job[k].result <= 0)
+            job[k].n = 0;
+    }
+    hl_jh_done(job);
 }
 bool hl_jh_ready()
 {
@@ -1444,6 +1487,7 @@ std::string hl_set(float off, int body = 0, uintptr_t of = 0)
         g_hl_skel.store(0);
         g_hl_owner.store(0);
     };
+    hl_hooks_together();
     if (const std::string why = st_hook_install(); !why.empty()) {
         pause_lift();
         return "cannot be applied - " + why;

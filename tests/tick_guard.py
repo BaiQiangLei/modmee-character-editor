@@ -6,6 +6,7 @@ names from other alphabets, where path::string() behaves as on Windows (it throw
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
+from _steady_fixture import faults
 
 root = Path(__file__).resolve().parents[1]
 src = root / "source" / "src"
@@ -18,22 +19,26 @@ library = (src / "outfitlib.h").read_text()
 listing = library.count("filename().string()")
 library = library.replace("path.filename().string()", "windows_string(path.filename())")
 
-tick = r"""
-#include <cassert>
-#include <cstdarg>
-#include <cstdint>
-#include <cstdio>
-#include <exception>
-#include <filesystem>
-#include <new>
-#include <stdexcept>
-#include <string>
-#include <vector>
+tick = "#include <filesystem>\n#include <new>\n" + faults + r"""
 #define VISE_CALL
 double g_now=100;
 struct {const char* last="";} g_tkp;
 std::vector<std::string> lines;
 void logf(const char* f,...){char b[600];va_list v;va_start(v,f);vsnprintf(b,sizeof b,f,v);va_end(v);lines.push_back(b);}
+// what the wrapper needs for a memory fault (tests/steady_tick.py plays those)
+uint64_t clock_ms=100000;uint64_t GetTickCount64(){return clock_ms;}
+struct{bool fault_guard=true;}g_cfg;
+#include "core/fault.hpp"
+#include "core/steady.hpp"
+std::atomic<uint64_t> g_tick_beat{0};
+struct SteadyNote{char text[220]="";};
+void steady_words(const fault::Report&,SteadyNote&){}
+void steady_say(const steady::Part&,steady::Part::Next,const SteadyNote&){assert(!"no fault here");}
+template<class F>bool steady_part(steady::Part&,F&& f){f();return true;}
+bool gt_tick_enter(){return true;}void gt_tick_leave(){}
+void hh_tick(){}void hh_clear_targets(){}
+namespace rig{void stop(){}}
+void cc_force_close(const char*){}
 """ + wrapper + r"""
 int mode=0,steps=0,locks=0;
 void tick_steps(double dt){

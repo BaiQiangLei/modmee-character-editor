@@ -16,6 +16,7 @@ plugin = (src / 'plugin.cpp').read_text()
 skin = (src / 'skin.inc').read_text()
 wear = (src / 'wear.inc').read_text()
 wardrobe = (src / 'wear_ui.inc').read_text()
+rows_rest = (src / 'rows_rest.inc').read_text()
 skin_code = ''.join(extract(start, end, skin) for start, end in [
     ('int sk_pair(', 'constexpr size_t SK_BLOCK_BYTES'),
     ('struct SkWant {', 'uint64_t sk_model_of('),
@@ -27,6 +28,7 @@ skin_code = ''.join(extract(start, end, skin) for start, end in [
 
 code = r'''
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 namespace sharing {bool closing(){return true;} bool guard(){return true;} bool worldBackup(){return true;}} // storage exercised by character_sharing.py
 namespace clothing_rgb {void processLive(bool){}}
@@ -85,7 +87,8 @@ struct {bool open=true,cmp=false,loaded=true; std::string search; int page,sel,t
 struct {bool on=false; uint32_t real_who,who;} g_subj;
 double g_now=11;
 constexpr float CC_MIN_SIZE=.5f, CC_MAX_SIZE=2.f;
-std::string g_cc_note;
+std::string g_cc_note,g_cc_later_note;
+std::atomic<uint64_t> g_panel_asked{0};uint64_t GetTickCount64(){return 1;}
 void logf(const char*,...){}
 constexpr int MOVEFILE_REPLACE_EXISTING=1, MOVEFILE_WRITE_THROUGH=8, ERROR_FILE_NOT_FOUND=2;
 enum Fault { OK, OPEN, WRITE, CLOSE, REPLACE, REMOVE } fault=OK;
@@ -112,7 +115,7 @@ constexpr int WD_N=43;
 #define ferror(f) (fault==WRITE || std::ferror(f))
 #define fclose(f) checked_close(f)
 bool g_npc_loaded=true, g_su_reselect=false, g_npc_browse=false;
-struct { bool ui3=false; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
+struct { bool ui3=false, rows_once=true, panel_dirty=true; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
 void npc_load_all(){assert(false);}
 std::vector<std::pair<std::string,std::string>> g_people;
 std::vector<uint64_t> cc_people_hashes(){return {};}
@@ -365,11 +368,15 @@ void cc_build(CcView& v){
     '    } else if (g_pe.on) {  // a person of the world, part by part', '    } else {\n        if (!cc_page_ctls().empty())') + r'''
     }
 }
+struct {uint32_t builds=0;} g_rows;  // rows_once (tests/rows_once.py): the rows are built again after every event that can change them
+uint64_t cc_rows_sign(){return 0;}
+''' + extract('bool cc_rows_camera(', '\n', rows_rest) + r'''
 void dispatch(){
     std::vector<CcEv> evs;
     evs.swap(g_ccui.ev);
     CcView now;
     cc_build(now);
+    uint64_t now_sign=0;(void)now_sign;
     auto row_ok=[&](int i){return i>=0 && i<int(now.rows.size());};
 ''' + extract('    for (const CcEv& e : evs) {','        if (e.type == 5)') + extract(
     '        if (e.type == 1) {\n            g_cc.page = cc_page_of', '        } else if (e.type == 13)'

@@ -90,47 +90,41 @@ HhHook* hh_hook_find(const char* env, const Site& site)
         return nullptr;
     return reinterpret_cast<HhHook*>(a);
 }
-std::string hh_hook_install(HhHook*& hk, const Site& site, size_t len, const char* env)
+// Plan and done as in dressgate.inc: several places can go in with one hold of the game's threads.
+std::string hh_hook_plan(HhHook*& hk, const Site& site, size_t len, const char* env, StWrite& w)
 {
     if (!hk)
         hk = hh_hook_find(env, site);
-    if (hk && hk->installed) {
+    if (hk && hk->installed && !g_cfg.hook_chain) {
         uint8_t now[2] = {};
         if (!safe_read(g_base + site.rva, now, 2) || now[0] != 0xFF || now[1] != 0x25)
             return "the routine's jump to the stub is gone";
         return "";
     }
-    if (!site_ok(site))
-        return "the routine is not what this build expects (another mod may have changed it)";
-    const uintptr_t target = g_base + site.rva;
-    if (!hk) {
-        auto* h = static_cast<HhHook*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        if (!h)
-            return "no memory for the stub";
-        hh_hook_build(h, target, len);
-        FlushInstructionCache(GetCurrentProcess(), h, 0x1000);
-        if (!RtlAddFunctionTable(&h->rf, 1, reinterpret_cast<DWORD64>(h)))
-            logf("hair hit: could not register the stub's unwind data (continuing)");
-        char v[40];
-        snprintf(v, sizeof v, "%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
-        SetEnvironmentVariableA(env, v);
-        hk = h;
-    }
-    uint8_t jmp[24];
-    memset(jmp, 0x90, sizeof jmp);
-    jmp[0] = 0xFF;
-    jmp[1] = 0x25;
-    jmp[2] = jmp[3] = jmp[4] = jmp[5] = 0;
-    const uint64_t to = reinterpret_cast<uint64_t>(hk->stub);
-    memcpy(jmp + 6, &to, 8);
-    int r = -2;
-    for (int tries = 0; tries < 20 && r == -2; ++tries)
-        r = st_patch_code(target, jmp, len, len);
-    if (r < 0)
-        return r == -1 ? "could not list the threads" : r == -2 ? "a thread stayed inside the routine's first bytes" : "could not make the code writable";
-    hk->installed = 1;
-    logf("hair hit: hook in place at %p (stub %p, %d threads held for the write)", reinterpret_cast<void*>(target), static_cast<void*>(hk->stub), r);
-    return "";
+    EntryWrite e;
+    std::string why = entry_plan(e, hk, site, env, "hair collision routine", g_cfg.hook_chain ? ENTRY_ANY : 0,
+                                 [&](HhHook* h) { hh_hook_build(h, g_base + site.rva, len); });
+    if (why.empty() && e.lost)
+        why = "the routine's jump to the stub is gone";
+    if (why.empty())
+        st_write_entry(w, e);
+    return why;
+}
+std::string hh_hook_done(HhHook* hk, const StWrite& w)
+{
+    const std::string why = st_write_booked(w, hk);
+    if (why.empty())
+        logf("hair hit: hook in place at %p (stub %p, %d threads held for the write)%s", reinterpret_cast<void*>(w.target), static_cast<void*>(hk->stub), w.result, w.beside);
+    return why;
+}
+std::string hh_hook_install(HhHook*& hk, const Site& site, size_t len, const char* env)
+{
+    StWrite w;
+    const std::string why = hh_hook_plan(hk, site, len, env, w);
+    if (!why.empty() || !w.n)
+        return why;
+    st_patch_all(&w, 1);
+    return hh_hook_done(hk, w);
 }
 
 #include "hairbound.inc"
@@ -190,21 +184,37 @@ void hh_hook_detach()
 }
 bool g_hh_tried = false;
 double g_hh_said = -1e9;
+EntryLater g_hh_later;  // a hook could not be written at that moment
 void hh_tick()
 {
+    if (g_hh_pool && g_hh_later.due()) {
+        const auto once_more = [](HhHook*& hk, const Site& site, size_t len, const char* env) {
+            if (const std::string why = hh_hook_install(hk, site, len, env); !why.empty())
+                g_hh_later.failed(why);
+        };
+        once_more(g_hh_hook, S_HAIR_CAP, HH_PATCH_LEN, "MODMEE_HAIR_HOOK");
+        once_more(g_hh_hook2, S_HAIR_SPH, HH_PATCH_LEN2, "MODMEE_HAIR_HOOK2");
+        hh_hook_attach();
+    }
     if (!g_hh_tried && g_base) {
         g_hh_tried = true;
         // both routines' first bytes are checked against this game version's (site_ok) before anything is written;
         // another version (or another mod's hook there) leaves hair collision as the game has it, said in one line
-        if (!site_ok(S_HAIR_CAP) && !(g_hh_hook = hh_hook_find("MODMEE_HAIR_HOOK", S_HAIR_CAP))) {
+        if (!site_ok(S_HAIR_CAP) && !(g_hh_hook = hh_hook_find("MODMEE_HAIR_HOOK", S_HAIR_CAP)) &&
+            !(g_cfg.hook_chain && entry_look<HhHook>(S_HAIR_CAP, nullptr).what == Entry::Front)) {
             logf("hair hit: off - the game's hair collision code is not what this version of the mod knows (another game "
                  "version, or another mod changed it); hair collides as the game has it");
             return;
         }
-        if (const std::string why = hh_hook_install(g_hh_hook, S_HAIR_CAP, HH_PATCH_LEN, "MODMEE_HAIR_HOOK"); !why.empty())
+        hooks_at_start();  // done already when the dress gate is on
+        if (const std::string why = hh_hook_install(g_hh_hook, S_HAIR_CAP, HH_PATCH_LEN, "MODMEE_HAIR_HOOK"); !why.empty()) {
             logf("hair hit: capsules not in place - %s", why.c_str());
-        if (const std::string why = hh_hook_install(g_hh_hook2, S_HAIR_SPH, HH_PATCH_LEN2, "MODMEE_HAIR_HOOK2"); !why.empty())
+            g_hh_later.failed(why);
+        }
+        if (const std::string why = hh_hook_install(g_hh_hook2, S_HAIR_SPH, HH_PATCH_LEN2, "MODMEE_HAIR_HOOK2"); !why.empty()) {
             logf("hair hit: round pieces not in place - %s", why.c_str());
+            g_hh_later.failed(why);
+        }
         g_hh_pool = static_cast<uint8_t*>(VirtualAlloc(nullptr, HH_WORKERS * hairbound::bytes,
                                                         MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
         if (!g_hh_pool) {
@@ -258,3 +268,31 @@ void hh_shutdown()
     hh_clear_targets();
     hh_hook_detach();  // no game thread may be in our callback when this DLL goes; our copies stay in memory
 }
+#ifndef MODMEE_CHARACTER
+// entry.inc: a mod that is taken out while the game runs can take Modmee's jump out together with its own. Looked at every two
+// seconds; something is written only when the routine's own bytes are back.
+void hooks_watch()
+{
+    pose_parts_tick();
+    static double next = 0;
+    if (!g_cfg.hook_chain || g_now < next)
+        return;
+    next = g_now + 2;
+    std::string bad;
+    const auto look = [&bad](const auto* hook, auto install) {
+        if (hook && hook->installed && hook->cb)
+            if (const std::string why = install(); !why.empty() && why != bad)
+                bad += (bad.empty() ? "" : "; ") + why;
+    };
+    look(g_hook, [] { return st_hook_install(); });
+    look(g_hl_jh[0].h, [] { return hl_jh_install(); });
+    look(g_gt_hook, [] { return gt_hook_install(); });
+    look(g_skh, [] { return sk_hook_install(); });
+    look(g_hh_hook, [] { return hh_hook_install(g_hh_hook, S_HAIR_CAP, HH_PATCH_LEN, "MODMEE_HAIR_HOOK"); });
+    look(g_hh_hook2, [] { return hh_hook_install(g_hh_hook2, S_HAIR_SPH, HH_PATCH_LEN2, "MODMEE_HAIR_HOOK2"); });
+    static std::string said;
+    if (bad != said && !bad.empty())
+        logf("hooks: a part of Modmee does nothing any more: %s", bad.c_str());
+    said = bad;
+}
+#endif

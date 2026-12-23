@@ -39,6 +39,9 @@ its menu-open flag. No code of it is used.
 The importers for characters and clothes use the bone word lists of **VicePeds** by FrosttysBots (MIT) and its notes on the
 boxes and triangle groups of the game's pieces. Its notice is in `NOTICE-vicepeds.md`.
 
+Two ideas that keep Modmee running come from [Villain Wear](https://github.com/Villain-GH/Villain-Wear) by Villain (GPL-3.0-or-later): each part
+fails on its own, and a hook goes in front of another mod's hook. No code was copied. Its notice is in `NOTICE-villain-wear.md`.
+
 The combined release is distributed under GPLv3 (see `LICENSE`). Existing GPL-3.0-or-later files retain their terms. See `NOTICE-vicecitystudio.md` for the GPL-3.0-only adaptations by Modmee from Vice City Studio by DVS-code. Public outfit data comes from [GTAFits](https://gtafits.com/) at the user’s request. No endorsement is implied. The full source is in `source/`.
 
 This package contains no game files, no game audio and no game animations.

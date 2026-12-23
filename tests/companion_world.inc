@@ -10,6 +10,8 @@ constexpr float CC_MIN_CTL=-.5f,CC_MAX_CTL=1.5f;
 uint32_t g_load_over_gen=1,g_character_revision[2]{},g_who_played=10;
 std::filesystem::path cc_char_file_of(unsigned who){return who==10?"L.txt":"J.txt";}
 FILE* _wfopen(const char* name,const wchar_t*){return fopen(name,"rb");}
+bool cc_saving_of(uint32_t){return false;}  // (tests/save_beside.py has the file written beside the game)
+void cc_save_settle(const std::filesystem::path* =nullptr){}
 #include "profile_mirror.inc"
 namespace vise {struct NativeHandle {uint64_t lo,hi;bool valid()const{return lo!=0;}};}
 using Handle=vise::NativeHandle;

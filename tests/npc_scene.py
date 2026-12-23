@@ -57,7 +57,8 @@ uint32_t wd_slot(uint32_t h){auto it=slots.find(h);return it==slots.end()?0:it->
 #include "story_body.inc"
 int cc_look_now(){return -1;}
 int cc_head_now(){return -1;}
-struct {bool enabled=false,npc_scenes=true,npc_own_face=true;}g_cfg;
+struct {bool enabled=false,npc_scenes=true,npc_own_face=true,look_head=true;}g_cfg;
+uint32_t g_cc_who=0;  // whose set it is
 std::vector<std::pair<uint64_t,uint32_t>> kept;
 std::set<std::pair<uint64_t,uint32_t>> g_holds;  // what is kept in memory, for 30 s after the last use
 bool hold_known(uint64_t m,uint32_t kit){return g_holds.count({m,kit})!=0;}

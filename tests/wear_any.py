@@ -132,6 +132,7 @@ filtercode = r'''
 #define MOVEFILE_REPLACE_EXISTING 1
 std::filesystem::path g_dir=".";
 double g_cfg_check=0,g_now=0;
+int g_cfg_time=0;
 bool deny=false;
 void logf(const char*,...){}
 using DWORD=unsigned long;
@@ -162,7 +163,7 @@ void cc_row(CcView& v,int k,const char* name,int id,int arg,const char* mask) {
     assert(k==7 && id==A_WD_CLOTHES_FILTER && arg==0);
     v.label=name;v.flags=mask;
 }
-struct Config {int stock_cards=2,layered_clothing=0,pad=1;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true;float ui_scale=1.f;std::string language,pad_open="RB+RIGHT",editor_key="F5";} g_cfg;
+struct Config {int stock_cards=2,layered_clothing=0,pad=1;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true,ini_once=false;float ui_scale=1.f;std::string language,pad_open="RB+RIGHT",editor_key="F5";} g_cfg;
 bool g_stack_clothes=false,g_solo_preview=false;
 int g_wd_outer=0,g_wd_yield=0,plans=0;
 double g_wd_copy_next=1;

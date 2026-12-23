@@ -149,6 +149,8 @@ const std::vector<uint64_t>& cc_people_hashes() { static std::vector<uint64_t> h
 uint64_t M(int i) { return cc_people_hashes()[i]; }
 int fc_person_index(uint64_t m) { const auto& h = cc_people_hashes(); for (size_t i = 0; i < h.size(); ++i) if (h[i] == m) return int(i); return -1; }
 std::string cc_person_tags(int i) { return g_people[i].first[2] == 'f' ? "woman" : "man"; }
+struct CcPerson { std::string words; int sex; };
+CcPerson cc_person(int i) { return {cc_person_tags(i), g_people[i].first[2] == 'f' ? 1 : 2}; }
 int wd_sex_of_model(uint64_t m) { const int i = fc_person_index(m); return i < 0 ? 0 : g_people[i].first[2] == 'f' ? 1 : 2; }
 int wd_body_sex() { return g_cc_who == PERSCHAR_JASON ? 2 : 1; }
 // pieces

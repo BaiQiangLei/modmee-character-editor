@@ -6,7 +6,7 @@ import tempfile
 source = (Path(__file__).resolve().parents[1] / 'source/src/plugin.cpp').read_text()
 assert 'bool rig_check = false;' in source
 assert 'else if (k == "rig_check") c.rig_check = on;' in source
-start = source.index('    hh_tick();  // after the editor')
+start = source.index('    hair_hit_part();  // after the editor')
 stop = source.index('    if (!activity_holds_target', start)
 early = source[source.index('    tk_lap("tick setup");'):source.index('    tk_lap("ViceNet");')+len('    tk_lap("ViceNet");')]
 code = r'''
@@ -23,9 +23,15 @@ void QueryPerformanceCounter(LARGE_INTEGER* out){out->QuadPart=clock_us;}
 void QueryPerformanceFrequency(LARGE_INTEGER* out){out->QuadPart=1000000;}
 struct {bool rig_check=false;} g_cfg;
 int checks=0, fits=0, hair=0;
+// the parts of steady.inc: only run here (what they do with an error: tests/steady_tick.py)
+namespace steady {struct Part {const char* name;};}
+template<class F> bool steady_part(steady::Part&, F f){f();return true;}
+#define STEADY(name,...) do{__VA_ARGS__}while(0)
+#define STEADY_VITAL STEADY
 namespace rigcheck {void tick(){++checks; clock_us+=1200;}}
-namespace rig {void tick(){++fits; clock_us+=300;}}
+namespace rig {void tick(){++fits; clock_us+=300;} void stop(){}}
 void hh_tick(){++hair; clock_us+=100;}
+void hair_hit_part(){hh_tick();}
 #define MODMEE_ANATOMY
 bool g_bn_state=true,g_wear_ok=true,g_base=true;
 double g_now=1;

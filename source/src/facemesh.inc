@@ -234,7 +234,13 @@ void fm_find_start(bool say)
     g_fmf.say = say;
     g_fmf.state.store(1);
     fm_join(g_fmf.th);
-    g_fmf.th = CreateThread(nullptr, 0, fm_find_thread, nullptr, 0, nullptr);
+    g_fmf.th = CreateThread(nullptr, 0, [](void*) -> DWORD {
+        if (!steady_thread("the search for the head", [] { fm_find_thread(nullptr); })) {
+            g_fmf.found.clear(), g_fmf.ranges.clear();
+            g_fmf.state.store(2);  // over, with nothing found
+        }
+        return 0;
+    }, nullptr, 0, nullptr);
     if (g_fmf.th)
         SetThreadPriority(g_fmf.th, THREAD_PRIORITY_BELOW_NORMAL);
     else
@@ -472,7 +478,13 @@ void fm_walk_start(uintptr_t ped, uintptr_t seed, bool say)
     g_fmw.res_lo = g_fmw.res_hi = 0;
     g_fmw.ped = ped, g_fmw.seed = seed, g_fmw.say = say;
     g_fmw.state.store(1);
-    g_fmw.th = CreateThread(nullptr, 0, fm_walk_thread, nullptr, 0, nullptr);
+    g_fmw.th = CreateThread(nullptr, 0, [](void*) -> DWORD {
+        if (!steady_thread("the search through a person's data", [] { fm_walk_thread(nullptr); })) {
+            g_fmw.hits.clear(), g_fmw.notes.clear();
+            g_fmw.state.store(2);
+        }
+        return 0;
+    }, nullptr, 0, nullptr);
     if (g_fmw.th)
         SetThreadPriority(g_fmw.th, THREAD_PRIORITY_BELOW_NORMAL);
     else

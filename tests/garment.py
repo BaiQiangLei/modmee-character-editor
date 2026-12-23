@@ -161,7 +161,7 @@ struct Handle {int lo=1,hi=2;bool valid() const{return lo!=0;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
 const WearSet* wd_confirmed_for_save(const WearSet*);
-struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false,refused_outfit=true;}g_cfg;
+struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false,refused_outfit=true,f5_close_sure=true;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;Handle h;}g_subj;
@@ -229,7 +229,8 @@ bool gt_choice_piece(uint32_t,uint32_t){return true;}
 """ + section('dressgate.inc','inline bool gt_outer_top(', '// A piece the game itself chose') + r"""
 #include "hairfit.inc"
 #include "hairwear.inc"
-std::string g_cc_note;
+std::string g_cc_note,g_cc_later_note;
+std::atomic<uint64_t> g_panel_asked{0};uint64_t ticks=1000;uint64_t GetTickCount64(){return ticks;}  // cc_ev: when the X was pressed (tests/steady_panel.py)
 void wd_kind_changed(int, const std::string&, bool);
 bool g_wd_changed_in_subj=false;
 #include "wardrobe_preview.hpp"
@@ -4668,6 +4669,70 @@ void apply_layers(){
     wd_copy_reset();g_wear={};g_wd_seen.clear();g_subj={};g_cc={};worn.clear();g_gt_game.clear();
     puts("PASS top and shirt in both orders, five tattoos, preview through player apply, changed and expired requests");
 }
+// F5 is asked to close while a layer just picked still goes on, and the game leaves that layer off: the outfit before it comes
+// back. The close went with the layer - F5 stayed open until it was asked for again. The player wears other clothes than the
+// copy in F5 all the while, and ends in exactly what F5 showed.
+void refused_close(){
+    const Item top{0xc2896a70,WD_BASE},shirt{0x1d93b99c,WD_BASE};
+    layer1021::enabled=true;
+    forcedOverlap=true;
+    for(int mode=0;mode<2;++mode) for(int sure=1;sure>=0;--sure){
+        g_cfg.f5_close_sure=sure;
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        gate=keep=g_wear_cross=g_pe.on=g_subj.cross=g_cc.cmp=false;g_gt_game.clear();
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=PERSCHAR_LUCIA;sex=1;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_now+=10;
+        response=Response::OK;g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        const auto prior=mode?shirt:top,add=mode?top:shirt;
+        const Outfit body={{d.who,7},{2,20},{3,30},{8,80},{9,90}};
+        Outfit base=body,street=body;                    // in F5: other trousers and shoes, and a piece she does not wear
+        base.insert(base.end(),{{4,40},{5,50},{6,60},prior});
+        street.insert(street.end(),{{4,41},{5,52},{7,70}});
+        g_wear.kinds[wd_kind_of(prior.h)]={prior};
+        g_wd_seen=worn=base;g_wd_copy_settled={d.who,base,g_wear,g_now};
+        const auto old=g_wear;
+        wd_press(A_WD_PIECE,int(wd_find(add.h)-wd::PIECES),-1);wd_track_pick(wd_kind_of(add.h),old);
+        assert(g_wd_fitting.current());
+        g_cc_note.clear();g_cc_later_note.clear();
+        assert(!g_wd_close_fit.take(true));              // F5 pressed: it waits for the layer
+        const double asked=g_now;bool closed=false,dropped=false;
+        // a tick of the editor: the copy first, then the press (creator.inc: cc_doll_tick, ... g_wd_close_fit.take)
+        for(int i=0;i<1200 && !closed;++i){
+            g_now+=1./60;wd_copy_tick(d);
+            std::erase(worn,add);                        // the game leaves this layer off, however it is asked
+            dropped|=!g_wd_fitting.current();
+            closed=g_wd_close_fit.take(false);
+            assert(!closed || dropped);
+        }
+        assert(dropped && wd_set_same(old,g_wear));      // the outfit before it is back
+        if(!sure){assert(!closed);continue;}             // f5_close_sure=0: as 0.42.2, it stays open
+        if(!closed)puts("FAIL the game left the picked layer off, and the close that waited for it was forgotten: F5 stays open");
+        assert(closed && g_now-asked<4.);
+        assert(!g_wd_close_fit.take(false));             // once
+        if(g_cc_later_note.empty())puts("FAIL the player is not told why the layer is missing");
+        assert(!g_cc_later_note.empty());
+        // the same steps as at any close
+        wd_finish_fitting();
+        auto target=wd_close_outfit(d,worn);
+        assert(wd_exact_same(target,base));
+        g_cc.open=false;d.h.lo=456;playerList=street;
+        g_cc_opening_outfit.load=g_load_over_gen;
+        g_cc_opening_outfit.actor=real_player_ptr();
+        g_cc_opening_outfit.tracked=true;
+        g_cc_opening_outfit.picks=old.kinds;
+        wd_close_player(d);
+        assert(wd_exact_same(g_wd_exact.items,base));
+        g_subj.on=false;worn=street;playerList.clear();
+        for(int i=0;i<40;++i){g_now+=.1;wd_keep_tick();}
+        assert(wd_exact_same(worn,base) && !wd_exact_same(worn,street));
+        g_wd_exact={};g_wd_keep_kick=0;
+    }
+    g_cfg.f5_close_sure=true;
+    // the player picks something else before the refusal is known: the waiting close is about clothes that are gone
+    wd_copy_reset();layer1021::enabled=forcedOverlap=false;
+    g_wear={};g_wd_seen.clear();g_subj={};g_cc={};worn.clear();playerList.clear();g_gt_game.clear();
+    puts("PASS a close that waits for a layer goes on when the game leaves the layer off, and the player ends in what F5 showed");
+}
 void stack_checks(){
     assert(wd_layers(0,1) && wd_layers(1,0) && wd_layers(2,3) && wd_layers(3,2));
     g_cc_who=g_who_played=PERSCHAR_LUCIA;sex=1;
@@ -5378,6 +5443,7 @@ int main(int argc,char**){
     if(argc==2){shared_slot();return 0;}
     layered_picks();
     apply_layers();
+    refused_close();
     stack_checks();
     g_solo_preview=true; // Exercise original hide-and-restore transitions in Solo mode.
     lucia_cosmetics();

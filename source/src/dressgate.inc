@@ -106,48 +106,43 @@ GtHook* gt_hook_find()
     return reinterpret_cast<GtHook*>(a);
 }
 // Puts the stub in place (once per game run; an earlier core build's stub is used again). "" or why not.
-std::string gt_hook_install()
+// Plan (what to write; w.n = 0: it is in place) and done (books it), so that other places can go in with the same hold.
+std::string gt_hook_plan(StWrite& w)
 {
     if (!g_gt_hook)
         g_gt_hook = gt_hook_find();
-    if (g_gt_hook && g_gt_hook->installed) {
+    if (g_gt_hook && g_gt_hook->installed && !g_cfg.hook_chain) {
         uint8_t now[2] = {};
         if (!safe_read(g_base + S_APPLY_OUTFIT.rva, now, 2) || now[0] != 0xFF || now[1] != 0x25)
             return "the dress routine's jump to the stub is gone";
         return "";
     }
-    if (!site_ok(S_APPLY_OUTFIT))
-        return "the dress routine is not what this build expects (another mod may have changed it)";
-    const uintptr_t target = g_base + S_APPLY_OUTFIT.rva;
-    if (!g_gt_hook) {
-        auto* h = static_cast<GtHook*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        if (!h)
-            return "no memory for the stub";
-        gt_hook_build(h, target);
-        FlushInstructionCache(GetCurrentProcess(), h, 0x1000);
-        if (!RtlAddFunctionTable(&h->rf, 1, reinterpret_cast<DWORD64>(h)))
-            logf("dress gate: could not register the stub's unwind data (continuing)");
-        char v[40];
-        snprintf(v, sizeof v, "%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
-        SetEnvironmentVariableA("MODMEE_DRESS_HOOK", v);
-        g_gt_hook = h;
-    }
-    uint8_t jmp[GT_PATCH_LEN];
-    memset(jmp, 0x90, sizeof jmp);
-    jmp[0] = 0xFF;
-    jmp[1] = 0x25;
-    jmp[2] = jmp[3] = jmp[4] = jmp[5] = 0;
-    const uint64_t to = reinterpret_cast<uint64_t>(g_gt_hook->stub);
-    memcpy(jmp + 6, &to, 8);
-    int r = -2;
-    for (int tries = 0; tries < 20 && r == -2; ++tries)
-        r = st_patch_code(target, jmp, sizeof jmp, GT_PATCH_LEN);
-    if (r < 0)
-        return r == -1 ? "could not list the threads" : r == -2 ? "a thread stayed inside the routine's first bytes" : "could not make the code writable";
-    g_gt_hook->installed = 1;
-    logf("dress gate: hook in place at %p (stub %p, %d threads held for the write)", reinterpret_cast<void*>(target), static_cast<void*>(g_gt_hook->stub), r);
-    return "";
+    EntryWrite e;
+    std::string why = entry_plan(e, g_gt_hook, S_APPLY_OUTFIT, "MODMEE_DRESS_HOOK", "dress routine", g_cfg.hook_chain ? ENTRY_ANY : 0,
+                                 [](GtHook* h) { gt_hook_build(h, g_base + S_APPLY_OUTFIT.rva); });
+    if (why.empty() && e.lost)
+        why = "the dress routine's jump to the stub is gone";
+    if (why.empty())
+        st_write_entry(w, e);
+    return why;
 }
+std::string gt_hook_done(const StWrite& w)
+{
+    const std::string why = st_write_booked(w, g_gt_hook);
+    if (why.empty())
+        logf("dress gate: hook in place at %p (stub %p, %d threads held for the write)%s", reinterpret_cast<void*>(w.target), static_cast<void*>(g_gt_hook->stub), w.result, w.beside);
+    return why;
+}
+std::string gt_hook_install()
+{
+    StWrite w;
+    const std::string why = gt_hook_plan(w);
+    if (!why.empty() || !w.n)
+        return why;
+    st_patch_all(&w, 1);
+    return gt_hook_done(w);
+}
+void hooks_at_start();  // hooks_start.inc: every place the start needs goes in with one hold
 void gt_cb(GtRegs* r);
 void gt_hook_attach()
 {
@@ -3351,7 +3346,8 @@ void gt_tick()
         }
     }
     static bool tried = false;
-    if (!tried && g_base) {
+    static EntryLater later;  // the hook could not be written at that moment
+    if ((!tried || later.due()) && g_base) {
         tried = true;
         g_gt_sites = gt_sites_ok();
         if (g_gt_sites && !site_ok(S_ARCHETYPE_FROM_HASH))
@@ -3375,9 +3371,10 @@ void gt_tick()
             logf("dress gate: the game's outfit routines are not what this build expects - off (the look machines put the game's changes right afterwards; "
                  "first difference at game+%07llx, %s)", static_cast<unsigned long long>(g_gt_site_bad ? g_gt_site_bad->rva : 0),
                  !g_gt_site_bad ? "not known" : site_result(*g_gt_site_bad) == PoolResult::Unreadable ? "not readable" : "other bytes");
-        else if (const std::string why = gt_hook_install(); !why.empty())
+        else if (const std::string why = (hooks_at_start(), gt_hook_install()); !why.empty()) {
             logf("dress gate: not in place - %s", why.c_str());
-        else {
+            later.failed(why);
+        } else {
             gt_hook_attach();
             g_gt_on = true;
             logf("dress gate: on - the game's own outfits for the played character get the look and the wardrobe set before they go on");

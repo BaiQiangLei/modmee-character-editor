@@ -30,8 +30,6 @@ constexpr int PAGE_SEARCH=77;
 void cc_row(CcView& v,int kind,const std::string& text,int act=0,int arg=0,const std::string& value={},bool on=false){
     PageRow r;r.text=text;r.value=value;r.kind=kind;r.act=act;r.arg=arg;r.on=on;v.rows.push_back(r);
 }
-uint64_t ticks=1000;
-uint64_t GetTickCount64(){return ticks;}
 std::filesystem::path g_dir;
 bool g_wd_refresh=false;
 std::vector<Item> asked;

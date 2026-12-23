@@ -38,7 +38,7 @@ gtafits::Picture g_local_avatar;
 
 std::filesystem::path exe_path() { return g_dir / L"modmee_core" / L"modmee_garment.exe"; }
 
-void reader(Runner* r)
+void read_lines(Runner* r)
 {
     std::string buf;
     char b[4096];
@@ -83,7 +83,18 @@ void reader(Runner* r)
     }
     if (!buf.empty())
         line(buf);
+}
+void reader(Runner* r)  // a thread of its own: an error here (no memory left for a line) would end the game
+{
+    std::string why;
+    try {
+        read_lines(r);
+    } catch (...) {
+        why = "the converter's answer could not be read";
+    }
     std::lock_guard<std::mutex> lk(r->mu);
+    if (!why.empty() && r->fail.empty())
+        r->fail.swap(why);
     r->eof = true;
 }
 void stop(bool kill)
@@ -410,15 +421,26 @@ struct GameHost : mgs::ui::Host {
     std::filesystem::path plugins() override { return g_dir; }
     // The game folder (the one with packs.rpf): gs_gamefiles.hpp, also under Vodka (vodka.exe runs from its own folder).
     // Looked up again at most every 5 seconds, and at once after the player chose one.
+    // (also called from the check beside the game, Host::beside below: the search runs without the lock)
+    std::mutex game_mx_;
     std::filesystem::path game_cache_;
     ULONGLONG game_at_ = 0;
+    unsigned game_asks_ = 0;
     bool game_looked_ = false;
     std::filesystem::path game() override
     {
         const ULONGLONG t = GetTickCount64();
-        if (game_looked_ && t - game_at_ < 5000)
-            return game_cache_;
+        unsigned ask = 0;
+        {
+            std::lock_guard lk(game_mx_);
+            if (game_looked_ && t - game_at_ < 5000)
+                return game_cache_;
+            ask = ++game_asks_;
+        }
         const auto found = mgs::gamefiles::find(mgs::gamefiles::windows_inputs(g_dir / MM_BASE L".ini"));
+        std::lock_guard lk(game_mx_);
+        if (ask != game_asks_)  // (a newer search is under way: after a choice only that one counts)
+            return found.dir;
         if (!game_looked_ || found.dir != game_cache_)
             logf("garment studio: game folder %s", found.dir.empty() ? "not found (F5 -> Custom clothing -> Game files -> Choose the game folder)"
                                                                        : ("found (" + found.from + ")").c_str());
@@ -445,11 +467,20 @@ struct GameHost : mgs::ui::Host {
             return false;
         }
         ini_set("game_dir", v);
-        game_looked_ = false;
+        ini_settle();  // the search below reads the file
+        {
+            std::lock_guard lk(game_mx_);
+            game_looked_ = false;
+        }
         return mgs::gamefiles::same_dir(game(), dir) || (why = "modmee.ini could not be written", false);
     }
+    // (asked at every build of the page: a drive that answers slowly is not asked more than every 3 seconds)
+    std::vector<std::pair<std::string, std::filesystem::path>> places_;
+    ULONGLONG places_at_ = 0;
     std::vector<std::pair<std::string, std::filesystem::path>> places() override
     {
+        if (g_cfg.studio_worker && !places_.empty() && GetTickCount64() - places_at_ < 3000)
+            return places_;
         std::vector<std::pair<std::string, std::filesystem::path>> out;
         auto known = [&](const KNOWNFOLDERID& id, const char* name) {
             PWSTR p = nullptr;
@@ -476,8 +507,10 @@ struct GameHost : mgs::ui::Host {
             if (t == DRIVE_FIXED || t == DRIVE_REMOVABLE)
                 out.push_back({std::string("Drive ") + char('A' + i) + ":", std::filesystem::path(root)});
         }
+        places_ = out, places_at_ = GetTickCount64();
         return out;
     }
+    bool beside(std::function<void()> work) override { return g_cfg.studio_worker && g_prep.give(std::move(work)); }
     bool start(const std::vector<std::string>& args, std::string& why) override { return gstudio::start(args, why); }
     void cancel() override { gstudio::cancel(); }
     int poll(int& pct, std::string& step, std::string& answer) override { return gstudio::poll(pct, step, answer); }
@@ -701,11 +734,17 @@ const ai::Added* listed(const std::filesystem::path& kit, uint32_t item)
     return a && a->in_cat ? a : nullptr;
 }
 
+// 0.42.3, import_steps: the kit that is tried first is read, checked and copied beside the game (garment_ahead.inc)
+bool made_ready(const Pending& p) { return p.picture_kit.empty() ? ai::ahead::want(p.kit, p.item) : ai::ahead::want(p.picture_kit, p.picture_item); }
+
 void world_tick()
 {
     static double closed = -1;  // 0.41.2: when F5 closed (the first pass here that saw it closed)
     if (g_cc.open) {
         closed = -1;
+        for (const auto& p : g_pending)  // from the press of Wear on
+            if (p.on)
+                made_ready(p);
         return;
     }
     if (closed < 0)
@@ -714,6 +753,7 @@ void world_tick()
     // modmee.log line (world_note); until 0.41.1 four of them wrote no log line and a later one hid an earlier one.
     std::vector<Pending> todo;
     todo.swap(g_pending);
+    bool files_wait = false;  // 0.42.3: one of them is still being made ready: it and those after it wait, in their order
     for (const auto& p : todo) {
         std::string why;
         const char* name = p.lead == 2 ? "Lucia" : "Jason";
@@ -735,6 +775,12 @@ void world_tick()
                 g_pending.push_back(p);  // (a few seconds of a transition: tried again)
             else
                 world_note(p, "Not worn: " + why, true);
+            continue;
+        }
+        if (p.on && !made_ready(p))
+            files_wait = true;
+        if (files_wait) {
+            g_pending.push_back(p);  // (parts of a second; ai::ahead gives up after 10 s and it goes on as before)
             continue;
         }
         {  // 0.41.2: a put-on still on its way goes first (put_on_its_way); at most 10 s
@@ -767,6 +813,13 @@ void world_tick()
         if (!p.picture_kit.empty() && !a) {
             one_colour = ai::g_add_why.empty() ? "the game's list did not take it" : ai::g_add_why;
             logf("garment studio: %s goes on in one colour, without its own picture - %s", p.id.c_str(), one_colour.c_str());
+            Pending plain = p;
+            plain.picture_kit.clear(), plain.one_colour = one_colour;
+            if (!made_ready(plain)) {  // (its other kit is made ready first)
+                g_pending.push_back(std::move(plain));
+                files_wait = true;
+                continue;
+            }
         }
         if (!a)
             a = listed(p.kit, p.item);

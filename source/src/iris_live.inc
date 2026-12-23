@@ -1030,16 +1030,21 @@ struct File {
         };
     }
 };
+// All of the pool search above and below belongs to the thread that makes the pictures: the preparing one with eye_worker, else the
+// script thread. A press only leaves a word that a failed search shall look again.
+std::atomic<bool> pools_again{false};
+double pool_clock() { return double(GetTickCount64()) * 0.001; }
 bool stock_map(uint64_t key, iris_any::Bytes& data, std::string& why)
 {
+    const bool again = pools_again.exchange(false);
     if (!pool_error.empty()) {
-        if (key == pool_failed_key && g_now < pool_retry) { why = pool_error; return false; }
+        if (!again && key == pool_failed_key && pool_clock() < pool_retry) { why = pool_error; return false; }
         refresh_pools();
     }
     auto failed = [&]() {
         pool_failed_key = key;
         pool_error = why;
-        pool_retry = g_now + 5.0;
+        pool_retry = pool_clock() + 5.0;
         return false;
     };
     find_pools();
@@ -1148,6 +1153,66 @@ bool own_pool(uint64_t stock_key, uint32_t rgb, uint64_t key, std::filesystem::p
         logf("IRIS: made %s from stock map %016llx: %d blocks recoloured, %d kept, iris middle brightness %.4f, %s, crc %08x", name,
              (unsigned long long)stock_key, st.changed, st.kept, st.pivot, iris_any::chunks_note(pool).c_str(), iris_any::crc32(pool.data(), pool.size()));
     return true;
+}
+// 0.42.3 (modmee.ini: eye_worker). own_pool() finds and reads the game's texture pool, recolours about 2400 blocks, compresses them
+// and writes our file: 25 to 40 ms of one picture, and nothing in it is the game's memory. It runs on the preparing thread
+// (core/file_lane.hpp) now, one picture at a time. While it is being made the eyes stay as they are; the tick that asked asks again,
+// with everything about the actor and the look read anew, and only then the game is told to load the file.
+struct EyeFile {
+    uint64_t stock = 0, key = 0;
+    uint32_t rgb = 0;
+    bool mounted = false, ok = false;
+    std::filesystem::path file;
+    std::string why;
+    uint64_t at = 0;                // when it was finished
+    std::atomic<bool> done{false};  // set last: from then on it belongs to the script thread
+};
+std::shared_ptr<EyeFile> eye_file;
+enum class EyeMade { here, later, yes, no };  // here: no thread for it, make it in this tick as up to 0.42.2
+bool eye_making() { return eye_file && !eye_file->done.load(std::memory_order_acquire); }
+EyeMade eye_beside(uint64_t stock, uint32_t rgb, uint64_t key, bool mounted, std::filesystem::path& file, std::string& why)
+{
+    if (!g_cfg.eye_worker && !eye_file)
+        return EyeMade::here;
+    if (eye_making())
+        return EyeMade::later;  // another colour may be on its way: this one is next
+    if (const auto f = eye_file) {
+        eye_file.reset();
+        if (f->stock == stock && f->key == key && f->rgb == rgb && f->mounted == mounted && GetTickCount64() - f->at < 2000) {
+            file = f->file;
+            why = f->why;
+            if (f->ok)
+                eye_file = f;  // (the eye's drawing may not be complete yet: the caller comes back within a second)
+            return f->ok ? EyeMade::yes : EyeMade::no;
+        }
+    }
+    if (!g_cfg.eye_worker)
+        return EyeMade::here;
+    const auto w = std::make_shared<EyeFile>();
+    w->stock = stock, w->rgb = rgb, w->key = key, w->mounted = mounted;
+    if (!g_prep.give([w] {
+            struct Done {  // on every way out: a picture that is never done keeps every eye colour waiting until the game is started again
+                EyeFile& f;
+                ~Done()
+                {
+                    f.at = GetTickCount64();
+                    f.done.store(true, std::memory_order_release);
+                }
+            } over{*w};
+            auto make = [&f = *w] { f.ok = own_pool(f.stock, f.rgb, f.key, f.file, f.why, f.mounted); };
+            SteadyNote note;
+            try {
+                if (steady_try(make, note))
+                    return;
+            } catch (...) {
+                steady_plain("an error without a name", note);
+            }
+            logf("IRIS: the picture of #%06x was stopped by an error: %s", w->rgb, note.text);
+            w->why = "An error stopped it. Choose the colour again.";
+        }))
+        return EyeMade::here;
+    eye_file = w;
+    return EyeMade::later;
 }
 
 
@@ -1272,7 +1337,7 @@ void press(int act)
 {
     if (!editing()) return;
     const uint32_t who = g_cc_who;
-    if ((act == A_PREVIEW_RGB || act == A_APPLY) && !pool_error.empty()) refresh_pools();
+    if (act == A_PREVIEW_RGB || act == A_APPLY) pools_again = true;  // (a search that failed looks again at once)
     if (act == A_PREVIEW_RGB) {
         let_go();
     } else if (act == A_RESET_PREVIEW) {

@@ -1245,7 +1245,17 @@ void ol_tick()
         // wears is hers.)
         const bool hers = g_subj.on && g_subj.cross;
         const auto seen = story_body::inspect(cur);
-        if (!hers && seen.mixed(o.who)) {
+        // GUESS (0.42.3, #137): a save made in the look comes back with some of it only: no head, torso or legs, but the look's
+        // teeth, which are Lucia's too. That is no body of hers: the look goes on over it. (A third person's head on him is a
+        // body in the middle of a change: refused as before.) His own pieces are learned below from a whole body of his only,
+        // and the list that goes on is checked as before.
+        const auto left_of = [&](const std::vector<Item>& look) {
+            const uint32_t h = seen.h.h;
+            return (!h || h == (o.who == OL_JASON ? 0x1ffa54dcu : 0x144e6ee3u) || h == story_body::inspect(look).h.h) &&
+                   story_body::brought_by(o.who, cur, look);
+        };
+        const bool of_look = g_cfg.look_after_load && (left_of(o.items) || (o.prev_model && left_of(o.prev_items)));
+        if (!hers && seen.mixed(o.who) && !of_look) {
             const auto matches = [&](const auto& source) {
                 if (story_body::selected(seen,cur,source,g_cfg.body_meshes,o.who)) return true;
                 // Older builds sometimes put Jason's own pair under a selected

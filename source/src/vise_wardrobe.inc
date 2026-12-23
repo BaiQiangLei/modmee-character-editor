@@ -324,6 +324,10 @@ struct GameEnv final : Env {
                 why = "its files are gone";
                 return -1;
             }
+            if (!ai::ahead::want(ai::plan_dir(f->second.kit), g.item)) {  // (import_steps; asked again in 2 s)
+                why = "its files are still being made ready";
+                return 0;
+            }
             ai::g_add_why.clear();
             ai::add(f->second.kit, 0, false);
             a = ai::added(g.item);

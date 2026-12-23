@@ -15,6 +15,10 @@ proc = creator[a:creator.index("    CcWin& w = g_ccw;\n", a)]
 answer = "    case WM_SETCURSOR:\n        SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));\n        return TRUE;\n"
 assert creator.count(answer) == 1
 assert old or creator.count("    g_cc_behind = nullptr;\n    HWND wnd = CreateWindowExW(") == 1, "each new editor window starts without one in front"
+# the procedure the editor's windows are registered with: since steady.inc one that keeps an error inside (tests/steady_threads.py)
+safe = ("LRESULT CALLBACK cc_wnd_safe(HWND h, UINT m, WPARAM wp, LPARAM lp) { return cc_wndproc(h, m, wp, lp); }\n#define OURS cc_wnd_safe" if "cc_wnd_safe" in creator
+        else "#define OURS cc_wndproc")
+assert f"    wc.lpfnWndProc = &{'cc_wnd_safe' if 'cc_wnd_safe' in creator else 'cc_wndproc'};" in creator
 code = r"""
 #include <cstdarg>
 #include <cstdint>
@@ -59,6 +63,7 @@ std::map<UINT,int> ours,theirs;
     }
     return 0;
 }
+@SAFE@
 // the other mod: takes a window once, hides the pointer while the world runs, passes everything else on
 WNDPROC own=nullptr,own2=nullptr;bool world=true;HWND taken=nullptr;
 LRESULT mod(HWND h,UINT m,WPARAM w,LPARAM l){
@@ -76,9 +81,9 @@ void move(HWND h){send(h,WM_SETCURSOR,reinterpret_cast<WPARAM>(h),HTCLIENT|(LPAR
 int failed=0;
 void check(bool ok,const char* what){printf("%s %s\n",ok?"PASS":"FAIL",what);failed+=!ok;}
 int main(){
-    Win w{&cc_wndproc};
+    Win w{&OURS};
     for(int i=0;i<100;++i)move(&w);
-    check(cursor==&arrow_picture&&!gone&&w.proc==&cc_wndproc&&!logged,"no other mod: the arrow, nothing changed, nothing logged");
+    check(cursor==&arrow_picture&&!gone&&w.proc==&OURS&&!logged,"no other mod: the arrow, nothing changed, nothing logged");
 
     take(&w);move(&w);
     check(cursor==&arrow_picture,"another mod hides the pointer: it is back with the first move");
@@ -100,20 +105,20 @@ int main(){
 
     g_cfg.panel_pointer=false;w.proc=own2;move(&w);
     check(!cursor,"switched off while it runs: hidden again, as the other mod wants it");
-    Win n{&cc_wndproc};g_cc_behind=nullptr;taken=nullptr;take(&n);move(&n);
+    Win n{&OURS};g_cc_behind=nullptr;taken=nullptr;take(&n);move(&n);
     check(!cursor&&n.proc==&mod&&logged==1,"panel_pointer=0: as in 0.41.2, the window is left alone");
     g_cfg.panel_pointer=true;move(&n);
     check(cursor==&arrow_picture&&logged==2,"a new editor window is looked after again");
 
-    Win q{&cc_wndproc};g_cc_behind=nullptr;taken=nullptr;take(&q);world=false;cursor=nullptr;move(&q);
+    Win q{&OURS};g_cc_behind=nullptr;taken=nullptr;take(&q);world=false;cursor=nullptr;move(&q);
     check(cursor==&arrow_picture&&q.proc==&mod&&logged==2,"the other mod in its own menu shows the pointer: nothing to do");
-    cursor=nullptr;Win z{&cc_wndproc};send(&z,WM_MOUSEMOVE);
-    check(cursor==&arrow_picture&&z.proc==&cc_wndproc&&logged==2,"a move the editor sends itself: no other mod is blamed");
+    cursor=nullptr;Win z{&OURS};send(&z,WM_MOUSEMOVE);
+    check(cursor==&arrow_picture&&z.proc==&OURS&&logged==2,"a move the editor sends itself: no other mod is blamed");
     printf("%d failed\n",failed);
     return failed!=0;
 }
 """
-code = code.replace("@PROC@", proc).replace("@ANSWER@", answer)
+code = code.replace("@PROC@", proc).replace("@ANSWER@", answer).replace("@SAFE@", safe)
 with TemporaryDirectory() as tmp:
     t = Path(tmp)
     (t / "pointer.cpp").write_text(code)

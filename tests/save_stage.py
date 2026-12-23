@@ -16,7 +16,7 @@ import subprocess
 root = Path(__file__).resolve().parents[1]
 src = root / "source" / "src"
 creator = (src / "creator.inc").read_text()
-start = creator.index("bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)")
+start = creator.index("enum class CcPlaced")
 save = creator[start:creator.index("uint32_t g_character_revision[2]{};", start)]
 
 code = r"""
@@ -31,6 +31,7 @@ code = r"""
 #include <sstream>
 #include <string>
 #include <sys/resource.h>
+#include <thread>
 #include "core/body_finish.hpp"
 #include "core/document.hpp"
 namespace finish = modmee::finish;

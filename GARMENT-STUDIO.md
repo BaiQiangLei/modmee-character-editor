@@ -1,6 +1,6 @@
-# Models and Custom clothing (0.42.2)
+# Models and Custom clothing (0.42.3)
 
-**F5 → Clothes → Custom clothing** imports your own garment, fits it to Lucia or Jason, lets you adjust and recolour it with a private preview, saves it by name and puts it on — all inside F5. Inspired by [Vice City Studio](https://github.com/DVS-code/Vice-City-Studio) by DVS-code ([notice](https://github.com/Modmee/modmee-character-editor/blob/v0.42.2/NOTICE-vicecitystudio.md)). The importers for clothes and characters also build on [VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots (MIT, `NOTICE-vicepeds.md`).
+**F5 → Clothes → Custom clothing** imports your own garment, fits it to Lucia or Jason, lets you adjust and recolour it with a private preview, saves it by name and puts it on — all inside F5. Inspired by [Vice City Studio](https://github.com/DVS-code/Vice-City-Studio) by DVS-code ([notice](https://github.com/Modmee/modmee-character-editor/blob/v0.42.3/NOTICE-vicecitystudio.md)). The importers for clothes and characters also build on [VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots (MIT, `NOTICE-vicepeds.md`).
 
 In our game tests imported clothes show the colours and patterns of their file since 0.42.1. Since 0.42.2 they also fit Jason: a denim jacket, trousers, shoes and a shirt sat on him with no skin coming through. The [release page](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.2) says what was tried in the game and what was not. See [Limits](#limits-and-live-checks-still-needed).
 

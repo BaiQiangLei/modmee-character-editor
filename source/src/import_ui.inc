@@ -194,7 +194,7 @@ void scan()
 }
 
 // ---- the converter: a hidden process, its lines read on a thread of its own
-void reader(Job* j)
+void read_lines(Job* j)
 {
     std::string buf;
     char b[4096];
@@ -234,7 +234,18 @@ void reader(Job* j)
     }
     if (!buf.empty())
         line(buf);
+}
+void reader(Job* j)  // a thread of its own: an error here (no memory left for a line) would end the game
+{
+    std::string why;
+    try {
+        read_lines(j);
+    } catch (...) {
+        why = "the converter's answer could not be read";
+    }
     std::lock_guard<std::mutex> lk(j->mu);
+    if (!why.empty() && j->fail.empty())
+        j->fail.swap(why);
     j->eof = true;
 }
 
@@ -432,6 +443,8 @@ void add_ready(bool f5_open)
     std::string why;
     if (busy(why))
         return;  // (tried again next tick)
+    if (!ai::ahead::want(ai::plan_dir(g_ready.front().kit), 0))
+        return;  // (import_steps: its files are being made ready; asked again next tick)
     const Ready r = g_ready.front();
     g_ready.erase(g_ready.begin());
     ai::g_add_why.clear();
@@ -628,6 +641,8 @@ bool iu_press(const CcRow& r, int)
     ++g_cc.top;
     return true;
 }
+// is a card looked for in the next builds (iu_select counts its tries by them)? rows_once then builds in every tick
+bool iu_waits() { return g_cfg.additem && g_cc.open && cc_is_wd(g_cc.page) && (iu::g_focus || iu::g_sel.kit); }
 // creator.inc's cc_publish (after su_open_on_worn): the first row of a new import step is chosen; after an add, the
 // Clothes page goes to the added piece's kind, narrowed to the imports, and its card is chosen
 void iu_select(CcView& v)

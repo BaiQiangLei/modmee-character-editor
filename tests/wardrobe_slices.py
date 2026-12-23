@@ -58,7 +58,9 @@ std::vector<Item> coll_items(uint32_t c,bool* complete=nullptr){
     return {{current,1}};
 }
 void coll_release(uint32_t c){assert(c==1 && held);held=false;++releases;}
-struct {bool favorite_rows=true;} g_cfg;
+struct {bool favorite_rows=true, one_budget=true;} g_cfg;
+double tick_spent(){return 0;}  // (tests/long_ticks.py has the shared budget)
+double tick_room(double want,double,bool){return want;}
 int appear_sub(uint32_t){return -1;}
 void logf(const char*,...){}
 void tk_lap(const char*){}

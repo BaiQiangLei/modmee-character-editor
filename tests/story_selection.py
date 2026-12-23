@@ -25,7 +25,7 @@ def function(text, start):
 
 fixture = (root / 'tests/story_visibility.cpp').read_text().split('int main()')[0]
 # 0.41.2 (core/redress.hpp): the whole look's re-dress rule and the gate's own_target switch. Older trees have neither.
-redress = ('#include "core/redress.hpp"\nbool g_leave_front=false;\nnamespace iris_live::pool { bool g_front=true; int g_drives=1; }\nstd::atomic<bool> g_gt_own_target{true};\n'
+redress = ('#include "core/redress.hpp"\nbool g_leave_front=false;\nbool g_call_front=false;\nnamespace iris_live::pool { bool g_front=true; int g_drives=1; }\nstd::atomic<bool> g_gt_own_target{true};\n'
            if (src / 'core/redress.hpp').exists() else '')
 state = section(fixture, 'struct { bool enabled=', 'struct BodySwap')
 fixture = fixture.replace(state, r"""
@@ -36,7 +36,7 @@ fixture = fixture.replace(state, r"""
 struct SpawnTask {};
 struct IdOut {};
 constexpr uint32_t INVALID_MODEL_ID=0, OL_JASON=PERSCHAR_JASON;
-""" + redress + section(plugin, 'struct Config {', 'bool src_default()') +
+""" + redress + section(plugin, 'struct Config {', 'bool src_default()') + section(plugin, 'struct SteadyKey {', 'int wd_sex_of_model(') +
     section(other, 'struct OlState {', 'void ol_word_drop('))
 fixture = fixture.replace(section(fixture, 'void ol_ask(', 'bool hv_on('), '')
 fixture = fixture.replace(section(fixture, 'int cc_look_now()', 'bool story_collection_ok('), '')
@@ -55,6 +55,8 @@ constexpr int MOVEFILE_REPLACE_EXISTING=1, GetFileExInfoStandard=0;
 struct WIN32_FILE_ATTRIBUTE_DATA { int ftLastWriteTime=0; };
 int g_cfg_time, g_apply_mode_cfg, g_custom_menu=-1;
 double g_cfg_check;
+std::atomic<bool> g_fast_checks{true};
+bool ini_waits(size_t,char*,size_t);
 std::set<int> g_nostick,g_stuck;
 const char* DEFAULT_INI="enabled=0\n";
 bool GetFileAttributesExW(const char* p,int,WIN32_FILE_ATTRIBUTE_DATA*){return std::filesystem::exists(p);}

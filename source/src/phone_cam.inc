@@ -271,10 +271,7 @@ std::string pc_hook_arm()
     for (const CvHook* k : {g_cvh, g_cvh2})
         if (k && k->installed && k->cb && k->cb != mine)
             return "another part of the mod has the camera hook";
-    std::string why = cv_hook_install();
-    if (why.empty())
-        why = cv_hook2_install();
-    return why;
+    return cv_hooks_install();
 }
 // Everything back as the game has it. cut: in this very picture (else the hook eases out over PC_EASE).
 void pc_stop(const char* why, bool cut)

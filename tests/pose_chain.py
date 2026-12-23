@@ -6,6 +6,7 @@ log every second (31,443 of them in one player's).
 
 The routine here is a real one with the game's first bytes, VISE's hook is written the way its jump_hook.cpp does it, and
 the production installer goes over it. Then the routine is called. Run python3 tests/pose_chain.py.
+Every other mod's jump, and the six other hooks: tests/steady_hooks.py. Here hook_chain=0, which must stay as this was before it.
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -37,7 +38,11 @@ code = r'''
 #include <string>
 #include <vector>
 #include <sys/mman.h>
-using DWORD=unsigned; using DWORD64=uint64_t; using LONG=int;
+#include "core/steady.hpp"
+using DWORD=unsigned; using DWORD64=uint64_t; using LONG=int; using LONG64=long long; using HMODULE=void*; using LPCSTR=const char*;
+enum{GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS=4,GET_MODULE_HANDLE_EX_FLAG_PIN=1};
+void GetModuleHandleExA(DWORD,LPCSTR,HMODULE*){}
+void InterlockedExchange64(volatile LONG64* at,LONG64 v){*at=v;}
 struct RUNTIME_FUNCTION{DWORD BeginAddress,EndAddress,UnwindData;};
 enum{MEM_COMMIT=0x1000,MEM_RESERVE=0x2000,MEM_FREE=0x10000,PAGE_GUARD=0x100,PAGE_NOACCESS=1,PAGE_READONLY=2,PAGE_EXECUTE=0x10,
      PAGE_EXECUTE_READ=0x20,PAGE_EXECUTE_READWRITE=0x40,PAGE_EXECUTE_WRITECOPY=0x80};
@@ -79,12 +84,14 @@ DWORD GetEnvironmentVariableA(const char* k,char* v,size_t n){
 std::string said;
 void logf(const char* f,...){char b[400];va_list a;va_start(a,f);vsnprintf(b,sizeof b,f,a);va_end(a);said=b;}
 uintptr_t g_base=0;
-struct {bool pose_front=true;} g_cfg;
+double g_now=0;
+struct {bool pose_front=true,hook_chain=false;} g_cfg;
+void steady_where(uint64_t,char* out,size_t){*out=0;}
 bool mapped(uintptr_t a,size_t n){for(const auto& r:maps())if(a>=r.from && a+n<=r.to)return true;return false;}
 bool safe_read(uintptr_t a,void* out,size_t n){if(!mapped(a,n))return false;memcpy(out,(const void*)a,n);return true;}
 bool readable(uintptr_t a,size_t n){return mapped(a,n);}
 ''' + part(plugin, 'struct Site {', 'const Site S_OUTFIT_REQUEST') + part(plugin, 'constexpr uint32_t IMAGE_SIZE_1021', '\n') + '\n' + part(
-    plugin, 'enum class PoolResult', '// Capture only the first failure') + part(
+    plugin, 'enum class PoolResult', '// Capture only the first failure') + '#include "entry.inc"\n' + part(
     hook, 'const Site S_SKEL_UPDATE', 'const Site S_SKEL_WORLD_POS') + part(hook, 'constexpr uint64_t ST_HOOK_MAGIC', '// Writes n bytes over code') + r'''
 int busy_tries=0;       // how often a thread stands inside the bytes
 std::vector<uint8_t> slipped_in;  // what somebody else writes just before our write
@@ -218,7 +225,7 @@ int main(){
 with TemporaryDirectory() as folder:
     exe = Path(folder)/'chain'
     subprocess.run(['clang++', '-std=c++20', '-O1', '-Wall', '-Wno-unused-function', '-Wno-int-to-pointer-cast', '-Wno-unused-const-variable',
-                    '-x', 'c++', '-', '-o', exe], input=code, text=True, check=True)
+                    '-I', src, '-x', 'c++', '-', '-o', exe], input=code, text=True, check=True)
     subprocess.run([exe], check=True)
 text = ' '.join(naked.split())
 assert 'site_ok(NK_ITEMDEF_FIND) || site_fronted(NK_ITEMDEF_FIND)' in text

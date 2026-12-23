@@ -135,6 +135,20 @@ bool file_in(const std::filesystem::path& kit, mgs::picnote::Note& note, std::fi
     }
 }
 
+// The file part on its own (0.42.3): it touches no game, so it may run beside it (garment_ahead.inc) and ready() takes it.
+struct Checked {
+    bool ok = false;
+    mgs::picnote::Note note;
+    std::filesystem::path file;
+    std::string why;
+};
+Checked check(const std::filesystem::path& kit)
+{
+    Checked c;
+    c.ok = file_in(kit, c.note, c.file, c.why);
+    return c;
+}
+
 // ---- the pool
 // the record of the pool that holds exactly our five names (0: none)
 uintptr_t record_of(const std::array<uint64_t, 5>& keys)
@@ -397,7 +411,8 @@ int drawn(uintptr_t ped, uint32_t item, uint64_t key, std::string& how)
 std::string state(uint64_t key) { return iris_live::tex::text(iris_live::tex::read(key)); }
 
 // ---- all of it. donors: the picture the donor's item names. true: look says what the copied item has to name
-bool ready(const std::filesystem::path& kit, const std::string& label, uint64_t donors, Look& look, std::string& why)
+// made: its file, when it was checked beforehand
+bool ready(const std::filesystem::path& kit, const std::string& label, uint64_t donors, Look& look, std::string& why, const Checked* made = nullptr)
 {
     look = {};
     if (!g_cfg.garment_picture)
@@ -406,10 +421,11 @@ bool ready(const std::filesystem::path& kit, const std::string& label, uint64_t 
         return why = g_off_why.empty() ? "the game's texture code failed earlier" : g_off_why, false;
     if (latched(why) || !abi(why))
         return false;
-    mgs::picnote::Note note;
-    std::filesystem::path file;
-    if (!file_in(kit, note, file, why))
-        return false;
+    const Checked checked = made ? *made : check(kit);
+    if (!checked.ok)
+        return why = checked.why, false;
+    const auto& note = checked.note;
+    const auto& file = checked.file;
     trying(label);
     if (!mount(file, note, why) || !name_in(note.key(), donors, why)) {
         seen_on();

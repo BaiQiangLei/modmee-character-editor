@@ -283,6 +283,12 @@ struct Added {
 std::vector<Added> g_items;
 std::string g_add_why, g_next_why;
 int g_adds = 0;
+fs::path plan_dir(const std::string& a) { return mgs::from_u8(a); }
+// garment_ahead.inc (tests/puton_steps.py): a kit is ready after g_not_ready more questions
+namespace ahead {
+int g_not_ready = 0, g_wants = 0;
+bool want(const fs::path&, uint32_t) { return ++g_wants, g_not_ready <= 0 || g_not_ready-- <= 0; }
+}  // namespace ahead
 const Added* added(uint32_t kit)
 {
     for (const auto& a : g_items)
@@ -1302,6 +1308,13 @@ void calls()
         ai::g_next_why = "a remove is still waiting";
         s.run(60);
         CHECK(s.game.vise.owned[1].count(a) && s.game.vise.owned[1].count(b) && ai::g_adds == 3);
+    });
+    start("their files are still being made ready", [&] {  // (0.42.3, import_steps: later, not no; no put-on is begun for them)
+        Start s;
+        ai::ahead::g_not_ready = 3, ai::ahead::g_wants = 0;
+        s.run(60);
+        CHECK(s.game.vise.owned[1].count(a) && s.game.vise.owned[1].count(b) && ai::g_adds == 2 && ai::ahead::g_wants == 5);
+        SAME(said("is not in the game's wardrobe"), 0);
     });
     start("the clothing list refuses one", [&] {
         Start s;

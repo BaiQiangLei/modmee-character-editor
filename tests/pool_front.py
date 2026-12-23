@@ -231,6 +231,7 @@ std::string utf8(const std::filesystem::path& p) { return p.string(); }
 std::string narrow(const std::filesystem::path& p) { return p.string(); }
 }
 """ + part(plugin, "std::string trim(std::string s)", "\n}\n", True) + part(plugin, "#define MM_NAME", "\n", True) + part(plugin, "const char* DEFAULT_INI =", ";\n", True) + r"""
+bool ini_waits(size_t, char*, size_t) { return false; }  // (0.42.3: settings chosen in the menu that are not in the file yet)
 std::filesystem::path INI;  // the editor's settings: in the plugins folder, two above the character's own
 void settings(const char* text)  // (none: no such file)
 {
@@ -239,7 +240,9 @@ void settings(const char* text)  // (none: no such file)
 }
 bool editor_reads()
 {
-    struct { bool lookup_front = true; } c;
+    struct C { bool lookup_front = true; } c;
+    struct SteadyKey { const char* key; bool C::*at; };  // the switches of steady.inc, read beside the chain: none of them here
+    const SteadyKey STEADY_KEYS[] = {{"-", &C::lookup_front}};
     FILE* f = fopen(INI.c_str(), "rb");
     if (!f) return true;
 """ + reader + r"""}

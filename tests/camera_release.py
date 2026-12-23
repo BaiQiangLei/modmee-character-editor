@@ -43,6 +43,7 @@ harness = r"""
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include "core/ease.hpp"
 
 using ULONGLONG = uint64_t;
 uint64_t clock_ms = 0;
@@ -58,7 +59,8 @@ struct Pad {
     std::atomic<uint32_t> xb{0};
 } g_cpad;
 struct {bool open=false;} g_cc;
-struct {bool pad=true,pad_lock=true;} g_cfg;
+struct {bool pad=true,pad_lock=true,smooth_motion=true;} g_cfg;
+double cv_since_last() {return .009;}  // (tests/smooth_motion.py has its clock)
 bool g_import_panel=false;
 void logf(const char*, ...) {}
 namespace vise {
@@ -154,6 +156,6 @@ int main(){
 with tempfile.TemporaryDirectory() as temp:
     out = Path(temp) / "camera"
     subprocess.run(["clang++", "-std=c++20", "-O1", "-fsanitize=address,undefined",
-                    "-fno-sanitize-recover=all", "-x", "c++", "-", "-o", str(out)],
+                    "-fno-sanitize-recover=all", f"-I{root / 'source/src'}", "-x", "c++", "-", "-o", str(out)],
                    input=harness + production + scenario, text=True, check=True)
     subprocess.run([out], check=True)

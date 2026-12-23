@@ -66,6 +66,15 @@ struct Host {
         why = "not available here";
         return false;
     }
+    // 0.42.3: reading and hashing the saved garments and the game files, which took 45 to 130 ms of the game's own thread
+    // (at Custom clothing, at each F5 open on that page and every 30 s there). true: the host runs the work on a thread of
+    // its own; what it read is taken over in a later tick. The work reads files, reference_hints() and game(), nothing
+    // else. false: the studio does it here and now, as until 0.42.2.
+    virtual bool beside(std::function<void()> work)
+    {
+        (void)work;
+        return false;
+    }
 };
 
 enum class Page { Home, Browse, Meshes, Adjust, Reference, Working, Avatar };
@@ -98,6 +107,8 @@ public:
     int expanded = -1;            // the saved garment whose actions are shown
     std::string wear_now;         // 0.41.2: the garment just saved (Home offers Wear now until the next press)
     bool refs_ready = false;
+    bool refs_known = false;      // false: the game files are still being checked for the first time (Host::beside)
+    bool saved_known = false;     // false: this lead's garments are still being read for the first time
     std::string refs_status;
     fs::path folder;
     For browsing = For::Garment;
@@ -128,8 +139,9 @@ public:
             row(0, "Import a garment file", Browse, 0, "GLB, glTF, VRM, OBJ, FBX");
             if (!note.empty())
                 row(4, note);
-            row(4, refs_ready ? "Game files ready: saved garments can be worn." : "Game files not set up: garments can be fitted, previewed and saved. Wearing them needs the game files.");
-            row(0, "Game files", Reference, 0, refs_ready ? "Ready" : "Set up");
+            if (refs_known)  // (else the check is on its way: a few pictures)
+                row(4, refs_ready ? "Game files ready: saved garments can be worn." : "Game files not set up: garments can be fitted, previewed and saved. Wearing them needs the game files.");
+            row(0, "Game files", Reference, 0, !refs_known ? "..." : refs_ready ? "Ready" : "Set up");
             if (h_.clothing_mode() != 1) {
                 // the additem path adds an import as a layer: Classic and Solo refuse it (wear.inc wd_additive)
                 row(4, std::string("Wearing needs Clothing fit: Layered (it is ") + (h_.clothing_mode() == 2 ? "Solo" : "Classic") +
@@ -142,7 +154,9 @@ public:
                     row(0, h_.clothing_mode() == 1 ? "Wear now" : "Switch to Layered and wear now", WearNow, int(i),
                         label_text(saved[i].label, 40) + " on " + lead_name(lead));
             row(2, std::string("Saved for ") + lead_name(lead));
-            if (saved.empty())
+            if (!saved_known)
+                row(4, "...");
+            else if (saved.empty())
                 row(4, "No saved garments yet.");
             for (size_t i = 0; i < saved.size() && i < 64; ++i) {
                 const auto& e = saved[i];
@@ -666,6 +680,7 @@ public:
         }
         follow_lead();
         const int lead = lead_;
+        arrived();
         if (h_.now() - refs_at_ > 30)  // (the files are hashed: rarely, and at once after a setup or on the Game files page)
             check_refs();
         if (run != Run::None) {
@@ -678,7 +693,7 @@ public:
             if (st == 1)
                 finished(was, answer);
             else {
-                pending_wear_.clear();
+                pending_wear_.clear(), wear_built_ = false;
                 page = back_;
                 note = st == 2 ? "Could not finish: " + answer : "The converter stopped.";
                 if (auto_ref_)
@@ -694,8 +709,8 @@ public:
         }
         // a Modmee install beside an existing AutoFit converter: its decoded game files are checked into Modmee's own
         // cache once, by themselves (only read there), so the fit uses the game's body and Wear needs no setup step
-        if (!refs_ready && lead && page == Page::Home)
-            auto_reference();
+        if (refs_known && !refs_ready && !hinted_ && lead && page == Page::Home)
+            hinted_ = true, auto_reference();
         // an exact fit after the sliders rest
         if (dirty_ && h_.now() - last_change_ > 0.7 && page == Page::Adjust) {
             dirty_ = false;
@@ -720,6 +735,7 @@ public:
         pending_credit=credit;
     }
     const fs::path& job() const { return job_; }
+    bool reading() const { return list_ || refs_; }  // something Host::beside took is on its way
     const std::vector<fit::Adjust>& undo_stack() const { return undo_; }
 
 private:
@@ -752,11 +768,32 @@ private:
     Run last_run_ = Run::None;
     std::vector<std::string> last_args_;
     std::string pending_wear_;
+    bool wear_built_ = false;      // its kit is made: it goes on with the list that knows the kit
+    bool reference_done_ = false;  // a game files setup ended: its note waits for the check
+    // What was read beside the game. The work fills its own object and sets done last; only the newest one is taken over.
+    struct Work {
+        std::string failed;
+        std::atomic<bool> done{false};
+        virtual ~Work() = default;
+    };
+    struct ListWork : Work {
+        int lead = 0;
+        std::vector<lib::Entry> saved;
+    };
+    struct RefWork : Work {
+        std::vector<fs::path> hints;
+        fs::path game;
+        bool ready = false;
+        std::string status;
+    };
+    std::shared_ptr<ListWork> list_;
+    std::shared_ptr<RefWork> refs_;
     std::string editing_;  // 0.41.2: the saved garment whose fit is open (Edit the fit): its Save replaces it
     std::vector<fs::path> hints_;  // Host::reference_hints, read with the files' check
     std::set<std::string> tried_;  // hint folders already offered to the converter this session
     bool auto_ref_ = false;        // the running reference job is the automatic one
     bool cleaned_ = false;         // earlier sessions' job folders removed (first tick)
+    bool hinted_ = false;          // the folders of the last check were looked through (auto_reference): not every tick
 
     // The lead in the editor, followed at every tick, press and build of the rows (whichever comes first): a session - an
     // unsaved fit, a running job, a queued Wear - belongs to the lead it was made for. When another lead takes over it is
@@ -781,7 +818,7 @@ private:
             note_bad = false;
         }
         if (left)
-            region = -1, dirty_ = false, pending_wear_.clear(), ref_from_ = Page::Home;
+            region = -1, dirty_ = false, pending_wear_.clear(), wear_built_ = false, ref_from_ = Page::Home;
         lead_ = lead;
         listed_at_ = -100;
         expanded = -1;
@@ -818,24 +855,111 @@ private:
     {
         if (listed_at_ >= 0 && listed_lead_ == lead)
             return;
+        if (listed_lead_ != lead)  // (never another lead's garments while this one's are read)
+            saved.clear(), saved_known = false;
         listed_at_ = h_.now();
         listed_lead_ = lead;
-        saved = lib::list(h_.plugins(), lead);
-        if (expanded >= int(saved.size()))
-            expanded = -1;
+        list_ = std::make_shared<ListWork>();
+        list_->lead = lead;
+        read(list_, [plugins = h_.plugins()](ListWork& w) { w.saved = lib::list(plugins, w.lead); });
+        list_arrived();
     }
     void check_refs()
     {
         refs_at_ = h_.now();
-        hints_ = h_.reference_hints();
-        game_ = h_.game();
-        const int lead = h_.lead() ? h_.lead() : 2;
-        const ref::Set s = ref::load(h_.plugins(), fs::path(), lead);
-        refs_ready = s.has_carrier();
-        refs_status = refs_ready ? std::string("Ready: the garment carrier") + (s.has_body() ? " and " + std::string(lead_name(lead)) + "'s body" : " (the body is approximate)") + "."
-                                 : "Not set up.";
-        if (!refs_ready && !s.notes.empty())
-            refs_status += " " + label_text(s.notes.front(), 120);
+        refs_ = std::make_shared<RefWork>();
+        read(refs_, [h = &h_, plugins = h_.plugins(), lead = h_.lead() ? h_.lead() : 2](RefWork& w) {
+            w.hints = h->reference_hints();
+            w.game = h->game();
+            const ref::Set s = ref::load(plugins, fs::path(), lead);
+            w.ready = s.has_carrier();
+            w.status = w.ready ? std::string("Ready: the garment carrier") + (s.has_body() ? " and " + std::string(lead_name(lead)) + "'s body" : " (the body is approximate)") + "."
+                               : "Not set up.";
+            if (!w.ready && !s.notes.empty())
+                w.status += " " + label_text(s.notes.front(), 120);
+        });
+        refs_arrived();
+    }
+    // Work that only reads files: on the host's own thread where it has one, else here and now.
+    template <class W, class F> void read(const std::shared_ptr<W>& w, F f)
+    {
+        const auto job = [w, f] {
+            try {
+                f(*w);
+            } catch (const std::exception& e) {
+                w->failed = e.what();
+            } catch (...) {
+                w->failed = "unknown";
+            }
+            w->done = true;
+        };
+        if (!h_.beside(job))
+            job();
+    }
+    // What was read is taken over on the game's thread. A failure is thrown there, as when it was read there.
+    void arrived()
+    {
+        list_arrived();
+        refs_arrived();
+    }
+    void list_arrived()
+    {
+        if (!list_ || !list_->done)
+            return;
+        const auto w = std::move(list_);
+        list_.reset();
+        if (!w->failed.empty()) {
+            wear_built_ = false, pending_wear_.clear();
+            fail(w->failed);
+        }
+        if (w->lead != listed_lead_)
+            return;
+        const std::string open = expanded >= 0 && expanded < int(saved.size()) ? saved[size_t(expanded)].id : std::string();
+        saved = std::move(w->saved);
+        saved_known = true;
+        expanded = -1;
+        for (size_t i = 0; i < saved.size() && !open.empty(); ++i)
+            if (saved[i].id == open)
+                expanded = int(i);
+        h_.changed();
+        if (wear_built_ && listed_at_ >= 0) {  // Wear on a garment without its kit: the kit is made and in this list
+            wear_built_ = false;
+            const std::string id = std::exchange(pending_wear_, {});
+            for (size_t i = 0; i < saved.size(); ++i)
+                if (saved[i].id == id) {
+                    entry_action(Wear, int(i), h_.lead());
+                    break;
+                }
+        }
+    }
+    void refs_arrived()
+    {
+        if (!refs_ || !refs_->done)
+            return;
+        const auto w = std::move(refs_);
+        refs_.reset();
+        if (!w->failed.empty()) {
+            if (std::exchange(reference_done_, false))
+                auto_ref_ = false, page = page == Page::Working ? Page::Home : page;
+            fail(w->failed);
+        }
+        const bool same = refs_known && refs_ready == w->ready && refs_status == w->status && hints_ == w->hints && game_ == w->game;
+        hints_ = std::move(w->hints), game_ = std::move(w->game);
+        refs_ready = w->ready, refs_status = std::move(w->status), refs_known = true;
+        if (std::exchange(reference_done_, false)) {
+            if (auto_ref_) {
+                auto_ref_ = false;
+                note = refs_ready ? "Game files found with your AutoFit converter and checked: fits use the game's body, saved garments can be worn."
+                                  : "Your AutoFit converter's game files do not match this game version. Open Game files for other ways.";
+                page = Page::Home;
+            } else {
+                note = refs_ready ? "Game files ready." : "The game files were not found or do not match this game version.";
+                page = Page::Reference;
+            }
+            note_bad = !refs_ready;
+            h_.changed();
+        } else if (!same)
+            h_.changed();
     }
     void list_folder()
     {
@@ -1096,27 +1220,14 @@ private:
             note = "Kit ready.";
             page = Page::Home;
             listed_at_ = -100;
-            if (!pending_wear_.empty()) {
+            if (!pending_wear_.empty() && h_.lead()) {
+                wear_built_ = true;
                 listed(h_.lead());
-                for (size_t i = 0; i < saved.size(); ++i)
-                    if (saved[i].id == pending_wear_)
-                        entry_action(Wear, int(i), h_.lead());
-                pending_wear_.clear();
             }
             break;
         case Run::Reference:
+            reference_done_ = true;  // (the note and the page follow with the check: refs_arrived)
             check_refs();
-            if (auto_ref_) {
-                auto_ref_ = false;
-                note = refs_ready ? "Game files found with your AutoFit converter and checked: fits use the game's body, saved garments can be worn."
-                                  : "Your AutoFit converter's game files do not match this game version. Open Game files for other ways.";
-                note_bad = !refs_ready;
-                page = Page::Home;
-                break;
-            }
-            note = refs_ready ? "Game files ready." : "The game files were not found or do not match this game version.";
-            note_bad = !refs_ready;
-            page = Page::Reference;
             break;
         case Run::Remove:
             note = "Deleted. Put back the last deleted brings it back.";

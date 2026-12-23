@@ -89,7 +89,7 @@ int wd_kind_of(uint32_t h){return h==0xace01?1:h==0xace02?10:h==0xace03?8:-1;}
 bool wd_full_body(int k){return k==8;}
 std::vector<std::string> g_lines;
 void logf(const char* f, ...) { char b[1024]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); g_lines.push_back(b); }
-struct Cfg { bool enabled = false, body_meshes = true, bare_copies = true; uint64_t src_model = 0; int anatomy[2] = {0, 0}; } g_cfg;
+struct Cfg { bool enabled = false, body_meshes = true, bare_copies = true, still_layers = true; uint64_t src_model = 0; int anatomy[2] = {0, 0}; } g_cfg;
 std::map<uint64_t, int> g_sex;
 int wd_sex_of_model(uint64_t m) { auto i = g_sex.find(m); return i == g_sex.end() ? 0 : i->second; }
 bool full_pick(uint32_t, uint64_t) { return false; }

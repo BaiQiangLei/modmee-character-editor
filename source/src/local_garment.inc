@@ -194,7 +194,7 @@ std::vector<Added> g_items;
 std::string g_add_why;  // INGAME-IMPORT: the last add's refusal / NOT-added reason (import_ui.inc shows it in F5)
 std::unordered_set<uint32_t> g_known;  // every import hash ever added (modmee_garment_known.txt)
 bool g_known_read = false;
-int g_gen = 0;
+std::atomic<int> g_gen{0};  // (garment_ahead.inc makes live folders beside the game)
 struct Rm {
     int st = 0;  // 1 waiting until the played one no longer wears them
     std::vector<uint32_t> kits;
@@ -328,11 +328,11 @@ struct Gates {
 };
 const char* const LOD3[3] = {"", "+hi", "+lo"};
 
-void hosts_read(const std::filesystem::path& kit)
+// AutoFit's copy (mine), then the list shipped beside the core (Garment Studio needs no AutoFit setup). Files only.
+std::vector<Host> hosts_in(const std::filesystem::path& mine, const std::filesystem::path& core)
 {
-    g_hosts.clear();
-    // AutoFit's copy, then the list shipped beside the core (Garment Studio needs no AutoFit setup)
-    for (const auto& p : {imp::kit_dir() / L"additem-hosts.txt", g_dir / L"modmee_core" / L"additem-hosts.txt"})
+    std::vector<Host> hosts;
+    for (const auto& p : {mine / L"additem-hosts.txt", core / L"additem-hosts.txt"})
         for (const auto& line : sc_split(sc_read_file(p), '\n')) {
             const std::string l = trim(line);
             if (l.empty() || l[0] == '#')
@@ -350,11 +350,36 @@ void hosts_read(const std::filesystem::path& kit)
                 h.n[i] = strtoull(w[3 + i].c_str(), nullptr, 16);
             if (h.stem.rfind("cs_",0)!=0 || h.stem.rfind("modmee_", 0) == 0 || h.stem.find('+') != std::string::npos || !h.n[0] || !h.n[1] || !h.n[2])
                 continue;
-            if (std::none_of(g_hosts.begin(), g_hosts.end(), [&](const Host& o) { return o.stem == h.stem; }))
-                g_hosts.push_back(h);
+            if (std::none_of(hosts.begin(), hosts.end(), [&](const Host& o) { return o.stem == h.stem; }))
+                hosts.push_back(h);
         }
+    return hosts;
 }
-// every drawable / asset name64 an item of the human list points at now - a host must be none of them
+// every drawable / asset name64 the item at p points at now
+void refs_item(uintptr_t p, std::unordered_set<uint64_t>& out)
+{
+    uint32_t ns = 0;
+    uintptr_t sp = 0;
+    if (!rd(p + 0x08, ns) || !rd(p + 0x10, sp) || !sp || !ns || ns > 64)
+        return;
+    for (uint32_t k = 0; k < ns; ++k) {
+        const uintptr_t s = sp + size_t(k) * STATE;
+        uint64_t d = 0;
+        if (rd(s + 0x08, d) && d)
+            out.insert(d);
+        uintptr_t mp = 0;
+        uint16_t mc = 0;
+        if (!rd(s + 0x30, mp) || !rd(s + 0x38, mc) || !mp || mc > 64)
+            continue;
+        for (uint16_t e = 0; e < mc; ++e) {
+            uintptr_t obj = 0, ovt = 0;
+            uint64_t nm = 0;
+            if (rd(mp + size_t(e) * 16 + 8, obj) && rd(obj, ovt) && (ovt == g_base + RVA_OBJ_A || ovt == g_base + RVA_OBJ_C) && rd(obj + 8, nm) && nm)
+                out.insert(nm);
+        }
+    }
+}
+// ... of the whole human list - a host must be none of them
 bool refs_read(std::unordered_set<uint64_t>& out, uint32_t* items)
 {
     Lock lk;
@@ -362,29 +387,8 @@ bool refs_read(std::unordered_set<uint64_t>& out, uint32_t* items)
     if (!lk.held || !cat_read(c))
         return false;
     *items = c.cnt;
-    for (uint32_t i = 0; i < c.cnt; ++i) {
-        const uintptr_t p = c.dense + size_t(i) * ITEM;
-        uint32_t ns = 0;
-        uintptr_t sp = 0;
-        if (!rd(p + 0x08, ns) || !rd(p + 0x10, sp) || !sp || !ns || ns > 64)
-            continue;
-        for (uint32_t k = 0; k < ns; ++k) {
-            const uintptr_t s = sp + size_t(k) * STATE;
-            uint64_t d = 0;
-            if (rd(s + 0x08, d) && d)
-                out.insert(d);
-            uintptr_t mp = 0;
-            uint16_t mc = 0;
-            if (!rd(s + 0x30, mp) || !rd(s + 0x38, mc) || !mp || mc > 64)
-                continue;
-            for (uint16_t e = 0; e < mc; ++e) {
-                uintptr_t obj = 0, ovt = 0;
-                uint64_t nm = 0;
-                if (rd(mp + size_t(e) * 16 + 8, obj) && rd(obj, ovt) && (ovt == g_base + RVA_OBJ_A || ovt == g_base + RVA_OBJ_C) && rd(obj + 8, nm) && nm)
-                    out.insert(nm);
-            }
-        }
-    }
+    for (uint32_t i = 0; i < c.cnt; ++i)
+        refs_item(c.dense + size_t(i) * ITEM, out);
     return true;
 }
 // the game's own handle and resource flag of a slot (what SetObjectHandle / SetResourceFlag write; GUESS H5)
@@ -486,32 +490,125 @@ void host_tick()
             g_host_used.erase(b);
     }
 }
+// a kit's name: its folder's, without "additem-"
+std::string kit_name_of(const std::filesystem::path& dir)
+{
+    const std::string n = dir.filename().string();
+    return imp::lower(n).substr(n.rfind("additem-", 0) == 0 ? 8 : 0);
+}
+// why a file of the kit is not taken (empty: all of them are). Files only.
+std::string files_bad(const std::filesystem::path& dir, const PItem& it, const std::string& man)
+{
+    std::error_code ec;
+    for (const auto& f : it.files) {
+        const auto p = dir / f.name;
+        FILE* h = _wfopen(p.c_str(), L"rb");
+        unsigned char b[16] = {};
+        const size_t n = h ? fread(b, 1, 16, h) : 0;
+        if (h)
+            fclose(h);
+        const uint64_t sz = std::filesystem::file_size(p, ec);
+        const std::string stem = imp::lower(p.stem().string());
+        const long long mb = man.empty() ? -1 : imp::manifest_bytes(man, stem);
+        const char* bad = n != 16 ? "cannot be read" : memcmp(b, "RSC8", 4) ? "no RSC8 header" : (b[5] & 0x1F) != 0x1F ? "not the raw RSC8 form" :
+                          ec || sz != f.bytes ? "size differs from additem.txt" : (!man.empty() && mb != static_cast<long long>(sz)) ? "size differs from manifest.txt" :
+                          stem.rfind("modmee_imp_", 0) != 0 ? "not a modmee_imp_ name (never a game file's name)" : nullptr;
+        if (bad)
+            return f.name + ": " + bad;
+    }
+    return {};
+}
+// the file sets of a kit: each base with its +hi and +lo. false: why
+bool files_bases(const PItem& it, std::vector<std::string>& bases, std::string& why)
+{
+    std::unordered_set<std::string> have;
+    for (const auto& f : it.files)
+        have.insert(imp::lower(std::filesystem::path(f.name).stem().string()));
+    for (const auto& s : have)
+        if (s.find('+') == std::string::npos)
+            bases.push_back(s);
+    std::sort(bases.begin(), bases.end());
+    for (const auto& kb : bases)
+        if (!have.count(kb + "+hi") || !have.count(kb + "+lo")) {
+            why = kb + ": the kit has not its +hi and +lo (a host serves all three)";
+            return false;
+        }
+    return true;
+}
+// a new live folder (never re-used: a path is never bound again with other bytes, import_swap.inc R1). Garment
+// Studio's kits (under modmee_garments) are bound from its own live folder. Files only; empty: it cannot be made
+std::filesystem::path live_folder(const std::filesystem::path& dir, const std::string& name, const std::string& tag)
+{
+    const auto studio = (g_dir / L"modmee_garments").lexically_normal();
+    const auto rel = std::filesystem::path(dir).lexically_normal().lexically_relative(studio);
+    const bool ours = !rel.empty() && !rel.is_absolute() && *rel.begin() != L"..";
+    const auto live_root = ours ? studio / L"live" : imp::kit_dir() / L"live";
+    std::error_code ec;
+    std::filesystem::create_directories(live_root, ec);
+    for (int tries = 0; tries < 1000; ++tries) {
+        wchar_t nm[96];
+        swprintf(nm, 96, L"a%03d-%hs-%hs", ++g_gen, name.c_str(), tag.c_str());
+        const auto live = live_root / nm;
+        if (std::filesystem::exists(live, ec))
+            continue;
+        // (false without an error: made by the other thread in between)
+        if (const bool made = std::filesystem::create_directory(live, ec); made && !ec)
+            return live;
+        if (ec)
+            break;
+    }
+    return {};
+}
+// may a host serve a garment for this body now? nullptr: yes, else the gate it stops at
+int Gates::*host_gate(const Host& h, uint8_t sex, const std::unordered_set<uint64_t>& refs)
+{
+    if (h.sex && sex && h.sex != sex)
+        return &Gates::sex;
+    if (g_host_used.count(h.stem))
+        return &Gates::used;
+    if (refs.count(h.n[0]) || refs.count(h.n[1]) || refs.count(h.n[2]))
+        return &Gates::refd;
+    return nullptr;
+}
+// file i of a kit base (LOD3) in the live folder under the host's name, its base joaat the host's. Files only.
+bool host_file(const std::filesystem::path& dir, const std::filesystem::path& live, const std::string& man, const std::string& kb, const std::string& host,
+               int i, bool joaat_too, Gates& g, std::string& note)
+{
+    std::error_code ec;
+    const std::string ks = kb + LOD3[i], hs = host + LOD3[i];
+    const auto src = dir / (ks + ".zdd"), dst = live / (hs + ".zdd");
+    const long long want = man.empty() ? -1 : manifest_num(man, ks, "bytes");
+    if (!CopyFileW(src.c_str(), dst.c_str(), TRUE) || (want >= 0 && static_cast<long long>(std::filesystem::file_size(dst, ec)) != want)) {
+        ++g.copy;
+        note = hs + ": the copy into the live folder failed";
+        return false;
+    }
+    if (joaat_too) {
+        const long long at = manifest_num(man, ks, "joaat_at");
+        if (at < 0 || !joaat_set(dst, at, joaat(kb.c_str()), joaat(host.c_str()))) {
+            ++g.joaat;
+            note = ks + ": its base joaat is not at manifest.txt joaat_at (additem_host_joaat=0 skips this)";
+            return false;
+        }
+    }
+    return true;
+}
+
+#include "garment_ahead.inc"  // import_steps: all of that before F5 closes (it is read in here, namespace ai)
+
 // one kit base (its file + +hi + +lo) onto one host: true = the host's three slots now serve our files
+// there: its three files are in the live folder already (garment_ahead.inc)
 bool host_try(uintptr_t rs, uintptr_t vt, const std::filesystem::path& dir, const std::filesystem::path& live, const std::string& man, const std::string& kb,
-              const Host& h, Added& a, Gates& g, std::string& note)
+              const Host& h, bool there, Added& a, Gates& g, std::string& note)
 {
     Added::F f3[3];
     uint32_t oh[3] = {};
     uint8_t orsc[3] = {};
-    std::error_code ec;
     for (int i = 0; i < 3; ++i) {
-        const std::string ks = kb + LOD3[i], hs = h.stem + LOD3[i];
-        const auto src = dir / (ks + ".zdd"), dst = live / (hs + ".zdd");
-        const long long want = man.empty() ? -1 : manifest_num(man, ks, "bytes");
-        if (!CopyFileW(src.c_str(), dst.c_str(), TRUE) || (want >= 0 && static_cast<long long>(std::filesystem::file_size(dst, ec)) != want)) {
-            ++g.copy;
-            note = hs + ": the copy into the live folder failed";
+        const std::string hs = h.stem + LOD3[i];
+        if (!there && !host_file(dir, live, man, kb, h.stem, i, g_cfg.additem_host_joaat, g, note))
             return false;
-        }
-        if (g_cfg.additem_host_joaat) {
-            const long long at = manifest_num(man, ks, "joaat_at");
-            if (at < 0 || !joaat_set(dst, at, joaat(kb.c_str()), joaat(h.stem.c_str()))) {
-                ++g.joaat;
-                note = ks + ": its base joaat is not at manifest.txt joaat_at (additem_host_joaat=0 skips this)";
-                return false;
-            }
-        }
-        const auto u8 = dst.u8string();
+        const auto u8 = (live / (hs + ".zdd")).u8string();
         const std::string p = iris_live::pool::streamer_name(std::string(reinterpret_cast<const char*>(u8.data()), u8.size()));
         auto& x = f3[i];
         x.stem = hs;
@@ -580,61 +677,55 @@ bool host_try(uintptr_t rs, uintptr_t vt, const std::filesystem::path& dir, cons
     return true;
 }
 // the host route of files_in (additem_host=1): every kit base onto its own host; false = refused, every host given back
-bool files_host(const std::filesystem::path& dir, const PItem& it, Added& a, uintptr_t rs, uintptr_t vt, const std::string& man, std::string& why)
+// made: what was made ready of it (garment_ahead.inc), or nullptr
+bool files_host(const std::filesystem::path& dir, const PItem& it, Added& a, uintptr_t rs, uintptr_t vt, const std::string& man, const ahead::Kit* made,
+                std::string& why)
 {
-    hosts_read(dir);
+    g_hosts = made ? made->files->hosts : hosts_in(imp::kit_dir(), g_dir / L"modmee_core");
     if (g_hosts.empty()) {
         why = "additem_host=1 but no host list (kit\\additem-hosts.txt or hosts.txt in the kit folder - hosts.py makes it)";
         return false;
     }
-    std::unordered_set<uint64_t> refs;
+    std::unordered_set<uint64_t> walked;
     uint32_t items = 0;
-    if (!refs_read(refs, &items)) {
+    int again = -1;  // (-1: the whole list was read now)
+    const bool kept = made && ahead::g_names.current(&items, &again);
+    if (!kept && !refs_read(walked, &items)) {
         why = "the game's item list is not ready (host check)";
         return false;
     }
+    const auto& refs = kept ? ahead::g_names.in_use : walked;
     std::vector<std::string> bases;
-    std::unordered_set<std::string> have;
-    for (const auto& f : it.files)
-        have.insert(imp::lower(std::filesystem::path(f.name).stem().string()));
-    for (const auto& s : have)
-        if (s.find('+') == std::string::npos)
-            bases.push_back(s);
-    std::sort(bases.begin(), bases.end());
-    for (const auto& kb : bases)
-        if (!have.count(kb + "+hi") || !have.count(kb + "+lo")) {
-            why = kb + ": the kit has not its +hi and +lo (a host serves all three)";
-            return false;
-        }
-    logf("additem: host route: %zu base(s), %zu host(s) listed, %zu drawable name(s) in use by %u item(s), %zu host(s) in use by earlier adds", bases.size(),
-         g_hosts.size(), refs.size(), items, g_host_used.size());
+    if (!files_bases(it, bases, why))
+        return false;
+    logf("additem: host route: %zu base(s), %zu host(s) listed, %zu drawable name(s) in use by %u item(s)%s, %zu host(s) in use by earlier adds", bases.size(),
+         g_hosts.size(), refs.size(), items, !kept ? "" : again ? (" (" + std::to_string(again) + " read again)").c_str() : " (none changed)", g_host_used.size());
     std::unordered_set<std::string> bad;  // hosts refused for an earlier base of this add (their names are in the live folder)
     for (const auto& kb : bases) {
         Gates g;
         std::string note;
         bool got = false;
         int binds = 0;
-        for (const auto& h : g_hosts) {
+        std::vector<const Host*> order;
+        for (const auto& h : g_hosts)
+            order.push_back(&h);
+        const ahead::Copies::One* there = made ? made->copy(kb) : nullptr;
+        if (there)  // the one its files are there for comes first
+            std::stable_partition(order.begin(), order.end(), [&](const Host* h) { return h->stem == there->host.stem; });
+        for (const Host* ph : order) {
+            const Host& h = *ph;
             ++g.tried;
             if (bad.count(h.stem)) {
                 ++g.used;
                 continue;
             }
-            if (h.sex && it.sex && h.sex != it.sex) {
-                ++g.sex;
-                continue;
-            }
-            if (g_host_used.count(h.stem)) {
-                ++g.used;
-                continue;
-            }
-            if (refs.count(h.n[0]) || refs.count(h.n[1]) || refs.count(h.n[2])) {
-                ++g.refd;
+            if (const auto gate = host_gate(h, it.sex, refs)) {
+                ++(g.*gate);
                 continue;
             }
             if (++binds > 24)
                 break;
-            if ((got = host_try(rs, vt, dir, a.live, man, kb, h, a, g, note)))
+            if ((got = host_try(rs, vt, dir, a.live, man, kb, h, there && h.stem == there->host.stem, a, g, note)))
                 break;
             bad.insert(h.stem);
             logf("additem: host %s not taken for %s - %s", h.stem.c_str(), kb.c_str(), note.c_str());
@@ -652,7 +743,8 @@ bool files_host(const std::filesystem::path& dir, const PItem& it, Added& a, uin
 }
 
 // the files of one item: checked, copied into a new live folder, bound, given a slot. false: refused (nothing in the list)
-bool files_in(const std::filesystem::path& dir, const std::string& name, const PItem& it, Added& a, std::string& why)
+// made: what was made ready of it (garment_ahead.inc), or nullptr
+bool files_in(const std::filesystem::path& dir, const std::string& name, const PItem& it, Added& a, ahead::Kit* made, std::string& why)
 {
     uintptr_t vt = 0;
     const uintptr_t rs = imp::raw_streamer(vt);
@@ -660,48 +752,21 @@ bool files_in(const std::filesystem::path& dir, const std::string& name, const P
         why = "RawStreamer not ready (its vtable is not the 1.0.2.1 one)";
         return false;
     }
-    const std::string man = sc_read_file(dir / L"manifest.txt");
-    std::error_code ec;
-    for (const auto& f : it.files) {
-        const auto p = dir / f.name;
-        FILE* h = _wfopen(p.c_str(), L"rb");
-        unsigned char b[16] = {};
-        const size_t n = h ? fread(b, 1, 16, h) : 0;
-        if (h)
-            fclose(h);
-        const uint64_t sz = std::filesystem::file_size(p, ec);
-        const std::string stem = imp::lower(p.stem().string());
-        const long long mb = man.empty() ? -1 : imp::manifest_bytes(man, stem);
-        const char* bad = n != 16 ? "cannot be read" : memcmp(b, "RSC8", 4) ? "no RSC8 header" : (b[5] & 0x1F) != 0x1F ? "not the raw RSC8 form" :
-                          ec || sz != f.bytes ? "size differs from additem.txt" : (!man.empty() && mb != static_cast<long long>(sz)) ? "size differs from manifest.txt" :
-                          stem.rfind("modmee_imp_", 0) != 0 ? "not a modmee_imp_ name (never a game file's name)" : nullptr;
-        if (bad) {
-            why = f.name + ": " + bad;
-            return false;
-        }
+    const std::string man = made ? made->files->man : sc_read_file(dir / L"manifest.txt");
+    if (const std::string bad = made ? made->files->bad : files_bad(dir, it, man); !bad.empty()) {
+        why = bad;
+        return false;
     }
-    // a new live folder (never re-used: a path is never bound again with other bytes, import_swap.inc R1). Garment
-    // Studio's kits (under modmee_garments) are bound from its own live folder.
-    const auto studio = (g_dir / L"modmee_garments").lexically_normal();
-    const auto rel = std::filesystem::path(dir).lexically_normal().lexically_relative(studio);
-    const bool ours = !rel.empty() && !rel.is_absolute() && *rel.begin() != L"..";
-    const auto live_root = ours ? studio / L"live" : imp::kit_dir() / L"live";
-    std::filesystem::create_directories(live_root, ec);
-    std::filesystem::path live;
-    for (int tries = 0; tries < 1000; ++tries) {
-        ++g_gen;
-        wchar_t nm[96];
-        swprintf(nm, 96, L"a%03d-%hs-%hs", g_gen, name.c_str(), it.tag.c_str());
-        live = live_root / nm;
-        if (!std::filesystem::exists(live, ec))
-            break;
-    }
-    if (!std::filesystem::create_directory(live, ec) || ec) {
+    a.live = made && made->copies ? made->copies->live : std::filesystem::path();
+    if (a.live.empty())
+        a.live = live_folder(dir, name, it.tag);
+    if (a.live.empty()) {
         why = "cannot make the live folder";
         return false;
     }
-    a.live = live;
-    return files_host(dir,it,a,rs,vt,man,why);
+    if (made)
+        made->given = true;  // (its folder stays from here on)
+    return files_host(dir, it, a, rs, vt, man, made, why);
 }
 
 bool cat_in(const PItem& it, Added& a, std::string& why)
@@ -986,7 +1051,7 @@ bool picture_again(const std::filesystem::path& dir, const Added& a)
 {
     garment_name::Look look;
     g_add_why.clear();
-    if (!garment_picture::ready(dir, a.label, picture_of(a.donor), look, g_add_why))
+    if (!garment_picture::ready(dir, a.label, picture_of(a.donor), look, g_add_why, ahead::picture(dir)))
         return false;
     if (look.picture == a.picture)
         return true;
@@ -1028,13 +1093,24 @@ void add(const std::string& arg, int mode = 0, bool f5_ok = false)
         return;
     }
     const auto dir = plan_dir(arg);
+    struct Taken {
+        std::shared_ptr<ahead::Kit> kit;
+        ~Taken()
+        {
+            if (kit)
+                ahead::leave(*kit);  // (a folder the game was given nothing of goes)
+        }
+    } taken{ahead::take(dir)};
+    ahead::Kit* const made = taken.kit && taken.kit->files->plan_ok ? taken.kit.get() : nullptr;
     std::vector<PItem> plan;
-    if (!plan_read(dir, plan, why)) {
+    if (made)
+        plan = made->files->plan;
+    else if (!plan_read(dir, plan, why)) {
         logf("additem: refused, nothing touched - %ls: %s", dir.c_str(), why.c_str());
         g_add_why = why;
         return;
     }
-    const std::string name = imp::lower(dir.filename().string()).substr(dir.filename().string().rfind("additem-", 0) == 0 ? 8 : 0);
+    const std::string name = kit_name_of(dir);
     if(plan.size()!=1 || !wd_additive(wd_kind_of(plan.front().donor)) ||
        wd_find(plan.front().kit) || wd_extra(plan.front().kit) || !g_cfg.additem_host){
         g_add_why="Choose a standalone garment with a known clothing donor in Layered mode.";
@@ -1053,12 +1129,13 @@ void add(const std::string& arg, int mode = 0, bool f5_ok = false)
         // A kit with the garment's own picture: all or nothing. Its cloth is laid out for that picture, so it is refused
         // without it and the caller takes the plain kit (garment_studio.inc).
         if (std::error_code ec; mode == 0 && std::filesystem::exists(dir / mgs::picnote::NOTE_NAME, ec) &&
-                                !garment_picture::ready(dir, it.label, picture_of(it.donor), pit.look, why)) {
+                                !garment_picture::ready(dir, it.label, picture_of(it.donor), pit.look, why,
+                                                        made && made->files->has_picture ? &made->files->picture : nullptr)) {
             logf("additem: %s '%s' NOT added with its own picture, the game's list untouched - %s", it.tag.c_str(), it.label.c_str(), why.c_str());
             g_add_why = why;
             continue;
         }
-        if (mode != 1 && !files_in(dir, name, it, a, why)) {  // (plain: the copy only, no files - review 12 positive control)
+        if (mode != 1 && !files_in(dir, name, it, a, made, why)) {  // (plain: the copy only, no files - review 12 positive control)
             garment_picture::seen_on();  // (given up without a fault)
             host_back(a, "not added");
             logf("additem: %s '%s' NOT added, the game's list untouched - %s", it.tag.c_str(), it.label.c_str(), why.c_str());
@@ -1123,6 +1200,73 @@ bool sets_out(uint32_t kit)
     }
     return changed;
 }
+// take_off_back: what each import took off when it went on, so that "Take off" gives it back. Until 0.42.2 nothing did: an
+// imported top taken off again left the chest bare, over another person's look for good.
+struct Under {
+    uint32_t kit = 0, who = 0;  // the import, and the character it went on
+    uint64_t look = 0;          // whose look they had on (0: their own)
+    std::vector<Item> was;      // (empty and known: the place was bare)
+    bool known = true;
+};
+std::vector<Under> g_under;
+uint64_t look_now(uint32_t who)
+{
+    if (who == PERSCHAR_JASON)
+        return ol_on() && g_ol.who == who ? g_ol.model : 0;
+    return who == PERSCHAR_LUCIA && g_cfg.enabled ? (g_src_active ? g_src_active : g_cfg.src_model) : 0;
+}
+const Under* under(uint32_t kit, uint32_t who)
+{
+    for (const auto& u : g_under)
+        if (u.kit == kit && u.who == who && u.look == look_now(who))
+            return &u;
+    return nullptr;
+}
+// `a` goes on and `gone` goes off for it. An import among them hands on what it had replaced itself: "Take off" gives the
+// clothes back, never another import.
+void under_note(const Added& a, uint32_t who, const std::vector<Item>& gone)
+{
+    Under n{a.kit, who, look_now(who), {}};
+    for (const auto& i : gone) {
+        if (const Under* u = under(i.h, who))
+            n.was.insert(n.was.end(), u->was.begin(), u->was.end()), n.known = n.known && u->known;
+        else if (added(i.h))
+            n.known = false;  // (worn since before this start)
+        else
+            n.was.push_back(i);
+    }
+    g_under.erase(std::remove_if(g_under.begin(), g_under.end(), [&](const Under& u) { return u.kit == a.kit && u.who == who; }), g_under.end());
+    g_under.push_back(std::move(n));
+}
+// The clothes that go back on when `a` comes off a body that wears `rest` then: what it had replaced, else (an import from
+// before this start) what the look brings along for that place. Nothing when something else covers the place by now.
+std::vector<Item> under_back(const Added& a, uint32_t who, const std::vector<Item>& rest)
+{
+    if (!g_cfg.take_off_back || !a.place)
+        return {};
+    for (const auto& i : rest)
+        if (wd_slot(i.h) == a.place || wd_full_body(wd_kind_of(i.h)))
+            return {};
+    std::vector<Item> back;
+    const Under* u = under(a.kit, who);
+    if (u)
+        back = u->was;
+    if (back.empty() && !(u && u->known)) {
+        const std::vector<Item>* look = nullptr;
+        if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && (src_clothes() || full_pick(who, look_now(who))))
+            look = &g_src_items;
+        else if (who == PERSCHAR_JASON && look_now(who) && (ol_cross() || full_pick(who, look_now(who))))
+            look = &person_cloth(look_now(who));
+        if (look)
+            for (const auto& i : *look)
+                if (wd_slot(i.h) == a.place && ol_clothing(i.h) && !src_never(i.h))
+                    back.push_back(i);
+    }
+    back.erase(std::remove_if(back.begin(), back.end(), [&](const Item& i) { return contains(rest, i.h) || added(i.h) || in(zt::CHILD_ITEMS, i.h); }), back.end());
+    if (rest.size() + back.size() > OUTFIT_MAX_ITEMS)
+        back.clear();
+    return back;
+}
 // the played one: its pieces now with (on) or without (off) the import in the import's place. without: a piece that goes
 // off in the same put-on (0: none). true: a put-on was asked
 bool put(const Added& a, bool on, uint32_t without = 0)
@@ -1131,18 +1275,32 @@ bool put(const Added& a, bool on, uint32_t without = 0)
     if (!me.valid())
         return false;
     auto now = capture(me);
-    std::vector<Item> w;
+    std::vector<Item> w, gone, back;
     for (const auto& i : now)
         if (i.h != a.kit && !(without && i.h == without) && !(on && a.place && wd_slot(i.h) == a.place))
             w.push_back(i);
-    if (on)
-        w.push_back(Item{a.kit, a.v});
+        else if (on)
+            gone.push_back(i);
     if (!on && w.size() == now.size())
         return false;  // not worn
+    if (on)
+        w.push_back(Item{a.kit, a.v});
+    else
+        back = under_back(a, g_who_played, w);
+    w.insert(w.end(), back.begin(), back.end());
     const bool soft = g_dress_soft;
     g_dress_soft = true;
-    const bool ok = dress(me, w, on ? "additem: wear" : "additem: off");
+    bool ok = dress(me, w, on ? "additem: wear" : "additem: off");
+    if (!ok && !back.empty()) {  // the game does not take them now: off without them, as before
+        logf("additem: the game did not take what '%s' had replaced - it comes off without that", a.label.c_str());
+        w.resize(w.size() - back.size()), back.clear();
+        ok = dress(me, w, "additem: off");
+    }
     g_dress_soft = soft;
+    if (on && ok)
+        under_note(a, g_who_played, gone);
+    for (const auto& i : back)
+        logf("additem: '%s' comes off, %08x goes back on in its place", a.label.c_str(), i.h);
     return ok;
 }
 void remove(const std::string& arg)
@@ -1319,6 +1477,7 @@ void status()
 
 void ai_tick()
 {
+    ai::ahead::tick();
     ai::tick();
     vw_tick();  // vise_wardrobe.inc
 }

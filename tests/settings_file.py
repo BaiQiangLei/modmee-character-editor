@@ -71,6 +71,9 @@ bool MoveFileExW(const char* a,const char* b,int){
 }
 void logf(const char*,...){}
 const char* DEFAULT_INI="enabled=0\n";
+struct{bool ini_once=false;}g_cfg;  // every setting written at once: tests/settings_beside.py runs the other way
+void ini_beside(){}
+bool ini_waits(size_t,char*,size_t);
 """ + cut("std::string trim(std::string s)", "// editor_key=") + r"""
 std::string text;  // what the mod read last
 int reads=0;

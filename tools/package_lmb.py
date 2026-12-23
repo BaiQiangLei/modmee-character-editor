@@ -53,7 +53,7 @@ def package(build, output, vise=None):
         for name, data in payload.items():
             archive.writestr("bin/vise/" + name, data)
         for name in ("EDITOR-GUIDE.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md", "README.md", "REBUILD.md", "LICENSE", "NOTICE.md",
-                     "NOTICE-Z-ROX.md", "NOTICE-worldsmith.md", "NOTICE-wardrobe.md", "NOTICE-vicecitystudio.md", "NOTICE-vicepeds.md", "GARMENT-STUDIO.md"):
+                     "NOTICE-Z-ROX.md", "NOTICE-worldsmith.md", "NOTICE-wardrobe.md", "NOTICE-vicecitystudio.md", "NOTICE-vicepeds.md", "NOTICE-villain-wear.md", "GARMENT-STUDIO.md"):
             archive.write(ROOT / name, "Modmee-docs/" + name)
         archive.write(ROOT / "NOTICE-furrvi-viceped.md", "Modmee-docs/NOTICE-furrvi-viceped.md")
         archive.writestr("Modmee-docs/SHA256SUMS.txt", "".join(

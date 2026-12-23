@@ -104,7 +104,6 @@ struct StHook {
     uint8_t tramp_code[0x40];
 };
 constexpr size_t ST_PATCH_LEN = 19;  // 8 pushes + sub rsp: whole instructions, nothing position-dependent
-constexpr size_t ST_FRONT_LEN = 5;   // over VISE's jump
 StHook* g_hook = nullptr;
 
 void st_emit(uint8_t*& p, std::initializer_list<uint8_t> b)
@@ -151,56 +150,221 @@ void st_hook_build(StHook* h, uintptr_t target, size_t patch = ST_PATCH_LEN, uin
     h->rf.EndAddress = static_cast<DWORD>(reinterpret_cast<uintptr_t>(p) - base);
     h->rf.UnwindData = static_cast<DWORD>(reinterpret_cast<uintptr_t>(h->unwind) - base);
 }
+// One place in the game's code to be written: what goes there, and (check) what must still stand there.
+// Asked for with a ..._plan function, written by st_patch_all, and booked with the ..._done function beside it.
+struct StWrite {
+    uintptr_t target = 0;
+    uint8_t bytes[24] = {}, was[24] = {};
+    size_t n = 0, guard = 0;  // n = 0: nothing to do; no thread may be inside the first `guard` bytes
+    bool check = false;       // only while `was` is still there
+    int result = -2;          // threads held for the write, or: -1 no thread list, -2 a thread was inside, -3 not writable, -4 changed
+    bool again = false;       // entry.inc: a jump of ours that another mod had taken out
+    char beside[120] = "";    // for the log: in front of whose jump it goes
+};
+// The usual write: a jump of 14 bytes to a stub anywhere, the rest of the n bytes filled up with nothing-doing ones.
+void st_write_jump(StWrite& w, uintptr_t target, const void* stub, size_t n, size_t guard)
+{
+    memset(w.bytes, 0x90, sizeof w.bytes);
+    const uint8_t jump[6] = {0xFF, 0x25, 0, 0, 0, 0};
+    const uint64_t to = reinterpret_cast<uint64_t>(stub);
+    memcpy(w.bytes, jump, sizeof jump);
+    memcpy(w.bytes + sizeof jump, &to, sizeof to);
+    w.target = target, w.n = n, w.guard = guard, w.check = false;
+}
+const char* st_write_why(int r, const char* inside)  // for the log
+{
+    return r == -1 ? "could not list the threads" : r == -2 ? inside : r == -4 ? "the routine changed at that moment" : "could not make the code writable";
+}
+// The place as entry.inc planned it.
+void st_write_entry(StWrite& w, const EntryWrite& e)
+{
+    w = {};
+    w.target = e.target, w.n = w.guard = e.n, w.check = true, w.again = e.again;
+    memcpy(w.bytes, e.bytes, sizeof w.bytes);
+    memcpy(w.was, e.was, sizeof w.was);
+    memcpy(w.beside, e.beside, sizeof w.beside);
+}
+// Books it: the stub HK is in its place from now on. "" or why not.
+template <class Hook>
+std::string st_write_booked(const StWrite& w, Hook* hk)
+{
+    if (w.result < 0)
+        return st_write_why(w.result, "a thread stayed inside the routine's first bytes");
+    hk->installed = 1;
+    if (w.again)
+        ++g_entry_again[w.target];
+    return "";
+}
 // Writes n bytes over code while every other thread is held, and only if none of them is inside
 // the first `guard` bytes. Nothing in the held part allocates or takes a lock.
 // `was`: only while these n bytes are still there.
-int st_patch_code(uintptr_t target, const uint8_t* bytes, size_t n, size_t guard, const uint8_t* was = nullptr)
+//
+// 0.42.3: several places go in with one hold. Holding the game costs 35 to 65 ms (195 to 210 threads, five runs of
+// 23 December), and opening F5 held it twice in one picture, the first standing lift three times.
+// The threads are asked for one by one from our own process: the older way (hooks_together=0) takes a picture of every thread of
+// every program on the PC and walks through all of it.
+double st_ms()
 {
-    std::vector<HANDLE> th;
-    th.reserve(1024);
+    LARGE_INTEGER c, f;
+    QueryPerformanceCounter(&c), QueryPerformanceFrequency(&f);
+    return c.QuadPart * 1000.0 / f.QuadPart;
+}
+constexpr size_t ST_THREADS_MAX = 1024;
+bool st_threads_own(std::vector<HANDLE>& th)
+{
+    using Next = LONG(NTAPI*)(HANDLE, HANDLE, ACCESS_MASK, ULONG, ULONG, HANDLE*);
+    static const auto next = reinterpret_cast<Next>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtGetNextThread")));
+    if (!next)
+        return false;
+    constexpr LONG NO_MORE = static_cast<LONG>(0x8000001A);
+    const DWORD me = GetCurrentThreadId();
+    HANDLE last = nullptr, mine = nullptr;
+    LONG r = 0;
+    while (th.size() < ST_THREADS_MAX) {
+        HANDLE h = nullptr;
+        r = next(GetCurrentProcess(), last, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, 0, 0, &h);
+        if (r < 0 || !h)
+            break;
+        last = h;
+        const DWORD id = GetThreadId(h);
+        if (id && id != me)
+            th.push_back(h);
+        else if (id == me && !mine)
+            mine = h;  // never held; the handle is only needed to ask for the next one
+        else {
+            r = -1;  // a thread without a number, or ours twice: not to be trusted
+            th.push_back(h);
+            break;
+        }
+    }
+    if (mine)
+        CloseHandle(mine);
+    if (r == NO_MORE && mine && !th.empty())
+        return true;
+    for (HANDLE h : th)
+        CloseHandle(h);
+    th.clear();
+    return false;
+}
+bool st_threads_all(std::vector<HANDLE>& th)  // as up to 0.42.2
+{
     const DWORD pid = GetCurrentProcessId(), me = GetCurrentThreadId();
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snap == INVALID_HANDLE_VALUE)
-        return -1;
+        return false;
     THREADENTRY32 te{};
     te.dwSize = sizeof te;
     if (Thread32First(snap, &te))
         do {
-            if (te.th32OwnerProcessID == pid && te.th32ThreadID != me && th.size() < 1024)
+            if (te.th32OwnerProcessID == pid && te.th32ThreadID != me && th.size() < ST_THREADS_MAX)
                 if (HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID))
                     th.push_back(h);
         } while (Thread32Next(snap, &te));
     CloseHandle(snap);
+    return true;
+}
+// One hold for every place that still waits (result -2).
+void st_patch_hold(StWrite* w, size_t count)
+{
+    const double t0 = st_ms();
+    std::vector<HANDLE> th;
+    th.reserve(ST_THREADS_MAX);
+    const bool own = g_cfg.hooks_together && st_threads_own(th);
+    if (!own && !st_threads_all(th)) {
+        for (size_t k = 0; k < count; ++k)
+            if (w[k].result == -2)
+                w[k].result = -1;
+        return;
+    }
     std::vector<char> held(th.size(), 0);
-    int result = 0;
+    struct LetGo {  // on every way out, an error's too: a thread that stays held is a game that stands still for good
+        std::vector<HANDLE>& th;
+        std::vector<char>& held;
+        void resume()
+        {
+            for (size_t i = 0; i < th.size(); ++i)
+                if (held[i])
+                    held[i] = 0, ResumeThread(th[i]);
+        }
+        ~LetGo()
+        {
+            resume();
+            for (HANDLE h : th)
+                CloseHandle(h);
+        }
+    } let_go{th, held};
+    size_t written = 0;
+    const double t1 = st_ms();
     for (size_t i = 0; i < th.size(); ++i)
         held[i] = SuspendThread(th[i]) != static_cast<DWORD>(-1);
-    for (size_t i = 0; i < th.size() && result == 0; ++i) {
+    for (size_t k = 0; k < count; ++k)
+        if (w[k].result == -2)
+            w[k].result = 0;
+    for (size_t i = 0; i < th.size(); ++i) {
         if (!held[i])
             continue;
         CONTEXT c;
         c.ContextFlags = CONTEXT_CONTROL;
-        if (GetThreadContext(th[i], &c) && c.Rip >= target && c.Rip < target + guard)
-            result = -2;  // a thread is inside those bytes right now: try again later
+        if (!GetThreadContext(th[i], &c))
+            continue;
+        for (size_t k = 0; k < count; ++k)
+            if (w[k].result == 0 && w[k].n && c.Rip >= w[k].target && c.Rip < w[k].target + w[k].guard)
+                w[k].result = -2;  // a thread is inside those bytes right now: try again later
     }
-    if (result == 0 && was && memcmp(reinterpret_cast<const void*>(target), was, n) != 0)
-        result = -4;
-    if (result == 0) {
+    for (size_t k = 0; k < count; ++k) {
+        StWrite& p = w[k];
+        if (p.result != 0 || !p.n)
+            continue;
+        if (p.check && memcmp(reinterpret_cast<const void*>(p.target), p.was, p.n) != 0) {
+            p.result = -4;
+            continue;
+        }
         DWORD old = 0;
-        if (VirtualProtect(reinterpret_cast<void*>(target), n, PAGE_EXECUTE_READWRITE, &old)) {
-            memcpy(reinterpret_cast<void*>(target), bytes, n);
-            VirtualProtect(reinterpret_cast<void*>(target), n, old, &old);
-            FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(target), n);
-            result = 1;
+        if (VirtualProtect(reinterpret_cast<void*>(p.target), p.n, PAGE_EXECUTE_READWRITE, &old)) {
+            memcpy(reinterpret_cast<void*>(p.target), p.bytes, p.n);
+            VirtualProtect(reinterpret_cast<void*>(p.target), p.n, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(p.target), p.n);
+            p.result = std::max(1, static_cast<int>(th.size()));
+            ++written;
         } else
-            result = -3;
+            p.result = -3;
     }
-    for (size_t i = 0; i < th.size(); ++i)
-        if (held[i])
-            ResumeThread(th[i]);
-    for (HANDLE h : th)
-        CloseHandle(h);
-    return result == 1 ? static_cast<int>(th.size()) : result;
+    let_go.resume();  // before the log: a held thread may own its lock
+    const double t2 = st_ms();
+    logf("hooks: %zu of %zu places written with one hold of %zu threads: %.1f ms held, %.1f ms to list them (%s)", written, count, th.size(), t2 - t1, t1 - t0,
+         own ? "our own" : "the PC's");
+}
+// Writes them all; a place a thread stands in is tried again, up to `tries` holds.
+void st_patch_all(StWrite* w, size_t count, int tries = 20)
+{
+    const auto open = [&] {
+        for (size_t k = 0; k < count; ++k)
+            if (w[k].n && w[k].result == -2)
+                return true;
+        return false;
+    };
+    for (size_t k = 0; k < count; ++k)
+        w[k].result = w[k].n ? -2 : 0;
+    if (g_cfg.hooks_together) {
+        for (int i = 0; i < tries && open(); ++i)
+            st_patch_hold(w, count);
+        return;
+    }
+    for (size_t k = 0; k < count; ++k)  // as up to 0.42.2: each place by itself
+        for (int i = 0; i < tries && w[k].n && w[k].result == -2; ++i)
+            st_patch_hold(w + k, 1);
+}
+int st_patch_code(uintptr_t target, const uint8_t* bytes, size_t n, size_t guard, const uint8_t* was = nullptr)
+{
+    StWrite w;
+    if (!n || n > sizeof w.bytes)
+        return -3;
+    w.target = target, w.n = n, w.guard = guard, w.check = was != nullptr;
+    memcpy(w.bytes, bytes, n);
+    if (was)
+        memcpy(w.was, was, n);
+    st_patch_hold(&w, 1);
+    return w.result;
 }
 // Earlier cores registered the same pose interface under a different name.
 // Only reconnect to our own installation after the previous core has detached.
@@ -215,10 +379,12 @@ StHook* st_hook_registered(const char* key, uint64_t magic)
     StHook probe{};
     if (end != v + n || a < 0x10000 || !readable(a, sizeof probe) || !safe_read(a, &probe, sizeof probe) ||
         probe.magic != magic || probe.target != g_base + S_SKEL_POSE.rva || probe.cb ||
-        probe.tramp != a + offsetof(StHook, tramp_code) || S_SKEL_POSE.bytes.size() != ST_PATCH_LEN || !site_ok(S_SKEL_UPDATE))
+        S_SKEL_POSE.bytes.size() != ST_PATCH_LEN || !site_ok(S_SKEL_UPDATE))
         return nullptr;
-    const size_t same = probe.saved[0] == 0xE9 ? ST_FRONT_LEN : 0;  // built over VISE's jump
-    if (memcmp(probe.saved + same, S_SKEL_POSE.bytes.data() + same, ST_PATCH_LEN - same) != 0)
+    if (g_cfg.hook_chain)
+        return entry_sound(probe, a, S_SKEL_POSE) ? reinterpret_cast<StHook*>(a) : nullptr;
+    const size_t same = probe.saved[0] == 0xE9 ? 5 : 0;  // built over VISE's jump
+    if (probe.tramp != a + offsetof(StHook, tramp_code) || memcmp(probe.saved + same, S_SKEL_POSE.bytes.data() + same, ST_PATCH_LEN - same) != 0)
         return nullptr;
     return reinterpret_cast<StHook*>(a);
 }
@@ -248,7 +414,8 @@ void* st_page_near(uintptr_t target)
     }
     return nullptr;
 }
-// Puts the stub in place (once per game run). Returns "" or the reason it did not.
+// Puts the stub in place (once per game run). Returns "" or the reason it did not. In two steps, so that other places can go in with
+// the same hold: st_hook_plan says what to write (w.n = 0: it is in place), st_hook_done books the result.
 //
 // VISE (since 0.8.0) puts a jump of its own in front of the same routine as soon as another mod poses somebody through it.
 // Up to 0.41.2 the face sliders, the body height, the bounce and the clothes fit were then off for the whole session (three logs of two
@@ -256,73 +423,46 @@ void* st_page_near(uintptr_t target)
 // goes on inside the routine, at its seventh byte: only the five of the jump may be written.
 // VISE takes its jump out only while its own bytes are there, and its code stays loaded until the game ends (core 0.9.5).
 // GUESS, not tried in the game: pose_front=0 gives 0.41.2.
+// 0.42.3: any mod's jump of a known form is taken that way (entry.inc), and a jump that was taken out is put in again.
+std::string g_pose_why;  // why it is not in place ("": it is, or nobody needed it yet); creator.inc says so in F5
+std::string st_hook_plan(StWrite& w)
+{
+    g_pose_why.clear();
+    if (g_hook && g_hook->installed && !g_cfg.hook_chain)
+        return "";
+    if (!g_hook) {
+        g_hook = st_hook_find();
+        if (g_hook && g_hook->installed)
+            logf("pose hook: from an earlier core build found at %p - using it", static_cast<void*>(g_hook));
+    }
+    if (g_hook && g_hook->installed && !g_cfg.hook_chain)
+        return "";
+    if (!(g_hook && g_hook->installed) && !site_ok(S_SKEL_UPDATE))
+        return g_pose_why = "the pose routine is not what this build expects";
+    EntryWrite e;
+    g_pose_why = entry_plan(e, g_hook, S_SKEL_POSE, "MODMEE_POSE_HOOK", "pose routine", !g_cfg.pose_front ? 0 : g_cfg.hook_chain ? ENTRY_ANY : ENTRY_VISE,
+                            [](StHook* h) { st_hook_build(h, g_base + S_SKEL_POSE.rva); });
+    if (g_pose_why.empty())
+        st_write_entry(w, e);
+    return g_pose_why;
+}
+std::string st_hook_done(const StWrite& w)
+{
+    g_pose_why = st_write_booked(w, g_hook);
+    if (g_pose_why.empty())
+        logf("pose hook: in place at %p (stub %p, %d threads held for the write)%s", reinterpret_cast<void*>(w.target), static_cast<void*>(g_hook->stub), w.result, w.beside);
+    return g_pose_why;
+}
 std::string st_hook_install()
 {
-    if (g_hook && g_hook->installed)
-        return "";
-    if (!g_hook)
-        g_hook = st_hook_find();
-    if (g_hook && g_hook->installed) {
-        logf("pose hook: from an earlier core build found at %p - using it", static_cast<void*>(g_hook));
-        return "";
-    }
-    const uintptr_t target = g_base + S_SKEL_POSE.rva;
-    uintptr_t front = 0;  // where VISE's jump leads, if it is there
-    uint8_t now[ST_PATCH_LEN] = {};
-    if (!site_ok(S_SKEL_UPDATE) || (!site_ok(S_SKEL_POSE) && !(g_cfg.pose_front && site_fronted(S_SKEL_POSE, &front))) || !safe_read(target, now, sizeof now))
-        return "the pose routine is not what this build expects";
-    if (g_hook && memcmp(g_hook->saved, now, sizeof now) != 0)
-        g_hook = nullptr;  // built before VISE's jump came and never put in place
-    if (!g_hook) {
-        auto* h = static_cast<StHook*>(front ? st_page_near(target)
-                                             : VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        if (!h)
-            return "no memory for the stub";
-        st_hook_build(h, target);
-        if (front) {
-            uint8_t* t = h->tramp_code;
-            st_emit(t, {0xFF, 0x25, 0, 0, 0, 0});
-            const uint64_t to = front;
-            memcpy(t, &to, 8);
-        }
-        FlushInstructionCache(GetCurrentProcess(), h, 0x1000);
-        if (!RtlAddFunctionTable(&h->rf, 1, reinterpret_cast<DWORD64>(h)))
-            logf("pose hook: could not register the stub's unwind data (continuing)");
-        char v[40];
-        snprintf(v, sizeof v, "%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
-        SetEnvironmentVariableA("MODMEE_POSE_HOOK", v);
-        g_hook = h;
-    }
-    uint8_t jmp[ST_PATCH_LEN];
-    size_t len = sizeof jmp;
-    memset(jmp, 0x90, sizeof jmp);
-    const uint64_t to = reinterpret_cast<uint64_t>(g_hook->stub);
-    if (front) {
-        const int64_t distance = static_cast<int64_t>(to - (target + ST_FRONT_LEN));
-        const auto near_by = static_cast<int32_t>(distance);
-        if (near_by != distance)
-            return "the stub is out of reach";
-        len = ST_FRONT_LEN;
-        jmp[0] = 0xE9;
-        memcpy(jmp + 1, &near_by, 4);
-    } else {
-        jmp[0] = 0xFF;
-        jmp[1] = 0x25;
-        jmp[2] = jmp[3] = jmp[4] = jmp[5] = 0;
-        memcpy(jmp + 6, &to, 8);
-    }
-    int r = -2;
-    for (int tries = 0; tries < 20 && r == -2; ++tries)
-        r = st_patch_code(target, jmp, len, len, now);
-    if (r < 0)
-        return r == -1 ? "could not list the threads" : r == -2 ? "a thread stayed inside the routine's first bytes"
-               : r == -4 ? "the routine changed at that moment" : "could not make the code writable";
-    g_hook->installed = 1;
-    logf("pose hook: in place at %p (stub %p, %d threads held for the write)%s", reinterpret_cast<void*>(target), static_cast<void*>(g_hook->stub), r,
-         front ? ", in front of VISE's own, which another mod uses" : "");
-    return "";
+    StWrite w;
+    const std::string why = st_hook_plan(w);
+    if (!why.empty() || !w.n)
+        return why;
+    for (int tries = 0; tries < 20 && w.result == -2; ++tries)
+        w.result = st_patch_code(w.target, w.bytes, w.n, w.guard, w.was);
+    return st_hook_done(w);
 }
-
 
 void st_hook_attach();
 #include "editor_pose.inc"
@@ -331,6 +471,7 @@ namespace model_pose {void afterFit(uintptr_t);}
 #endif
 void fs_pose(uintptr_t skel);
 void fs_fault();
+extern bool g_fs_dirty;
 void jg_pose(uintptr_t skel);
 extern std::atomic<uint32_t> g_jg_faults;
 void jg_fault();
@@ -339,7 +480,7 @@ void cf_fault();
 void hl_pose(uintptr_t skel);
 void hl_fault();
 namespace rig { void pose(uintptr_t); void stop(); }
-void st_pose_cb(uintptr_t skel)
+void st_pose_together(uintptr_t skel)
 {
     __try {
         editor_pose::pose(skel);
@@ -358,6 +499,140 @@ void st_pose_cb(uintptr_t skel)
         fs_fault();
         jg_fault();
         cf_fault();
+    }
+}
+// Everything Modmee does to a body's bones runs inside the game's own pose routine, on the game's threads, hundreds of times a
+// frame. Up to 0.42.2 one fault in any part of it switched all of them off (st_pose_together): the height, the bounce and the
+// clothes fit bind again within a second, the face sliders only with the next change or the next body, so the face went back to
+// the game's own. With fault_guard=1 only the part it happened in is out, until the tick has looked at it (pose_parts_tick); it
+// comes back at once, after a rest, or, when it keeps failing, not before the game is started again (core/steady.hpp Part).
+enum PosePart { PP_HOLD, PP_LIFT, PP_FACE, PP_BOUNCE, PP_FIT, PP_MODEL, PP_RIG, PP_PASS_N, PP_COPY = PP_PASS_N, PP_COPY_CLOTH, PP_JOB, PP_JOB_CLOTH, PP_N };
+struct PoseStop {
+    steady::Part part;          // the tick's
+    std::atomic<bool> off{false}, told{false};
+    std::atomic<uint32_t> faults{0};
+    fault::Report report;       // written by the thread that set `off`, read by the tick once `told` is set
+    bool seen = false;          // the tick's: it has read the report, and decides when the part goes on
+};
+PoseStop g_pose_stops[PP_N] = {{{"held pose"}}, {{"standing height"}}, {{"face sliders"}}, {{"bounce"}}, {{"clothes fit"}}, {{"imported model"}}, {{"body points"}},
+                               {{"hair and lashes (copy)"}}, {{"imported model's cloth (copy)"}}, {{"hair and lashes (pose)"}}, {{"imported model's cloth (pose)"}}};
+std::atomic<bool> g_pose_apart{true};  // modmee.ini fault_guard, for the game's threads
+void pose_stop(int p)                  // what it holds of the skeleton may be gone: it binds again
+{
+    switch (p) {
+    case PP_HOLD: editor_pose::stop(); break;
+    case PP_LIFT:
+    case PP_COPY:
+    case PP_JOB: hl_fault(); break;
+    case PP_FACE: fs_fault(); break;
+    case PP_BOUNCE: jg_fault(); break;
+    case PP_FIT: cf_fault(); break;
+    case PP_RIG: rig::stop(); break;
+    default: break;  // an imported model looks everything up anew at each pose
+    }
+}
+// On one of the game's threads: nothing here allocates, logs or waits.
+void pose_fault(int p, const fault::Report& r)
+{
+    PoseStop& s = g_pose_stops[p];
+    s.faults.fetch_add(1, std::memory_order_relaxed);
+    if (!s.off.exchange(true)) {
+        s.report = r;
+        s.told.store(true, std::memory_order_release);
+    }
+    pose_stop(p);
+}
+// The pass from PART on; PART always says which one is at work.
+void pose_pass(uintptr_t skel, volatile int& part)
+{
+    const auto on = [&part](int p) {
+        part = p;
+        return !g_pose_stops[p].off.load(std::memory_order_relaxed);
+    };
+    switch (part) {
+    case PP_HOLD:
+        if (on(PP_HOLD))
+            editor_pose::pose(skel);
+        [[fallthrough]];
+    case PP_LIFT:
+        if (on(PP_LIFT))
+            hl_pose(skel);
+        [[fallthrough]];
+    case PP_FACE:
+        if (on(PP_FACE))
+            fs_pose(skel);
+        [[fallthrough]];
+    case PP_BOUNCE:
+        if (on(PP_BOUNCE))
+            jg_pose(skel);
+        [[fallthrough]];
+    case PP_FIT:
+        if (on(PP_FIT))
+            cf_pose(skel);
+        [[fallthrough]];
+    case PP_MODEL:
+#ifndef MODMEE_CHARACTER
+        if (on(PP_MODEL))
+            model_pose::afterFit(skel);
+#endif
+        [[fallthrough]];
+    case PP_RIG:
+        if (on(PP_RIG))
+            rig::pose(skel);
+        break;
+    default: break;
+    }
+}
+void st_pose_cb(uintptr_t skel)
+{
+    if (!g_pose_apart.load(std::memory_order_relaxed)) {
+        st_pose_together(skel);
+        return;
+    }
+    for (volatile int part = PP_HOLD; part < PP_PASS_N; part = part + 1) {
+        fault::Report r;
+        __try {
+            pose_pass(skel, part);
+            return;
+        } __except (fault::note_any(GetExceptionInformation(), &r)) {
+            pose_fault(part, r);
+        }
+    }
+}
+// One part that has a routine of the game to itself (jiggle.inc: the two jobs).
+void pose_one(int p, void (*f)(uintptr_t), uintptr_t with)
+{
+    if (g_pose_stops[p].off.load(std::memory_order_relaxed))
+        return;
+    fault::Report r;
+    __try {
+        f(with);
+    } __except (fault::note_any(GetExceptionInformation(), &r)) {
+        pose_fault(p, r);
+    }
+}
+// The tick's side: the words for the log, and when a part goes on.
+void pose_parts_tick()
+{
+    g_pose_apart.store(g_cfg.fault_guard);
+    const uint64_t now = GetTickCount64();
+    for (int p = 0; p < PP_N; ++p) {
+        PoseStop& s = g_pose_stops[p];
+        if (s.told.exchange(false, std::memory_order_acquire)) {
+            SteadyNote note;
+            steady_words(s.report, note);
+            const auto next = s.part.fault(now);
+            steady_say(s.part, next, note);
+            if (next == steady::Part::Stops)
+                g_cc_later_note = std::string("A part of Modmee (") + s.part.name + ") kept failing and is off until the game is started again. modmee.log says more.";
+            s.seen = true;
+        }
+        if (s.seen && s.part.ready(now)) {
+            s.seen = false;
+            if (p == PP_FACE)
+                g_fs_dirty = true;  // the others bind again by themselves within a second
+            s.off.store(false);
+        }
     }
 }
 void st_hook_attach()

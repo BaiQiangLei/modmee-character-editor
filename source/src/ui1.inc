@@ -46,9 +46,15 @@ struct SuLoad {
     double t0 = 0, ready_at = 0;
     std::string who, how;
 } g_sul;
-// fills the view's loading fields (cc_publish); the steps only go forward while one character loads
-void su_load_fill(CcView& v)
+// the curtain's own steps, by its own clock (cc_publish; with rows_once the ticks that leave the rows alone too). They only
+// go forward while one character loads. Twice in one tick is the same as once
+void su_load_tick()
 {
+    // F5CLEAN GUESS S1. 16:26:03.240 ready vs 05.235 first calm body. Only extend a curtain
+    // already up on entry/remake. Never re-arm it on slider or wardrobe changes. If the body
+    // never settles, after 3 s go back to the usual 350 ms wardrobe check and its existing cap.
+    if (g_cfg.f5_reveal && g_sul.on && g_subj.on && !g_subj.cross && g_now - g_sul.t0 < 3.0 && !subj_body_ready())
+        g_sul.ready_at = 0;
     SuLoad& L = g_sul;
     const int st = su_load_step();
     if (!g_cc.open || st == 0) {
@@ -94,9 +100,19 @@ void su_load_fill(CcView& v)
         L = SuLoad{};
         return;
     }
+}
+// fills the view's loading fields (cc_publish)
+void su_load_fill(CcView& v)
+{
+    su_load_tick();
+    const SuLoad& L = g_sul;
+    if (!L.on)
+        return;
     v.load = L.step;
     v.load_slot = L.slot;
     v.load_ms = static_cast<int>((g_now - L.t0) * 1000.0);
+    if (g_cfg.rows_once)  // half seconds will do (the panel only asks whether it is long): the exact time made every tick a new menu to paint
+        v.load_ms -= v.load_ms % 500;
     v.load_who = L.who;
     v.load_how = L.how;
 }
@@ -541,7 +557,7 @@ void su_wd_section(CcView& v, int k, const std::vector<uint16_t>& rows, const st
     struct Ent {
         int arg;
         uint32_t key, place;
-        std::string base, chip;
+        std::string_view base, chip;  // (texts of the catalog, or wd_label's: they stay)
         bool on;
     };
     std::vector<Ent> es;
@@ -632,12 +648,12 @@ void su_wd_section(CcView& v, int k, const std::vector<uint16_t>& rows, const st
         }
         for (size_t q = a; q <= b; ++q) {
             const Ent& e = es[q];
-            cc_row(v, 6, e.base, A_WD_PIECE, e.arg, e.on ? (tat ? "selected" : "on now") : "", e.on);
+            cc_row(v, 6, std::string(e.base), A_WD_PIECE, e.arg, e.on ? (tat ? "selected" : "on now") : "", e.on);
             CcRow& r = v.rows.back();
             r.pic = q == a ? (col == 0 ? 50 : 52) : 51;
             r.gx = q == a ? col : -1;
             r.key = e.key, r.wk = k;
-            r.var = !e.chip.empty() ? e.chip : b > a ? "Style " + std::to_string(q - a + 1) : std::string();
+            r.var = !e.chip.empty() ? std::string(e.chip) : b > a ? "Style " + std::to_string(q - a + 1) : std::string();
             r.sub = tat && e.on && !contains(g_wd_seen,e.key) ? "Not confirmed" : replaces(e.key, e.on);
         }
         col = (col + 1) % SU_GRID_COLS;

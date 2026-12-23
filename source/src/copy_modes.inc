@@ -250,22 +250,28 @@ std::string cpy_take_text(int mode, int i, int& budget)
     const auto& hs = cc_people_hashes();
     const uint64_t m = static_cast<size_t>(i) < hs.size() ? hs[i] : 0;
     const int body = wd_body_sex();
-    const int sex = m ? wd_sex_of_model(m) : 0;
+    const CcPerson& who = cc_person(i);  // (their sex by their place in the list: it was searched by model, all 2,200 for every row)
+    const int sex = m ? who.sex : 0;
     const bool other = sex && body && sex != body;
-    const std::string tags = cc_person_tags(i);
+    const std::string& tags = who.words;
+    auto with = [&](std::string s) {
+        if (!tags.empty())
+            s.reserve(s.size() + 3 + tags.size()), s += " - ", s += tags;
+        return s;
+    };
     switch (mode) {
     case CPY_ALL:
-        return "head, body, hair + their clothes" + (tags.empty() ? std::string() : " - " + tags);
+        return with("head, body, hair + their clothes");
     case CPY_BODY:
         if (other && !g_cfg.copy_any_sex)
             return std::string(sex == 2 ? "a man's" : "a woman's") + " body - other sex: not offered";
-        return "body and body skin" + (tags.empty() ? std::string() : " - " + tags);
+        return with("body and body skin");
     case CPY_HEAD:
         if (!body || !sex || other)
             return std::string(sex == 2 ? "a man's" : "a woman's") + " head - other sex: not offered";
-        return "head and face" + (tags.empty() ? std::string() : " - " + tags);
+        return with("head and face");
     case CPY_WALK:  // walkstyle: any adult's walk (no sex rule: a walk fits any body)
-        return walk_take_text(m) + (tags.empty() ? std::string() : " - " + tags);
+        return with(walk_take_text(m));
     default:
         break;
     }

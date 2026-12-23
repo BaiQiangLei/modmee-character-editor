@@ -428,6 +428,7 @@ void bs_story_normal(const char* why, bool col = true)
         bs_col(B.story, true);
     ent_call(nat::FREEZE_ENTITY_POSITION, B.story, 0);
     bs_hurt_put(B.story, B.could_hurt < 0 ? 1 : B.could_hurt);
+    g_hurt_back = {B.story, B.could_hurt < 0 ? 1 : B.could_hurt, g_now};  // for the editor that opens right after (cc_guard)
     const int now = bs_hurt_get(B.story);
     if (now != (B.could_hurt < 0 ? 1 : B.could_hurt))
         logf("body: %s can be hurt=%d after the swap, %d before - NOT as before", bs_name(B.who), now, B.could_hurt);

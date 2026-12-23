@@ -613,6 +613,12 @@ std::vector<Item> wd_head_guard(const std::vector<Item>& cur)
     if (s.has_lucia == s.has_jason)
         return cur;
     const bool lucia = s.has_lucia;
+    // GUESS (0.42.3, #137): the teeth and the like in a look can stand in the other lead's own list too: Valentina's are
+    // Lucia's. On Jason that made his list "one of Lucia's", the look's head "left over", and Lucia's head and eyes went in
+    // for it: a body the checks refuse, so the look never came on or came off again. A list that shows only the other lead's
+    // pieces is a look on this one: its head is the look's. (The set is the edited character's, as in wd_on_main.)
+    if (g_cfg.look_head && lucia != ((g_cc_who ? g_cc_who : PERSCHAR_LUCIA) == PERSCHAR_LUCIA))
+        return cur;
     const uint32_t own_head = lucia ? 0x144e6ee3u : 0x1ffa54dcu, own_face = lucia ? 0x9b098d4eu : 0x90355d25u;
     // test25 live: the F5 copy kept Ali's head after "Lucia's own head" (the set compares kinds only, so it looked
     // satisfied). A head that is not the story head, with no face copied now (wd_merge calls this only then), no whole look
@@ -2559,6 +2565,15 @@ struct WdCloseWhenFitted {
     double until=0;
     bool take(bool close) {
         const auto& f=g_wd_fitting;
+        // (0.42.3, f5_close_sure) The game left the layer off and the outfit before it is back (wd_check_fitting): nothing is
+        // waited for any more. The close was forgotten with that, and F5 stayed open until it was asked for again.
+        if(actor && g_cfg.f5_close_sure && g_cc.open && g_subj.on && g_subj.ptr==actor && g_cc_who==who &&
+           g_load_over_gen==load && g_wd_gen==gen+1 && g_wd_cancel_gen==g_wd_gen && !g_pe.on && !g_cc.cmp && !su_tryon_on()) {
+            *this={};
+            logf("creator: the close that waited for a layer goes on - the game left it off, the outfit before it is back");
+            g_cc_later_note=g_cc_note;
+            return true;
+        }
         if(actor && (!g_cc.open || !g_subj.on || g_subj.ptr!=actor || g_cc_who!=who ||
                      g_load_over_gen!=load || g_wd_gen!=gen || g_pe.on || g_cc.cmp || su_tryon_on()))
             *this={};
@@ -2573,6 +2588,7 @@ struct WdCloseWhenFitted {
                (f.before.set.has(kind) && f.before.set.kinds.at(kind)==row))continue;
             if(!exists(g_subj.h) || !f.missing(capture(g_subj.h)))break;
             *this={f.actor,f.who,f.gen,f.load,std::max(g_now+3.0,g_wd_outer.until)};
+            logf("creator: close asked - waits at most %.1f s for the clothes just picked (close again to skip the wait)",until-g_now);
             g_cc_note="Checking layers before applying. Close again to skip the wait.";
             return false;
         }

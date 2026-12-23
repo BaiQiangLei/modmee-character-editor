@@ -28,6 +28,7 @@ bool g_pool_ok=false;
 std::string said;
 bool in_load(){return false;}
 void choice_tick(){++choices;}
+#define STEADY_VITAL(name,...) do{__VA_ARGS__}while(0)   // steady.inc: a part of its own (tests/steady_tick.py)
 void cc_local_report(){++reports;}
 void hh_clear_targets(){++clears;}
 template<class... A> void logf(const char* f,A... a){char b[900];snprintf(b,sizeof b,f,a...);said+=b;said+="\n";}

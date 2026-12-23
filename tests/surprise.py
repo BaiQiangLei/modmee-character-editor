@@ -133,6 +133,9 @@ const PTag* cc_tag(const std::string&){return nullptr;}
 int cc_sex(const std::string&,const PTag*){return 1;}  // (all on the list of the Show filter Lucia's set starts on)
 std::string cc_person_tags(int){return "woman";}
 std::string cc_lower(std::string s){for(auto& ch:s)ch=char(std::tolower((unsigned char)ch));return s;}
+struct CcPerson { std::string words; const PTag* tag; int sex; };
+CcPerson cc_person(int i){const PTag* t=cc_tag(g_people[i].first);return {cc_person_tags(i),t,cc_sex(g_people[i].first,t)};}
+std::string cc_person_find(int i){return cc_lower(g_people[i].second+" "+cc_person_tags(i)+" "+g_people[i].first);}
 void people_load(){}
 bool not_offered(uint64_t){return false;}
 bool g_npc_browse=false;

@@ -495,44 +495,25 @@ std::string sk_install_skin_site(SkHook*& activeHook,const Site& site,const char
     if (length<14 || length>24) return "unsupported skin routine";
     if (!activeHook)
         activeHook = sk_hook_find(key,magic,site);
-    if (activeHook && activeHook->installed) {
+    if (activeHook && activeHook->installed && !g_cfg.hook_chain) {
         InterlockedExchangePointer(&activeHook->cb, reinterpret_cast<void*>(callback));
         return "";
     }
-    if (!site_ok(site))
-        return "the skin routine is not what this build expects";
-    const uintptr_t target = g_base + site.rva;
-    if (!activeHook) {
-        auto* h = static_cast<SkHook*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        if (!h)
-            return "no memory for the stub";
-        sk_hook_build(h,target,length,magic);
-        FlushInstructionCache(GetCurrentProcess(), h, 0x1000);
-        if (!RtlAddFunctionTable(&h->rf, 1, reinterpret_cast<DWORD64>(h)))
-            logf("skin: could not register the stub's unwind data (continuing)");
-        char v[40];
-        snprintf(v, sizeof v, "%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
-        SetEnvironmentVariableA(key, v);
-        activeHook = h;
-    }
+    EntryWrite w;
+    std::string why = entry_plan(w, activeHook, site, key, "skin routine", g_cfg.hook_chain ? ENTRY_ANY : 0,
+                                 [&](SkHook* h) { sk_hook_build(h, g_base + site.rva, length, magic); });
+    if (!why.empty())
+        return why;
     InterlockedExchangePointer(&activeHook->cb, reinterpret_cast<void*>(callback));
-    uint8_t jmp[24];
-    memset(jmp, 0x90, sizeof jmp);
-    jmp[0] = 0xFF;
-    jmp[1] = 0x25;
-    jmp[2] = jmp[3] = jmp[4] = jmp[5] = 0;
-    const uint64_t to = reinterpret_cast<uint64_t>(activeHook->stub);
-    memcpy(jmp + 6, &to, 8);
-    int res = -2;
-    for (int tries = 0; tries < 20 && res == -2; ++tries)
-        res = st_patch_code(target, jmp, length, length);
-    if (res < 0) {
+    int held = 0;
+    why = entry_write(w, activeHook, held);
+    if (!why.empty()) {
         InterlockedExchangePointer(&activeHook->cb, nullptr);
-        return res == -1 ? "could not list the threads" : res == -2 ? "a thread stayed inside the skin routine" : "could not make the code writable";
+        return why;
     }
-    activeHook->installed = 1;
-    logf("skin: %s in place at %p (stub %p, %d threads held for the write)", key, reinterpret_cast<void*>(target),
-         static_cast<void*>(activeHook->stub), res);
+    if (w.n)
+        logf("skin: %s in place at %p (stub %p, %d threads held for the write)%s", key, reinterpret_cast<void*>(w.target), static_cast<void*>(activeHook->stub), held,
+             w.beside);
     return "";
 }
 std::string sk_hook_install()

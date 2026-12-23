@@ -60,7 +60,7 @@ bool su_ui3_try_live() { return false; }
 int g_ui3_outfit_more = 0, g_ui3_arm_n = 0, g_ui3_arm_op = -1;
 double g_ui3_arm_t = -1e9;
 ''' + part(editor, 'bool cc_other() {', '\n') + '\n' + part(editor, 'bool cc_ui3_on() {', '\n') + '\n' + \
-    fn(editor, 'void cc_row(CcView& v, int kind, const std::string& text, int act = A_NONE') + \
+    fn(editor, 'void cc_row(CcView& v, int kind, std::string text, int act = A_NONE') + \
     fn(wear, 'int wd_body_sex()') + fn(wear, 'int wd_clothing_body()') + \
     part(outfits, 'constexpr int A_OUTFIT_PAGE', 'olib::Store& su_outfit_store()') + fn(outfits, 'olib::Store& su_outfit_store()') + \
     fn(outfits, 'void su_outfits_scan(') + fn(outfits, 'uint32_t su_outfit_listed(int n)') + \

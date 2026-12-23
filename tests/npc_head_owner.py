@@ -26,7 +26,8 @@ uint32_t wd_slot(uint32_t h){auto it=slots.find(h);return it==slots.end()?0:it->
 int choice=-1;
 int cc_look_now(){return choice;}
 int cc_head_now(){return -1;}
-struct {bool enabled=false;}g_cfg;
+struct {bool enabled=false,look_head=true;}g_cfg;
+uint32_t g_cc_who=0;  // whose set it is
 struct OlState{enum {Off,On} st=Off;Row items;}g_ol;
 Row g_src_items;
 struct NpcEdit{Row look_items,look_id;WearSet wear;};
@@ -79,6 +80,7 @@ int main(){
     }
     choice=-1;slots.clear();
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        g_cc_who=who;
         Row ownRow;
         if(who==PERSCHAR_LUCIA)for(auto x:lucia)ownRow.push_back({x.h,x.variant});
         else for(auto x:jason)ownRow.push_back({x.h,x.variant});

@@ -129,6 +129,29 @@ void bn_body_now(uint32_t who, int& sex, uint64_t& model)
             model = g_cfg.src_model ? g_cfg.src_model : DEFAULT_SOURCE_MODEL, sex = s;
     body_preset::body_of(who, sex, model);  // bodysteal (body_align): a stolen body of the other sex is that body's
 }
+// A list with a top and trousers or a skirt, or with one piece over both.
+bool bn_covered(const std::vector<Item>& w)
+{
+    bool top = false, bottom = false;
+    for (const auto& i : w) {
+        const int k = wd_kind_of(i.h);
+        if (wd_full_body(k))
+            return true;
+        top = top || (k >= 0 && k <= 6);
+        bottom = bottom || (k >= 10 && k <= 14);
+    }
+    return top && bottom;
+}
+// still_layers: all that keeps Lucia from `want` are body layers of her look from before, under the clothes of `want`. A
+// dressed body asks for none of them (bn_dress), and taking them off alone was a second dressing one to five seconds after F5
+// had closed, for nothing anybody can see: 9 of the 14 late ones in the logs we have. They go with the next real change.
+bool bn_lies_covered(const std::vector<Item>& want, const std::vector<Item>& missing, const std::vector<Item>& extra)
+{
+    const int sex = bn_lucia_sex();
+    if (!g_cfg.still_layers || !sex || bn_choice(PERSCHAR_LUCIA) != 0 || !missing.empty() || extra.empty() || !bn_covered(want))
+        return false;
+    return std::all_of(extra.begin(), extra.end(), [&](const Item& i) { return sex == 2 ? bn_male_layer(i.h) : bn_female_layer(i.h) || bn_pubic(i.h); });
+}
 // Adds the body's anatomy to `w` (what the body is to wear) and takes off what disagrees with the choice. `cur`: what
 // the body wears now (null: a first dress, nothing to compare with). who: the story character; sex: the body's (1 a
 // woman's, 2 a man's); model: whose look (0: the character's own body); label: for the log.
@@ -166,16 +189,8 @@ void bn_dress(std::vector<Item>& w, const std::vector<Item>* cur, uint32_t who, 
     // A fully dressed copy needs no automatic extra body layers. Do not
     // turn on the game's lower-layer tag merely to cover it with clothes.
     // Preserve native pieces, explicit choices and incomplete outfits.
-    if (!own && choice==0) {
-        bool top=false,bottom=false;
-        for (auto i:w) {
-            const int k=wd_kind_of(i.h);
-            if (wd_full_body(k)) { top=bottom=true; break; }
-            top=top || (k>=0 && k<=6);
-            bottom=bottom || (k>=10 && k<=14);
-        }
-        if (top && bottom) return;
-    }
+    if (!own && choice == 0 && bn_covered(w))
+        return;
     for (const auto& i : w)
         if (in(zt::CHILD_ITEMS, i.h))
             return;

@@ -8,7 +8,7 @@ src = root/'source/src'
 editor = (src/'creator.inc').read_text()
 features=(src/'editor_tools.inc').read_text()
 plugin=(src/'plugin.cpp').read_text()
-assert plugin.index('if (g_stage==Stage::Broken && !g_pool_ok)') < plugin.index('choice_tick();  // every tick')
+assert plugin.index('if (g_stage==Stage::Broken && !g_pool_ok)') < plugin.index('STEADY_VITAL("hotkeys", choice_tick();')
 assert plugin.index('cc_failed_look();') < plugin.index('if (g_stage == Stage::Init) {',plugin.index('cc_failed_look();'))
 code=r'''
 #include "core/editor_options.hpp"

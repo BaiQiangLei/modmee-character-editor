@@ -50,12 +50,13 @@ def cut(text, start, end, inclusive=True):
 
 
 structs = cut(studio, 'struct Pending {', 'std::vector<Worn> g_worn;\n') + 'std::set<uint32_t> g_not_drawn;\n'
-pieces = cut(local, 'bool picture_again(', '\n}\n') + cut(local, 'bool put(const Added& a, bool on, uint32_t without = 0)\n', '\n}\n')
+pieces = cut(local, 'bool picture_again(', '\n}\n') + cut(local, '// take_off_back: what each import took off', 'void remove(const std::string& arg)\n', inclusive=False)
 pieces += cut(local, 'void retire(uint32_t kit, const Added& now)\n', '\n}\n')
 note = cut(studio, 'void world_note(const Pending& p,', '\n}\n')
 ways = cut(studio, 'const char* put_on_its_way(uint32_t who, bool& guess)', '\n}\n')
 looks = cut(studio, 'void picture_look(Worn& w)\n{', '\n}\n') + cut(studio, 'const ai::Added* listed(const std::filesystem::path& kit, uint32_t item)\n{', '\n}\n')
 tick = cut(studio, 'void world_tick()\n{', '\n}\n')
+ready = cut(studio, 'bool made_ready(const Pending& p)', '\n')  # 0.42.3: the kit is read and copied before it goes on
 finish = cut(plugin, '    // request-mode apply finishing\n', '        g_pending=0xFFFFFFFF;\n        return;\n    }\n')
 hold = cut(tick, '        {  // 0.41.2: a put-on still on its way goes first', '        if (!p.on) {', inclusive=False)
 
@@ -86,7 +87,7 @@ struct Item { uint32_t h = 0, v = 0; };
 double g_now = 0, g_next = 0;
 struct { bool open = false; } g_cc;
 struct { bool on = false; } g_subj;
-struct { bool enabled = false; bool wear_waits = true; } g_cfg;
+struct { bool enabled = false; bool wear_waits = true, take_off_back = true; uint64_t src_model = 0; } g_cfg;
 uint32_t g_who_played = PERSCHAR_JASON, g_cc_who = PERSCHAR_JASON, g_load_over_gen = 3;
 bool g_stack_clothes = true;
 uintptr_t player_ptr() { return 0x5000; }
@@ -138,7 +139,7 @@ struct LookBackend1021 {
 // ---- Modmee's own put-ons for the close, as a Wear sees them
 double g_wd_keep_kick = 0, g_wd_keep_done_at = -1e9;
 bool g_ol_kick_real = false, g_ol_kick_force = false, g_ol_back_real = false, g_ol_backing_real = false, g_ol_stuck = false;
-struct { uint32_t who = PERSCHAR_JASON; } g_ol;
+struct { uint32_t who = PERSCHAR_JASON; uint64_t model = 0; } g_ol;
 bool ol_busy() { return g_ol_stuck; }
 enum class Stage { Init, Ready };
 Stage g_stage = Stage::Ready;
@@ -175,13 +176,30 @@ struct WearSet { std::map<int, std::vector<Item>> kinds, was, base; } g_wear, g_
 int g_touched = 0;
 void cc_touch() { ++g_touched; }
 bool dress(vise::NativeHandle, const std::vector<Item>& w, const char*) { dress(w); return true; }
+// ---- whose clothes they are (tests/steady_dress.py): here everybody wears their own
+constexpr uint32_t OUTFIT_MAX_ITEMS = 255;
+uint64_t g_src_active = 0;
+std::vector<Item> g_src_items;
+bool ol_on() { return false; }
+bool ol_cross() { return false; }
+bool src_clothes() { return false; }
+bool full_pick(uint32_t, uint64_t) { return false; }
+bool ol_clothing(uint32_t) { return true; }
+bool src_never(uint32_t) { return false; }
+int wd_kind_of(uint32_t) { return -1; }
+bool wd_full_body(int) { return false; }
+const std::vector<Item>& person_cloth(uint64_t) { return g_src_items; }
+bool contains(const std::vector<Item>& v, uint32_t h) { return std::any_of(v.begin(), v.end(), [&](const Item& i) { return i.h == h; }); }
+namespace zt { constexpr uint32_t CHILD_ITEMS[] = {1}; }
+template <size_t N> bool in(const uint32_t (&a)[N], uint32_t h) { return std::find(a, a + N, h) != a + N; }
 // ---- the picture code (garment_picture.inc, tests/garment_name.py): asked for one garment's picture
 namespace garment_name { struct Look { uint64_t picture = 0; }; }
 namespace garment_picture {
 int g_ready = 0, g_seen = 0;
 std::string g_lost;      // why the picture cannot be put back
 uint64_t g_other = 0;    // the kit holds this one now
-bool ready(const std::filesystem::path& kit, const std::string&, uint64_t, garment_name::Look& look, std::string& why)
+struct Checked {};
+bool ready(const std::filesystem::path& kit, const std::string&, uint64_t, garment_name::Look& look, std::string& why, const Checked* = nullptr)
 {
     ++g_ready;
     if (!g_lost.empty()) return why = g_lost, false;
@@ -198,6 +216,13 @@ Added* added(uint32_t h) { for (auto& a : g_items) if (a.kit == h) return &a; re
 int g_adds = 0;
 std::string g_refuse_picture;  // why the game does not take a kit with a picture (from 0xB000 on)
 std::vector<uint32_t> g_out;   // pieces that left F5's cards
+// garment_ahead.inc (tests/puton_steps.py): a kit is ready g_ready_after s after the first question
+namespace ahead {
+double g_ready_after = 0;
+std::map<std::string, double> g_asked;
+bool want(const std::filesystem::path& dir, uint32_t) { return g_now - g_asked.emplace(dir.string(), g_now).first->second >= g_ready_after; }
+const garment_picture::Checked* picture(const std::filesystem::path&) { return nullptr; }
+}
 void list_out(const Added& a) { g_out.push_back(a.kit); }
 uint64_t picture_of(uint32_t h) { return h; }
 void add(const std::string& kit, int, bool)
@@ -219,9 +244,9 @@ std::string (*g_colours)(int) = [](int) { return std::string("no block"); };  //
 '''
 colours = 'bool apply_regions(Worn& w, std::string& why) { why = g_colours(g_colour_tries++); if (why.empty()) w.block = 1; return why.empty(); }\n'
 code = code.replace('/*PIECES*/', pieces)
-code += 'namespace now_ {\nnamespace gstudio {\n' + structs + '\nmgs::wear::Notes g_notes;\n' + note + '\n' + colours + ways + '\n' + looks + tick + '\n}\n'
+code += 'namespace now_ {\nnamespace gstudio {\n' + structs + '\nmgs::wear::Notes g_notes;\n' + note + '\n' + colours + ways + '\n' + looks + ready + tick + '\n}\n'
 code += 'void finish(bool is_lucia)\n{\n    const auto ped = g_me;\n' + finish + '}\n}\n'
-code += 'namespace old_ {\nnamespace gstudio {\n' + structs + '\nmgs::wear::Notes g_notes;\n' + note + '\n' + colours + looks + old_tick + '\n}\n'
+code += 'namespace old_ {\nnamespace gstudio {\n' + structs + '\nmgs::wear::Notes g_notes;\n' + note + '\n' + colours + looks + ready + old_tick + '\n}\n'
 code += 'void finish(bool is_lucia)\n{\n    const auto ped = g_me;\n' + old_finish + '}\n}\n'
 code += r'''
 int failed = 0;
@@ -242,12 +267,13 @@ void reset(uint32_t who)
     g_who_played = g_cc_who = who, g_body = base(), g_set.clear(), g_pending = 0xFFFFFFFF, g_pending_soft = false;
     g_asked.clear(), g_replaced = g_applied = 0, g_wd_keep_kick = 0, g_wd_keep_done_at = -1e9, g_keep = {}, g_ol_stuck = false;
     iu::g_copy = false, ai::g_items.clear(), g_log.clear(), g_ol.who = who;
+    ai::ahead::g_ready_after = 0, ai::ahead::g_asked.clear();
     ai::g_adds = 0, ai::g_refuse_picture.clear(), ai::g_out.clear(), g_colour_tries = 0, g_wear = {}, g_wear_alt = {}, g_touched = 0;
     garment_picture::g_ready = 0, garment_picture::g_lost.clear(), garment_picture::g_other = 0;
     g_colours = [](int) { return std::string("no block"); };
     garment_picture::g_drawn = 1, garment_picture::g_looks = garment_picture::g_seen = 0;
     now_::gstudio::g_pending.clear(), now_::gstudio::g_worn.clear(), old_::gstudio::g_pending.clear(), old_::gstudio::g_worn.clear();
-    now_::gstudio::g_notes.clear(), old_::gstudio::g_notes.clear(), now_::gstudio::g_not_drawn.clear();
+    now_::gstudio::g_notes.clear(), old_::gstudio::g_notes.clear(), now_::gstudio::g_not_drawn.clear(), ai::g_under.clear();
     now_::gstudio::world_tick(), old_::gstudio::world_tick();  // (F5 open: the close stamp starts again)
 }
 // F5 closes at 100 s; passes every 0.1 s: the studio first (gs_tick), then the keeper (cc_tick), then the request
@@ -337,7 +363,55 @@ int main()
     now_::gstudio::g_pending.push_back(wear<now_::gstudio::Pending>(0xA006, 96, false));
     run(NOW);
     CHECK(has(0xA007) && !has(0xA006) && g_replaced == 0);
+    // 0.42.3: what an import took off comes back with its take-off, also when the F5 copy had other clothes on by then
+    reset(PERSCHAR_LUCIA);
+    g_body.push_back({0xC00B, 4});  // (her own piece, on the import's place)
+    now_::gstudio::g_pending.push_back(wear<now_::gstudio::Pending>(0xA00B, 95));
+    run(NOW);
+    CHECK(has(0xA00B) && !has(0xC00B));
+    g_cc.open = true, now_::gstudio::world_tick();
+    g_set = {{0x201, 0}, {0x202, 0}}, g_wd_keep_kick = g_now;
+    now_::gstudio::g_pending.push_back(wear<now_::gstudio::Pending>(0xA00B, g_now - 5, false));
+    run(NOW, g_now + 15);
+    CHECK(!has(0xA00B) && has(0xC00B) && has(0x201) && has(0x202) && !has(0x101) && now_::gstudio::g_notes.text().find("Taken off.") != std::string::npos);
     puts("PASS two Wears (or a Wear and a take-off) in one F5 visit both happen (0.41.1: only the second)");
+
+    // 3b. 0.42.3, import_steps: a kit is made ready first, from the press of Wear on (F5 still open)
+    reset(PERSCHAR_JASON);
+    ai::ahead::g_ready_after = 1.0;
+    now_::gstudio::g_pending.push_back(wear<now_::gstudio::Pending>(0xA004, 95));
+    now_::gstudio::world_tick();  // F5 is open: asked for, nothing put on
+    CHECK(ai::ahead::g_asked.count("a004") && ai::g_adds == 0 && now_::gstudio::g_pending.size() == 1);
+    g_now = 102;                  // closed two seconds later: it goes on at once
+    run(NOW, 103);
+    CHECK(has(0xA004) && g_applied == 1);
+    // not ready at the close, and two of them: both wait, the first stays the first, each is put on once
+    reset(PERSCHAR_LUCIA);
+    ai::ahead::g_ready_after = 1.0;
+    ai::ahead::g_asked["a005"] = 0;  // (the second one is ready already)
+    now_::gstudio::g_pending.push_back(wear<now_::gstudio::Pending>(0xA004, 95));
+    now_::gstudio::g_pending.push_back(wear<now_::gstudio::Pending>(0xA005, 96));
+    run(NOW, 100.9);
+    CHECK(!has(0xA004) && !has(0xA005) && ai::g_adds == 0 && now_::gstudio::g_pending.size() == 2 && now_::gstudio::g_pending[0].item == 0xA004);
+    run(NOW, 110);
+    CHECK(has(0xA004) && has(0xA005) && g_body[g_body.size() - 2].h == 0xA004 && ai::g_adds == 2 && g_replaced == 0);
+    // a take-off does not wait for a kit; the game refuses the kit with the picture: the plain one is made ready, then worn
+    reset(PERSCHAR_LUCIA);
+    ai::ahead::g_ready_after = 1.0;
+    ai::g_refuse_picture = "the table is full";
+    g_body.push_back({0xA006, 0});
+    ai::g_items.push_back(ai::Added{0xA006, 0, true, "kit a006"});
+    now_::gstudio::g_pending.push_back(wear<now_::gstudio::Pending>(0xA006, 95, false));
+    auto twice = wear<now_::gstudio::Pending>(0xA001, 96);
+    twice.picture_kit = "b001", twice.picture_item = 0xB001;
+    now_::gstudio::g_pending.push_back(twice);
+    run(NOW, 100.8);
+    CHECK(!has(0xA006) && ai::g_adds == 0);
+    run(NOW, 101.8);
+    CHECK(ai::g_adds == 1 && !has(0xA001) && ai::ahead::g_asked.count("a001"));
+    run(NOW, 110);
+    CHECK(has(0xA001) && ai::g_adds == 2 && now_::gstudio::g_notes.text().find("Wearing 'kit a001' on Lucia, in one colour: the table is full.") != std::string::npos);
+    puts("PASS a kit that is still being made ready waits, in its order; ready before the close it goes on at once");
 
     // 4. GUESS wear_waits=1: a close with a changed set - the Wear waits for the set, then goes on over it
     for (int variant = 0; variant < 3; ++variant) {
