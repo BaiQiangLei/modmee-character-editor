@@ -56,7 +56,8 @@ check("1. the close set carries the saved body even when the copy never confirme
 check("1. own body: their body controls (and size) off in the same Undo step (own_shape), skin matched again",
       "body_preset::own_shape(had);" in cm and 'body_preset::match_skin("own body back")' in cm, "own body keeps the donor's controls")
 check("2. a body of the other sex: controls laid on the rig (aligned / shape_for), size, joining piece (body_align=2)",
-      "out.controls = aligned(out.controls, j);" in body and "body_preset::shape_for(donor.model, donor.dofs)" in cm and "g_cc_size = std::clamp(donor.frame" in cm
+      "out.controls = aligned(out.controls, j);" in body and "body_preset::shape_for(donor.model, donor.dofs)" in cm and "body_preset::size_of(donor.model, donor)" in cm and "g_cc_size = size;" in cm
+      and "std::clamp(r.frame, CC_MIN_SIZE, CC_MAX_SIZE)" in body
       and "out.drop_join = g_cfg.body_align >= 2" in body, "alignment not wired")
 check("2. the anatomy follows the stolen body's sex (dress_v2 composer, the gate's own path, bn_body_now)",
       "body_preset::body_of(who, sex, body);" in dv2g and "body_preset::body_of(who, own_sex, own_body);" in gate and "body_preset::body_of(who, sex, model);" in anat,

@@ -291,6 +291,7 @@ int dv2_extra_add(uint32_t h, uint32_t v, uint64_t model, int kind, const std::s
         g_wd_extra_kind[static_cast<size_t>(kind)].push_back(e);
     logf("dress v2: %s (%08x) has a wardrobe entry now (%s, its owner %016llx held while it is worn)", g_wd_extra.back().label.c_str(), h, wd::CATS[kind].name,
          static_cast<unsigned long long>(model));
+    wd_kept_copied(e);  // starred in an earlier session: this row takes over
     return static_cast<int>(e);
 }
 

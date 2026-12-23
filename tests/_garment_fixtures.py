@@ -426,9 +426,10 @@ def octa(n):
     return D.octa_encode(np.asarray(n, np.float64))
 
 
-def drawable(levels, base_name, palette, streams8=False):
+def drawable(levels, base_name, palette, streams8=False, short=False):
     """levels: [(pos (n,3) clothing space, tris (m,3), uv (n,2), joints (n,4 table positions), weights (n,4 u8), extra slots)]
-    -> decoded bytes (system + graphics), virtual size. One model, one geometry per level, sorted joint table per geometry."""
+    -> decoded bytes (system + graphics), virtual size. One model, one geometry per level, sorted joint table per geometry.
+    short: the records of the joint tables do not say their size a second time, as the game's do."""
     sys_ = bytearray(0x40)
     gfx = bytearray()
 
@@ -519,8 +520,10 @@ def drawable(levels, base_name, palette, streams8=False):
     for rec in geoms:
         table = alloc(4 * len(palette))
         struct.pack_into('<%dI' % len(palette), sys_, table, *palette)
-        hdr = alloc(32, 8)
+        hdr = alloc(32 if short else 40, 8)
         struct.pack_into('<IHHQQQ', sys_, hdr, 0x10001, len(palette), 1, SYS + rec, SYS + rec, SYS + table)
+        if not short:
+            struct.pack_into('<II', sys_, hdr + 32, len(palette), 0x103ff)
     # bounds: one box per geometry and the drawable's record
     for lo, hi in boxes:
         b = alloc(32)
@@ -641,7 +644,7 @@ def palette72():
     return sorted(nat | set(fill[:72 - len(nat)]))
 
 
-def carrier_files():
+def carrier_files(short=False):
     pal = palette72()
     pos, tris, uv = vest_mesh()
     nv = len(pos)
@@ -651,16 +654,34 @@ def carrier_files():
     lvl = (pos, tris, uv, jn, wt, {})
     out = {}
     for suffix, levels in (('+hi', [lvl]), ('', [lvl, lvl]), ('+lo', [lvl])):
-        data, virt = drawable(levels, CARRIER, pal, streams8=suffix == '+hi')
+        data, virt = drawable(levels, CARRIER, pal, streams8=suffix == '+hi', short=short)
         out[CARRIER + suffix] = (data, virt)
     return out
 
 
-def body_files(sex,full=False):
-    """the lead's body as three skinned pieces: upper body with arms (regions in stream 13), legs, head"""
+ARM_MUSCLES = ('BM_%s_Bicep BM_%s_Tricep BM_%s_DeltoidDefinition MH_%s_Bicep MH_%s_BicepBulge MH_%s_TricepLower MH_%s_ElbowCrease MH_%s_ElbowUpper '
+               'RB_%s_Shoulder01 RB_%s_Shoulder02').split()
+
+
+def muscle_names(around):
+    """small joints under the skin: `around` of them in each of 9 rings of the trunk, 10 round each arm -> {joint id: where it pushes}"""
+    out = {}
+    for i in range(9):
+        for a in range(around):
+            t = 2 * math.pi * a / around
+            out[joaat('modmee_test_muscle_%d_%d' % (i, a))] = (i, a, t)
+    for side in 'LR':
+        for a, name in enumerate(ARM_MUSCLES):
+            out[joaat(name % side)] = (side, a, 2 * math.pi * a / len(ARM_MUSCLES))
+    return out
+
+
+def body_files(sex,full=False,muscles=0):
+    """the lead's body as three skinned pieces: upper body with arms (regions in stream 13), legs, head.
+    muscles: more than half of the skin of trunk and arms follows small joints besides, up to 6 joints a point (muscle_names)"""
     tag = 'fr1' if sex == 2 else 'mr1'
     k = 0.93 if sex == 2 else 1.0
-    pal_ids = palette72() if full else sorted({joaat(n) for n in NATIVE})
+    pal_ids = palette72() if full else sorted({joaat(n) for n in NATIVE} | set(muscle_names(muscles) if muscles else ()))
     at = {j: i for i, j in enumerate(pal_ids)}
     pieces = {}
 
@@ -681,9 +702,26 @@ def body_files(sex,full=False):
                     R.append(region)
                     t = i / max(1, len(centres) - 1)
                     b0, b1 = bones
-                    J.append((at[joaat(b0)], at[joaat(b1)], 0, 0))
                     w1 = int(round(255 * t))
-                    Wt.append((255 - w1, w1, 0, 0))
+                    follows = {joaat(b0): 255 - w1, joaat(b1): w1}
+                    if muscles and (region == 0x01 or region == 0x3b and i < 2):
+                        follows = {j: w * .4 for j, w in follows.items()}
+                        count = muscles if region == 0x01 else len(ARM_MUSCLES)
+                        low, part = divmod(q * count / n, 1)
+                        for turn, w in ((int(low), 1 - part), ((int(low) + 1) % count, part)):
+                            if region == 0x01:
+                                for ring, v in ((i, 2 / 3), (i + 1 if i < 8 else i - 1, 1 / 3)):
+                                    follows[joaat('modmee_test_muscle_%d_%d' % (ring, turn))] = 153 * w * v
+                            else:
+                                follows[joaat(ARM_MUSCLES[turn] % ('L' if c[0] > 0 else 'R'))] = 153 * w
+                        follows = {j: int(round(w)) for j, w in follows.items()}
+                        follows[max(follows, key=follows.get)] += 255 - sum(follows.values())
+                    row = [(w, at[j]) for j, w in follows.items()]
+                    if muscles:
+                        row = sorted((r for r in row if r[0]), reverse=True)
+                    row += [(0, 0)] * ((8 if muscles else 4) - len(row))
+                    J.append([j for _, j in row])
+                    Wt.append([w for w, _ in row])
             for i in range(len(centres) - 1):
                 for q in range(n):
                     a, b = base + i * n + q, base + i * n + (q + 1) % n
@@ -695,7 +733,10 @@ def body_files(sex,full=False):
         uv = np.zeros((len(P), 2))
         regions = np.zeros((len(P), 4), 'u1')
         regions[:, 1] = R
-        data, virt = drawable([(P, T, uv, J, Wt, {13: (0x25, regions.tobytes())})], name, pal_ids)
+        streams = {13: (0x25, regions.tobytes())}
+        if muscles:
+            streams.update({7: (0x25, Wt[:, 4:].tobytes()), 9: (0x25, J[:, 4:].tobytes())})
+        data, virt = drawable([(P, T, uv, J[:, :4], Wt[:, :4], streams)], name, pal_ids)
         pieces[name] = (data, virt)
     torso = [(0, 0, z) for z in np.linspace(-0.12, 0.5, 9)]
     piece('hand_%s_000_nude_cull+hi' % tag, [

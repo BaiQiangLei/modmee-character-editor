@@ -9,6 +9,7 @@
 #include "gs_body.hpp"
 #include "gs_garment.hpp"
 
+#include <optional>
 #include <queue>
 
 namespace mgs::limbs {
@@ -133,6 +134,45 @@ inline Net net_of(const Work& w, float touch = 0.003f, float loose = 0.06f)
         n.link[fill[x.first]++] = {x.second, d}, n.link[fill[x.second]++] = {x.first, d};
     }
     return n;
+}
+// Shoes that are one piece with the trousers hide the end of the legs: the net without everything below z (its points keep their
+// numbers), or nothing when no two feet stand there. (A foot: at its lower end closed, and longer than wide. A hem is a ring.)
+inline std::optional<Net> without_feet(const Net& n, float z)
+{
+    float lowest = z;
+    for (const auto& t : n.tri)
+        for (uint32_t i : t)
+            lowest = std::min(lowest, n.at[i][2]);
+    for (const float side : {1.f, -1.f}) {
+        Box b;
+        float flat = 0;
+        for (const auto& t : n.tri) {
+            const V3 &p = n.at[t[0]], &q = n.at[t[1]], &r = n.at[t[2]];
+            if (std::max({p[2], q[2], r[2]}) > lowest + 0.06f || (p[0] + q[0] + r[0]) * side < 0)
+                continue;
+            b.add(p), b.add(q), b.add(r);
+            flat += 0.5f * std::fabs((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+        }
+        const V3 s = b.size();
+        if (!(s[1] > 0.15f && s[1] > 1.25f * s[0] && flat > 0.6f * s[0] * s[1]))
+            return std::nullopt;
+    }
+    Net r;
+    r.at = n.at, r.area.assign(n.at.size(), 0.f), r.first.assign(n.first.size(), 0);
+    for (const auto& t : n.tri) {
+        if (std::min({n.at[t[0]][2], n.at[t[1]][2], n.at[t[2]][2]}) <= z)
+            continue;
+        r.tri.push_back(t);
+        for (uint32_t i : t)
+            r.area[i] += tri_area(n.at[t[0]], n.at[t[1]], n.at[t[2]]) / 3;
+    }
+    for (size_t i = 0; i < n.at.size(); ++i) {
+        for (uint32_t k = n.first[i]; k < n.first[i + 1]; ++k)
+            if (r.area[i] > 0 && r.area[n.link[k].first] > 0)
+                r.link.push_back(n.link[k]);
+        r.first[i + 1] = uint32_t(r.link.size());
+    }
+    return r;
 }
 // distance along the cloth from the given points (1e9: not connected)
 inline std::vector<float> along_cloth(const Net& n, const std::vector<uint32_t>& from)
@@ -459,6 +499,17 @@ inline Tube find_tube(const Net& n, const std::vector<float>& core, const Body& 
                 skip[i] = 1;
     }
     return {};
+}
+
+// Two legs found in the net without its feet: what was left out below belongs to the leg it stands under.
+inline void with_feet(const Net& whole, const Net& found_in, Tube& left, Tube& right)
+{
+    for (uint32_t i = 0; i < whole.at.size(); ++i) {
+        if (!(whole.area[i] > 0) || found_in.area[i] > 0)
+            continue;
+        Tube& t = dist2(whole.at[i], point_at(left.line, left.end)) < dist2(whole.at[i], point_at(right.line, right.end)) ? left : right;
+        t.in[i] = 1;
+    }
 }
 
 // ---------------------------------------------------------------- the body's limb in the garment's pose

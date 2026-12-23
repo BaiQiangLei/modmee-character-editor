@@ -157,6 +157,7 @@ std::string probe_line();
 namespace pool {
 constexpr uintptr_t RVA_LOAD = 0x3bdd340, RVA_FIND = 0x4f66ac0, RVA_CHANGE_LOCK = 0x98cc238, RVA_DEVICE = 0x9c3e068,
                     RVA_DSTORAGE = 0x78f5e80, RVA_COUNT = 0x929cf18, RVA_RECORDS = 0x929cf20;
+constexpr uintptr_t RVA_SEEN = 0x28c8bf5, RVA_ATTRIBUTES = 0x6793950;  // where its loader asks whether a file is there, and the import it asks
 int g_mounts = 0;                // pools mounted by this core (each stays for the game session)
 bool g_fault = false;  // the engine faulted once: no more engine calls from this file this session
 uintptr_t probe_site=0;
@@ -229,6 +230,158 @@ int seh_load(const char* p)  // 1 ok, 0 refused by the engine, -1 fault
         return -1;
     }
 }
+// The name under which the game finds a file of ours (0.42.2, #135). The game opens our files itself, through its own imports, and
+// behind those stands the runner: there G: and T: are drives of the console (the game's own folder and a temp folder), whatever
+// drive of the PC has that letter. Modmee's folder on such a drive is not there for the game: its loader said no to every eye
+// colour (43 of 43 from T:, none of 39 from C: on the same PC), and it keeps that answer under the file's name until the game is
+// closed, so the same name again is no use. \\.\T:\... is the same file for Windows, and neither the game nor the runner makes
+// another place of it (read in both). The plain name always goes first, so nothing changes where it works.
+// GUESS: the second name was not seen in the game yet, so a copy on another drive comes after it (temp_copy). hidden_drives=0
+// (modmee.ini): the plain name only, as 0.42.1.
+int g_drives = 1;  // load_cfg. 2: the second name first (a test on any drive)
+constexpr size_t NAME_MOST = 255;  // the game cuts a longer name off
+std::string device_name(const std::string& path)  // "" for a name without a drive
+{
+    const size_t at = path.rfind("\\\\?\\", 0) == 0 ? 4 : 0;
+    const char d = path.size() > at + 3 ? char(path[at] | 0x20) : 0;
+    if (d < 'a' || d > 'z' || path[at + 1] != ':' || (path[at + 2] != '\\' && path[at + 2] != '/'))
+        return {};
+    return "\\\\.\\" + path.substr(at);
+}
+bool seh_attributes(uintptr_t call, const wchar_t* name, uint32_t& found, uint32_t& error)
+{
+    __try {
+        SetLastError(0);
+        found = uint32_t(reinterpret_cast<DWORD(WINAPI*)(const wchar_t*)>(call)(name));
+        error = uint32_t(GetLastError());
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+int seen(const std::string& path, uint32_t& error)  // for the game: 1 there, 0 not there, -1 not to be asked
+{
+    const uintptr_t was = probe_site;
+    const bool known = sig(RVA_SEEN, {0x48, 0x89, 0xf1, 0xff, 0x15, 0x52, 0xad, 0xec, 0x03, 0x83, 0xf8, 0xff});
+    probe_site = was;
+    uintptr_t call = 0;
+    wchar_t name[NAME_MOST + 1]{};
+    uint32_t found = 0;
+    error = 0;
+    if (!known || path.empty() || path.size() > NAME_MOST || !rd(IRIS_AT(RVA_ATTRIBUTES), call) || !call ||
+        MultiByteToWideChar(CP_UTF8, 0, path.data(), int(path.size()), name, int(NAME_MOST)) <= 0 || !seh_attributes(call, name, found, error))
+        return -1;
+    return found != 0xffffffffu;
+}
+bool hidden(const std::string& path)  // the game has no way to this file by its own name
+{
+    uint32_t error = 0;
+    return path.size() > NAME_MOST || seen(path, error) == 0;
+}
+// The last way: a copy in Windows' temp folder, on C: as a rule, where the game took every file of the same player (39 of 39). It is
+// made only when the game does not see the file itself, and it stays: the game goes on reading it, and later starts use it again.
+std::string g_copy;         // the last one's name, "" = it could not be made
+uint32_t g_copy_error = 0;  // and why not
+std::string temp_copy(const std::string& path)
+{
+    g_copy.clear();
+    std::wstring from(path.size(), 0);  // (never more letters than bytes)
+    from.resize(size_t(std::max(0, MultiByteToWideChar(CP_UTF8, 0, path.data(), int(path.size()), from.data(), int(from.size())))));
+    const size_t cut = from.find_last_of(L"\\/");
+    wchar_t temp[MAX_PATH + 1]{}, folder[24]{};
+    const DWORD n = GetTempPathW(MAX_PATH + 1, temp);
+    if (!n || n > MAX_PATH || cut == std::wstring::npos) {
+        g_copy_error = uint32_t(GetLastError());
+        return {};
+    }
+    uint64_t h = 0xcbf29ce484222325ull;  // a folder of its own for each of ours: the file keeps its name and never meets another one
+    for (const wchar_t c : from.substr(0, cut))
+        h = (h ^ uint16_t(c)) * 0x100000001b3ull;
+    swprintf(folder, 24, L"\\%016llx", (unsigned long long)h);
+    std::wstring to = std::wstring(temp) + L"Modmee";
+    CreateDirectoryW(to.c_str(), nullptr);
+    to += folder;
+    CreateDirectoryW(to.c_str(), nullptr);
+    to += L"\\" + from.substr(cut + 1);
+    WIN32_FILE_ATTRIBUTE_DATA a{}, b{};
+    const bool same = GetFileAttributesExW(from.c_str(), GetFileExInfoStandard, &a) && GetFileAttributesExW(to.c_str(), GetFileExInfoStandard, &b) &&
+                      a.nFileSizeLow == b.nFileSizeLow && a.nFileSizeHigh == b.nFileSizeHigh && !memcmp(&a.ftLastWriteTime, &b.ftLastWriteTime, sizeof a.ftLastWriteTime);
+    if (!same && !CopyFileW(from.c_str(), to.c_str(), FALSE)) {  // (one the game reads from cannot be written: the same file needs no new copy, a newer one gets none)
+        g_copy_error = uint32_t(GetLastError());
+        return {};
+    }
+    std::string name(to.size() * 3, 0);
+    name.resize(size_t(std::max(0, WideCharToMultiByte(CP_UTF8, 0, to.data(), int(to.size()), name.data(), int(name.size()), nullptr, nullptr))));
+    if (name.size() > NAME_MOST) {
+        g_copy_error = 206;  // Windows' own number for a name that is too long
+        return {};
+    }
+    return g_copy = name;
+}
+int load(const std::string& path, uint32_t n0, uint32_t& n1, std::string& used)  // seh_load() with each name; used = the last one tried
+{
+    const std::string second = g_drives ? device_name(path) : std::string();
+    const bool other_first = g_drives == 2 && !second.empty();
+    int r = 0;
+    n1 = n0;
+    for (const std::string& name : {other_first ? second : path, other_first ? path : second}) {
+        if (name.empty() || (!used.empty() && name.size() > NAME_MOST))
+            continue;
+        used = name;
+        r = seh_load(name.c_str());
+        rd(IRIS_AT(RVA_COUNT), n1);
+        if (r || n1 != n0)
+            return r;
+    }
+    if (!g_drives || !hidden(path))
+        return r;
+    if (const std::string copy = temp_copy(path); !copy.empty()) {
+        used = copy;
+        r = seh_load(copy.c_str());
+        rd(IRIS_AT(RVA_COUNT), n1);
+    }
+    return r;
+}
+// Models: the game's streamer takes any name and opens the file later, so there is no answer to go by. Its own question decides.
+std::string streamer_name(const std::string& path)
+{
+    uint32_t error = 0;
+    std::string name = g_drives ? device_name(path) : std::string();
+    if (name.empty() || name.size() > 250 || (g_drives != 2 && seen(path, error) != 0))
+        return path;
+    if (seen(name, error) != 1) {
+        if (seen(path, error) != 0)
+            return path;
+        name = temp_copy(path);
+        if (name.empty() || name.size() > 250 || seen(name, error) != 1)
+            return path;
+    }
+    logf("model file: handed to the game as %s%s", name.c_str(), g_drives == 2 ? " (hidden_drives=2)" : ", as it does not see the plain name");
+    return name;
+}
+// Why the loader said no, as far as the game's own question tells: the whole of it for the log, the answer for F5 (`plain`: no reason found)
+std::string refusal(const std::string& path, const char* plain)
+{
+    uint32_t e1 = 0, e2 = 0, e3 = 0;
+    const std::string second = device_name(path);
+    const int one = seen(path, e1), two = second.empty() ? -1 : seen(second, e2);
+    const auto word = [](int s, uint32_t e) {
+        return s < 0 ? std::string("not asked") : s ? std::string("there") : "not there (Windows error " + std::to_string(e) + ")";
+    };
+    std::string third;  // (made and tried only when the game does not see the file itself)
+    if (g_drives && (one == 0 || path.size() > NAME_MOST))
+        third = g_copy.empty() ? "; no copy in the temp folder (Windows error " + std::to_string(g_copy_error) + ")" : "; its copy " + g_copy + " is " + word(seen(g_copy, e3), e3);
+    logf("pool file refused: for the game %s is %s; %s is %s%s%s", path.c_str(), word(one, e1).c_str(), second.empty() ? "a second name" : second.c_str(),
+         word(two, e2).c_str(), g_drives ? "" : " and was not tried (hidden_drives=0)", third.c_str());
+    if (path.size() > NAME_MOST)
+        return "the path of Modmee's folder is too long for the game (" + std::to_string(path.size()) + " letters, " + std::to_string(NAME_MOST) + " at most)";
+    if (one != 0)
+        return plain;
+    const char d = second.empty() ? 0 : char(second[4] & ~0x20);
+    if (d == 'G' || d == 'T')
+        return std::string("the game cannot see drive ") + d + ": (G: and T: are the console's own drives). Move the launcher's folder to another drive";
+    return "the game cannot see Modmee's folder";
+}
 bool resolves(uint64_t key)
 {
     bool fault = false;
@@ -262,6 +415,7 @@ int mount(const std::string& path, uint64_t key, std::string& why)
     int load = 0;
     bool before = false, after = false;
     uint32_t n1 = 0;
+    std::string used;
     {
         cat::Lock lk(IRIS_AT(RVA_CHANGE_LOCK));
         if (!lk.held) {
@@ -270,8 +424,7 @@ int mount(const std::string& path, uint64_t key, std::string& why)
         }
         before = seh_find(key, fault) != 0;
         if (!fault && !before) {
-            load = seh_load(path.c_str());
-            rd(IRIS_AT(RVA_COUNT), n1);
+            load = pool::load(path, n0, n1, used);
             if (load == 1)
                 after = seh_find(key, fault) != 0;
         }
@@ -298,13 +451,13 @@ int mount(const std::string& path, uint64_t key, std::string& why)
             rd(kp, k0);
     }
     logf("IRIS: pool load %d count %u->%u record %llx n %u live %u mask %u key0 %016llx resolves %d (%s)", load, n0, n1,
-         (unsigned long long)rec, rn, unsigned(live), unsigned(mask), (unsigned long long)k0, int(after), path.c_str());
+         (unsigned long long)rec, rn, unsigned(live), unsigned(mask), (unsigned long long)k0, int(after), used.c_str());
     if (load == 1 && n1 >= n0 + 1)
         ++g_mounts;  // registered (the engine keeps it for the session) even if a check below fails
     if (load == 1 && n1 == n0 + 1 && rn == 1 && live == 1 && !mask && k0 == key && after) {
         return 1;
     }
-    why = load == 1 ? "mounted, but the record or the key lookup does not match" : "the engine refused the pool file";
+    why = load == 1 ? "mounted, but the record or the key lookup does not match" : refusal(path, "the engine refused the pool file");
     return 0;
 }
 }  // namespace pool
@@ -922,6 +1075,11 @@ bool stock_map(uint64_t key, iris_any::Bytes& data, std::string& why)
 }
 std::string narrow(const std::filesystem::path& p)  // the engine's loader takes a char path ("" when it cannot be one)
 {
+    // The game reads it as UTF-8 (+1134909). Up to 0.42.1 it got the letters of Windows' code page: a letter outside English in the
+    // folder's name (an umlaut, an accent) made another name of it, and the loader said no as it does on a hidden drive. English
+    // letters are the same in both.
+    if (pool::g_drives)
+        return utf8(p);
     const std::wstring w = p.wstring();
     const int n = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, w.c_str(), int(w.size()), nullptr, 0, nullptr, nullptr);
     if (n <= 0)

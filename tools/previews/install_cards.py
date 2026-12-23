@@ -78,9 +78,20 @@ def write_pack(plugins,data,entry,snapshot,partial):
             backup=dest/('stock-'+before+'.bak')
             safe_path(backup)
             if not backup.exists():
+                # Copied in full before it takes its name: a copy that stops (disk full, Pause, a game
+                # start) leaves no partial backup, which every later install would refuse.
                 import shutil
-                with target.open('rb') as src, backup.open('xb') as out:
-                    shutil.copyfileobj(src,out)
+                part=dest/(uuid.uuid4().hex+'.tmp')
+                try:
+                    with target.open('rb') as src, part.open('xb') as out:
+                        shutil.copyfileobj(src,out)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    if filehash(part)!=before:
+                        raise IOError('Backup verification failed')
+                    part.rename(backup)
+                finally:
+                    part.unlink(missing_ok=True)
             if filehash(backup)!=before:
                 raise IOError('Backup verification failed')
         safe_path(target)

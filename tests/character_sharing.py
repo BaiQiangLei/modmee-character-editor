@@ -135,6 +135,20 @@ int main(int argc,char**argv){
         }
         CHECK(recovered);
         puts("PASS separate prior world preset retained byte-for-byte and backed up for private recovery");
+        // People labelled in another script (modmee_people.txt "name = Label"): the backup that runs before every
+        // Apply accepts the editor's own file, so the saved edit can still be changed and reset.
+        g_pe={};g_pe.on=g_pe.base_ok=true;g_pe.model=21;g_pe.session=20;g_pe.label="아베 곤잘레스";
+        NpcEdit n;
+        n.model=21;n.skin=10;
+        NpcEdit look;
+        look.model=21;look.variant=source.encode();
+        for (NpcEdit edit:{n,look}) {
+            CHECK(pe_persist(edit,g_pe.label,false));
+            edit.skin=20;
+            CHECK(sh::worldBackup() && pe_persist(edit,g_pe.label,false));
+            CHECK(sh::worldBackup() && pe_persist(edit,g_pe.label,true) && !fs::exists("world.txt"));
+        }
+        puts("PASS a person labelled in another script keeps a changeable, resettable saved edit");
         return 0;
     }
     if (phase=="extensions") {

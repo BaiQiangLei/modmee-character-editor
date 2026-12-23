@@ -6,7 +6,8 @@
 //               as read; the character's own clothes off (the whole-look path: lc_arm + cc_pick_person, look_clothes on)
 //   Clothes     test10's Copy clothes (lc_copy / lc_put, dress_v2=1: all they wear but their body, the rest off)
 //   Body        their body parts, body skin and body shape under the character's own head, hair and clothes
-//               (body_presets.inc take: the body preset machine, picked straight from the row)
+//               (body_presets.inc take: the body preset machine, picked straight from the row); "Their height too"
+//               (copy_height, off by default) brings the person's height with it
 //   Head        their head and face (head skin) on the character's own body, hair and clothes (Copy face, face_copy_ui.inc,
 //               ported from 7a5f22a; on Lucia wearing a whole look: the look's "head from" path, cc_pick_head)
 //   Hair        hairstyle, hair colour, beard, eyebrows and their colours (wardrobe kinds 31-35)
@@ -400,6 +401,13 @@ void cpy_clothes(const CcRow& r)
 }
 
 // ---- Body: the body preset machine, picked straight from the row (body_presets.inc take)
+constexpr const char* CPY_NO_HEIGHT = " Their height is not read yet: 'Read everyone once'.";
+// The size slider never makes Jason smaller than he is (cc_other_frame): a smaller person's height changes nothing on him.
+bool cpy_too_small(float size) { return size > 0 && size < cc_size_floor() - 1e-4f; }
+std::string cpy_small_note()
+{
+    return " " + cpy_who() + " cannot get smaller than " + (g_cc_who == PERSCHAR_JASON ? "he" : "she") + " is: the height stays.";
+}
 void cpy_body(const CcRow& r)
 {
     PersonRead donor;
@@ -422,9 +430,9 @@ void cpy_body(const CcRow& r)
     // size with it (a man's height on Lucia), the rest of the alignment in the body machine (body_presets.inc check)
     const bool cross = body_preset::cross_of(donor.model);
     const auto dofs = body_preset::shape_for(donor.model, donor.dofs);
+    const float size = body_preset::size_of(donor.model, donor);  // their height (0: the size stays as it is)
     int shaped = 0;
-    bool sized = false;
-    if (!dofs.empty() || (cross && g_cfg.body_align)) {
+    if (!dofs.empty() || size > 0 || (cross && g_cfg.body_align)) {
         if (g_cc_undo.size() == before)
             cc_mark(0x5B0D);  // (take() made no step of its own: one for the shape)
         for (const auto& [id, v] : dofs)
@@ -432,21 +440,23 @@ void cpy_body(const CcRow& r)
                 g_cc_over[id] = std::clamp(v, CC_MIN_CTL, CC_MAX_CTL);
                 ++shaped;
             }
-        if (cross && g_cfg.body_align && std::isfinite(donor.frame) && donor.frame > 0) {
-            g_cc_size = std::clamp(donor.frame, CC_MIN_SIZE, CC_MAX_SIZE);
-            sized = true;
-        }
+        if (size > 0)
+            g_cc_size = size;
         cc_touch();
     }
     // bodysteal skin match (skin_match, GUESS T-BS8): the new body's zones to the head's tone (or the head to the body's)
     const std::string skin = body_preset::match_skin(("body from " + name).c_str());
     cpy_name_step(g_cc_undo, before, name + "'s body");
-    g_cc_note = "Putting " + name + "'s body on " + cpy_who() + (shaped ? " (their shape too)" : " (their shape is not read yet: 'Read everyone once')") + " - " + cpy_his() +
-                " head, hair and clothes stay." + (skin.empty() ? "" : " " + skin) + " Undo (Ctrl+Z) goes back.";
+    const bool less = cpy_too_small(size), tall = size > 0 && !less;  // (never `small`: Windows headers define it)
+    const char* const with = shaped ? tall ? " (their shape and height too)" : " (their shape too)"
+                           : tall   ? " (their height too, their shape is not read yet: 'Read everyone once')"
+                                    : " (their shape is not read yet: 'Read everyone once')";
+    g_cc_note = "Putting " + name + "'s body on " + cpy_who() + with + " - " + cpy_his() + " head, hair and clothes stay." +
+                (less ? cpy_small_note() : g_cfg.copy_height && !tall ? CPY_NO_HEIGHT : "") + (skin.empty() ? "" : " " + skin) + " Undo (Ctrl+Z) goes back.";
     logf("copy modes: body from %s (model %016llx) asked for on %s - %d of their body controls become the sliders%s%s", name.c_str(),
          static_cast<unsigned long long>(donor.model), cpy_who().c_str(), shaped,
          cross ? (g_cfg.body_align ? " (the other sex: laid on this rig, body_align)" : " (the other sex: as read, body_align=0)") : "",
-         sized ? " and their size" : "");
+         size > 0 ? " and their size" : "");
 }
 
 // ---- Head: Copy face (face_copy_ui.inc) applied at once (its preview kept in the same press: one Undo step). Lucia in a
@@ -687,7 +697,7 @@ void cpy_set_mode(int chip)
         "Copy makeup and tattoos: clicking a person puts on their makeup, nails and tattoos only.",
         "Copy walk: clicking a person gives their walking style only - walking, running and jumping. Fighting stays yours.",
     };
-    g_cc_note = SAY[m];
+    g_cc_note = m == CPY_BODY && g_cfg.copy_height ? "Copy body: clicking a person puts on their body and height only." : SAY[m];
     logf("copy modes: mode %d (%s)", m, CPY_WHAT[m]);
 }
 // the help line under the chips: what a click does now
@@ -697,7 +707,7 @@ std::string cpy_help()
     switch (cpy_mode()) {
     case CPY_ALL: return "Click a person: " + who + " gets their whole look - head, body, hair, makeup - and their clothes. " + who + "'s own clothes come off.";
     case CPY_CLOTHES: return "Click a person: " + who + " wears their clothes and accessories. Everything else stays " + his + " own.";
-    case CPY_BODY: return "Click a person: " + who + " gets their body. " + who + "'s head, hair and clothes stay.";
+    case CPY_BODY: return "Click a person: " + who + (g_cfg.copy_height ? " gets their body and height. " : " gets their body. ") + who + "'s head, hair and clothes stay.";
     case CPY_HEAD: return "Click a person: " + who + " gets their head and face. " + who + "'s hair, makeup, body and clothes stay.";
     case CPY_HAIR: return "Click a person: " + who + " gets their hairstyle, hair colour, beard and eyebrows. Nothing else changes.";
     case CPY_WALK: return "Click a person: " + who + " walks, runs and jumps like them. Fighting, aiming and weapons stay " + his + ".";
@@ -718,6 +728,31 @@ void cpy_log(const char* when)
         return;
     // Compare the visible body with the saved selection when diagnosing an outfit change.
     logf("copy modes: %s - mode %d (%s); %s%s", when, cpy_mode(), CPY_WHAT[cpy_mode()], cpy_now_line().c_str(), body_preset::worn_line().c_str());
+}
+
+// ---- "Their height too" under Copy > Body (modmee.ini copy_height, off by default). Pull request #59 asked for a person's
+// face, body, skin and size on Lucia under her own hair. Head and Body did all of it but the size, which only a body of the
+// other sex brought. A press with that person's body on puts their height on or takes it off again at once, as one Undo
+// step: a click on their row would only say that their body is on already.
+void cpy_height_press(int chip)
+{
+    const bool on = chip >= 0 && chip < 2 ? chip == 1 : !g_cfg.copy_height;
+    const size_t before = g_cc_undo.size();
+    std::string whose;
+    bool read = false;
+    const bool changed = body_preset::height_switch(on, whose, read);
+    ini_set("copy_height", on ? "1" : "0");
+    if (changed)
+        cpy_name_step(g_cc_undo, before, on ? whose + "'s height" : whose + "'s height off");
+    g_cc_note = on ? "Copy body brings the person's height too." : "Copy body leaves the height as it is.";
+    if (on && !whose.empty() && !read)
+        g_cc_note += CPY_NO_HEIGHT;
+    else if (on && changed && cpy_too_small(g_cc_size))
+        g_cc_note += cpy_small_note();
+    else if (changed)
+        g_cc_note += " " + whose + (on ? "'s height is on " + cpy_who() + " now." : "'s height is off again.") + " Undo (Ctrl+Z) goes back.";
+    logf("copy modes: their height too %s (%s%s, size %.3f)", on ? "on" : "off", whose.empty() ? "no person's body on" : whose.c_str(),
+         whose.empty() || read ? "" : ", height not read", g_cc_size);
 }
 
 // ---- bodyback: the Match strength row under Skin match (modmee.ini skin_match_gain, percent of the calibration): a press

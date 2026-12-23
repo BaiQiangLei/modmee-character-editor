@@ -1250,8 +1250,41 @@ std::string worn_line()
         out += " - not the chosen body (" + name(saved.body) + "'s) yet";
     return out;
 }
+// A person's height as the size slider holds it, 0 when it was never read.
+float size_read(const PersonRead& r)
+{
+    return std::isfinite(r.frame) && r.frame > 0 ? std::clamp(r.frame, CC_MIN_SIZE, CC_MAX_SIZE) : 0.f;
+}
+// The size a copied body brings, 0 for none: a person of the other sex brings theirs with body_align, anyone with
+// copy_height ("Their height too", from pull request #59).
+float size_of(uint64_t m, const PersonRead& r)
+{
+    return g_cfg.copy_height || (cross_of(m) && g_cfg.body_align) ? size_read(r) : 0.f;
+}
+bool size_is(float size) { return size > 0 && g_cc_size > 0 && std::fabs(g_cc_size - size) < 1e-4f; }
+// "Their height too" switched on or off. With a person's body on, their height goes on at once, or comes off again where it
+// is still theirs (one Undo step). True: the size changed. `who`: whose body is on (empty: nobody's), `read`: whether their
+// height is known.
+bool height_switch(bool on, std::string& who, bool& read)
+{
+    g_cfg.copy_height = on;
+    const uint64_t m = saved.who == g_cc_who ? saved.body : 0;
+    PersonRead r;
+    read = false;
+    if (!m || m == original || storySex(m) || !person_load(m, r))
+        return false;
+    who = name(m);
+    read = size_read(r) > 0;
+    const float want = size_of(m, r);  // (off: a body of the other sex keeps the size body_align gave it)
+    if (on ? want <= 0 || size_is(want) : want > 0 || !size_is(size_read(r)))  // (off only takes theirs off, never puts it on)
+        return false;
+    cc_mark(0x5B10);
+    g_cc_size = want;
+    cc_touch();
+    return true;
+}
 // bodysteal: the body controls a Copy -> Body wrote come off with "own body" (those still at that person's values) - the
-// record read again, so it works after a restart too; the size their body brought (body_align) too
+// record read again, so it works after a restart too; the size their body brought (size_of) too
 void own_shape(uint64_t m)
 {
     if (!m || m == original || storySex(m))
@@ -1265,8 +1298,7 @@ void own_shape(uint64_t m)
         if (it != g_cc_over.end() && std::fabs(it->second - std::clamp(v, CC_MIN_CTL, CC_MAX_CTL)) < 1e-4f)
             g_cc_over.erase(it), ++n;
     }
-    const bool sized = cross_of(m) && g_cfg.body_align && std::isfinite(r.frame) && r.frame > 0 &&
-                       g_cc_size > 0 && std::fabs(g_cc_size - std::clamp(r.frame, CC_MIN_SIZE, CC_MAX_SIZE)) < 1e-4f;
+    const bool sized = size_is(size_of(m, r));
     if (sized)
         g_cc_size = 0;
     if (n || sized)

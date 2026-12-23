@@ -28,6 +28,9 @@ swap('int wd_kind_of(uint32_t h){\n', 'std::map<uint32_t,int> g_test_kind;\nint 
 swap('bool ol_clothing(uint32_t){return g_ol_clothing;}', 'std::vector<uint32_t> g_test_cloth;\n'
      'bool ol_clothing(uint32_t h){return g_ol_clothing || std::find(g_test_cloth.begin(),g_test_cloth.end(),h)!=g_test_cloth.end();}')
 swap('bool wd_bare_for(uint32_t){return false;}', 'bool g_test_bare=false;\nbool wd_bare_for(uint32_t){return g_test_bare;}')
+# A person's own piece the game does not take for a while.
+swap('bool wd_extra_usable(uint32_t){return true;}', 'std::vector<uint32_t> g_test_off;\n'
+     'bool wd_extra_usable(uint32_t h){return std::find(g_test_off.begin(),g_test_off.end(),h)==g_test_off.end();}')
 
 code += '''
 #include <filesystem>
@@ -316,6 +319,167 @@ void replaced(){
     ++g_wd_gen;load(n);
     CHECK(!contains(shown(),piece(19).h) && contains(shown(),piece(0).h),"worn%s",text(pages(shown())).c_str());
 }
+// The game takes a put-on whole or not at all. One piece it refuses (a mod's, gone with the mod), and the copy in F5 goes
+// on wearing the old clothes. Closing F5 then has to leave the player in them too: in the game on 2026-12-23 the jeans of
+// a saved outfit were refused and its empty row for shorts was carried out all the same.
+void refused(){
+    const auto close=[&](const std::map<int,Outfit>& opening,const Outfit& player,const Outfit& copy){
+        CcDoll d;d.h.lo=2;d.who=g_who_played=g_cc_who;
+        worn=copy;playerList=player;g_now+=60;
+        wd_copy_reset();g_wd_copy_gen=g_wd_gen;g_wd_fitting={};g_wd_exact={};
+        g_cc.open=g_subj.on=false;
+        g_cc_opening_outfit.load=g_load_over_gen;g_cc_opening_outfit.actor=real_player_ptr();
+        g_cc_opening_outfit.tracked=true;g_cc_opening_outfit.picks=opening;
+        wd_close_player(d);
+        const auto put_on=g_wd_exact.items;
+        g_wd_exact={};playerList.clear();worn.clear();
+        return put_on;
+    };
+    const std::vector<std::vector<int>> outfits={{0,10,15},{0,10},{10},{8},{1,4,12,17},{7,14},{29,20},{0,11,24}};
+    const std::vector<std::vector<int>> starts={{0,11,15,24,39},{8,15,17},{7,12,15,22},{9,15},{29,15},{1,4,12,16,15,19}};
+    unsigned cases=0;
+    for(const auto& o:outfits)for(const auto& s:starts)for(bool picked:{false,true}){
+        if(std::any_of(o.begin(),o.end(),[](int k){return pool[k].empty();}) || std::any_of(s.begin(),s.end(),[](int k){return pool[k].empty();}))continue;
+        std::string name;for(int k:o)name+=" "+std::to_string(k);name+=picked?" over picks":" over";for(int k:s)name+=" "+std::to_string(k);
+        const auto start=[&]{
+            fresh();g_test_off.clear();g_wd_extra_off.clear();
+            WearSet a;for(int k:s)su_put(a,k,{piece(k,5)});
+            const Outfit v=wd_merge(body(),a,false);
+            if(picked)g_wear=a;
+            g_wd_seen=v;
+            return v;
+        };
+        std::string bytes=HEAD+"origin worn\n";
+        for(int k:PAGES)if(k!=42)bytes+=std::find(o.begin(),o.end(),k)!=o.end()?row(k,{piece(k,1)}):row(k,{});
+        const auto has=[&](const Outfit& v,int k){return contains(v,piece(k,1).h);};
+        // Refused whole: the player keeps what the copy goes on wearing, piece for piece.
+        auto old=start();auto opening=g_wear.kinds;
+        const int n=put(bytes);++g_wd_gen;load(n);
+        const auto taken=shown();
+        auto now=close(opening,old,old);
+        CHECK(pages(now)==pages(old),"kinds%s, refused: closing leaves%s, F5 shows%s",name.c_str(),text(pages(now)).c_str(),text(pages(old)).c_str());
+        // Taken: as before, the outfit is worn alone.
+        now=close(opening,old,taken);
+        CHECK(pages(now)==pages(taken) && std::all_of(o.begin(),o.end(),[&](int k){return has(now,k);}),"kinds%s, taken: closing leaves%s, F5 shows%s",name.c_str(),
+              text(pages(now)).c_str(),text(pages(taken)).c_str());
+        // A person's own piece the game does not take now is left out, the rest goes on: what is worn in its place stays.
+        for(int k:o){
+            if(!wd_top_bottom(k) && !wd_full_body(k))continue;
+            old=start();opening=g_wear.kinds;++g_wd_gen;load(n);
+            g_test_off={piece(k,1).h};g_wd_extra_off[piece(k,1).h]={};
+            const auto copy=shown();
+            // The half it was for stays dressed. (Not where the rest of the outfit takes the place of what is worn there:
+            // its shirt that of a dress, its bodysuit that of trousers.)
+            const bool alone=std::none_of(o.begin(),o.end(),[&](int j){return j!=k && (wd_full_body(j) || (wd_top_bottom(j) && std::any_of(s.begin(),s.end(),wd_full_body)));});
+            const bool top=wd_full_body(k) || k<10,low=k!=7 && (wd_full_body(k) || k>=10);
+            CHECK(!has(copy,k) && (!alone || ((!top || chest(copy)) && (!low || legs(copy)))),"kinds%s without %d: worn%s",name.c_str(),k,text(pages(copy)).c_str());
+            for(int j:o)if(j!=k)CHECK(has(copy,j),"kinds%s without %d: %d is not on",name.c_str(),k,j);
+            now=close(opening,old,copy);
+            CHECK(pages(now)==pages(copy),"kinds%s without %d: closing leaves%s, F5 shows%s",name.c_str(),k,text(pages(now)).c_str(),text(pages(copy)).c_str());
+            ++cases;
+        }
+        std::filesystem::remove(su_outfit_file(n));
+        cases+=2;
+    }
+    // One piece picked in F5 displaces another kind in the same way. A None the copy has carried out still counts.
+    for(int k:{10,12,14}){
+        fresh();g_test_off.clear();g_wd_extra_off.clear();
+        Outfit old=body();for(auto i:{piece(0),piece(11),piece(15),piece(17)})old.push_back(i);
+        g_wd_seen=old;
+        su_put(g_wear,17,{});
+        wd_replace_conflicts(g_wear,k,piece(k,1));g_wear.kinds[k]={piece(k,1)};
+        if(!g_wear.has(11))g_wear.kinds[11]={};
+        ++g_wd_gen;
+        auto copy=old;std::erase_if(copy,[&](Item i){return i.h==piece(17).h;});
+        const auto now=close({},old,copy);
+        CHECK(pages(now)==pages(copy),"kind %d picked and refused: closing leaves%s, F5 shows%s",k,text(pages(now)).c_str(),text(pages(copy)).c_str());
+        ++cases;
+    }
+    // F5 opened again before the last outfit had reached the player (0.2 s after closing, in the game on 2026-12-23), or
+    // two outfits tried in one visit: the player and the copy wear different clothes when the game refuses the next one.
+    // The player gets what F5 shows. Where the copy has nothing, a None takes off what the player wears; a refused piece
+    // leaves it on, as in 0.42.1.
+    const auto apart=[](const std::map<int,Outfit>& v){WearSet a;for(const auto& [k,row]:v)if(su_outfit_kind(k))a.kinds[k]=row;return wd_blocked_layers(a);};
+    for(const auto& o:outfits)for(const auto& s:starts)for(const auto& p:starts)for(const char* mark:{"origin worn\n",""})for(bool again:{false,true}){
+        const auto none=[](const std::vector<int>& v){return std::any_of(v.begin(),v.end(),[](int k){return pool[k].empty();});};
+        if(none(o) || none(s) || none(p))continue;
+        std::string name=*mark?"worn,":"old file,";for(int k:o)name+=" "+std::to_string(k);
+        name+=" refused, F5 shows";for(int k:s)name+=" "+std::to_string(k);
+        name+=again?", opened with it, the player wore":", the player wore";for(int k:p)name+=" "+std::to_string(k);
+        fresh();g_test_off.clear();g_wd_extra_off.clear();
+        WearSet a,b;
+        for(int k:p)su_put(a,k,{piece(k,9)});
+        for(int k:s)su_put(b,k,{piece(k,5)});
+        const Outfit player=wd_merge(body(),a,false),copy=wd_merge(body(),b,false);
+        g_wear=b;g_wd_seen=copy;
+        std::string bytes=HEAD+mark;
+        for(int k:PAGES)if(k!=42){
+            if(std::find(o.begin(),o.end(),k)!=o.end())bytes+=row(k,{piece(k,1)});
+            else if(*mark)bytes+=row(k,{});
+        }
+        const int n=put(bytes);++g_wd_gen;load(n);
+        const auto set=g_wear.kinds;
+        const auto now=pages(close(again?b.kinds:std::map<int,Outfit>{},player,copy)),f5=pages(copy),old=pages(player);
+        bool right=true;
+        for(int k:PAGES){
+            const Outfit x=now.count(k)?now.at(k):Outfit{},y=f5.count(k)?f5.at(k):Outfit{},z=old.count(k)?old.at(k):Outfit{};
+            right=right && (!y.empty() ? x==y : x.empty() || (x==z && !(set.count(k) && set.at(k).empty())));
+        }
+        CHECK(right,"%s: closing leaves%s, F5 shows%s",name.c_str(),text(now).c_str(),text(f5).c_str());
+        CHECK(!apart(now) || apart(f5) || apart(old),"%s: closing leaves%s, which the game does not wear together",name.c_str(),text(now).c_str());
+        // refused_outfit=0: the clothes worn before stay on, all of them.
+        g_cfg.refused_outfit=false;
+        const auto kept=pages(close(again?b.kinds:std::map<int,Outfit>{},player,copy));
+        g_cfg.refused_outfit=true;
+        CHECK(kept==old,"%s, switch off: closing leaves%s, worn before%s",name.c_str(),text(kept).c_str(),text(old).c_str());
+        std::filesystem::remove(su_outfit_file(n));
+        ++cases;
+    }
+    // The copy has nothing where the refused piece belongs, the player does: the hat and the trousers worn before stay on.
+    // What was taken off in F5 itself (the shorts) is off.
+    for(int k:{17,10,11}){
+        fresh();g_test_off.clear();g_wd_extra_off.clear();
+        Outfit player=body(),copy=body();
+        for(auto i:{piece(0),piece(15),piece(k)})player.push_back(i);
+        for(auto i:{piece(0),piece(15)})copy.push_back(i);
+        if(k==17)player.push_back(piece(10)),copy.push_back(piece(10));
+        g_wd_seen=player;
+        const int refused=k==11?17:k;
+        if(k==11)g_wear.kinds[11]={};
+        g_wear.kinds[refused]={piece(refused,3)};
+        ++g_wd_gen;
+        const auto now=close({},player,copy);
+        CHECK(contains(now,piece(k).h)==(k!=11),"kind %d, %d refused: closing leaves%s, F5 shows%s",k,refused,text(pages(now)).c_str(),text(pages(copy)).c_str());
+        ++cases;
+    }
+    // Nails, a beard or a hair colour can be on without being listed. That is no refused piece: a hat taken off beside
+    // them comes off, though the copy still has it.
+    for(int k:{37,33,32}){
+        if(pool[k].empty())continue;
+        fresh();g_test_off.clear();g_wd_extra_off.clear();
+        Outfit old=body();for(auto i:{piece(0),piece(10),piece(15),piece(17)})old.push_back(i);
+        g_wd_seen=old;g_wear.kinds[17]={};g_wear.kinds[k]={piece(k,1)};++g_wd_gen;
+        const auto now=close({},old,old);
+        CHECK(!contains(now,piece(17).h) && contains(now,piece(0).h) && contains(now,piece(10).h),"kind %d not listed, hat taken off: closing leaves%s",k,text(pages(now)).c_str());
+        ++cases;
+    }
+    // Never worse than in 0.42.1, where the old clothes stayed on. The game's own outfit in F5 is a pair the set's rules
+    // keep apart (a dress over trousers): one of the two would be dropped and the player left without a top.
+    for(bool f5:{true,false}){
+        fresh();g_test_off.clear();g_wd_extra_off.clear();g_cfg.refused_outfit=f5;
+        Outfit player=body(),copy=body();
+        for(auto i:{piece(0),piece(11),piece(15)})player.push_back(i);
+        for(auto i:{piece(8),piece(10),piece(15,2)})copy.push_back(i);
+        g_wd_seen=player;g_wear.kinds[0]={};g_wear.kinds[17]={piece(17,3)};++g_wd_gen;
+        const auto now=close({},player,copy);
+        CHECK(pages(now)==pages(player),"a pair the rules keep apart, switch %d: closing leaves%s, worn before%s",f5,text(pages(now)).c_str(),text(pages(player)).c_str());
+        ++cases;
+    }
+    g_cfg.refused_outfit=true;
+    g_test_off.clear();g_wd_extra_off.clear();
+    assert(cases>=900);
+    printf("%u closes after a refused or left-out piece\n",cases);
+}
 int main(int argc,char** argv){
     g_dir=argv[1];
     g_stack_clothes=g_solo_preview=false;simulateSlot=g_wd_slots_done=true;
@@ -341,11 +505,15 @@ int main(int argc,char** argv){
         if(wrong>before)where+=" "+std::string(name)+" "+std::to_string(wrong-before);
     };
     group("round trips",round_trips);group("leftovers",leftovers);group("displaced",displaced);group("old files",old_files);group("one-piece and bottom",one_piece_and_bottom);
-    group("GTAFits",from_gtafits);group("not certain",not_certain);group("asked again",asked_again);group("replaced",replaced);
+    group("GTAFits",from_gtafits);group("not certain",not_certain);group("asked again",asked_again);group("replaced",replaced);group("refused",refused);
     if(wrong){printf("FAIL %u of %u checks:%s\n",wrong,checked,where.c_str());return 1;}
     printf("PASS %u checks on %d saved outfits: worn ones come back whole and alone, files from before and GTAFits pieces undress nobody\n",checked,files);
 }
 """
+# A player can turn it off, and the log says what is set and what was done.
+for where, needle in (('source/src/plugin.cpp', '"refused_outfit=1\\n"'), ('source/src/plugin.cpp', 'k == "refused_outfit"'), ('source/src/plugin.cpp', 'config: refused_outfit=%d'),
+                      ('source/src/creator.inc', 'a piece of the set was refused - at the close %s'), ('README.md', '| `refused_outfit` |')):
+    assert needle in (rig.parents[1] / where).read_text(encoding='utf-8'), needle
 with TemporaryDirectory() as d:
     exe = Path(d) / 'saved_outfits'
     subprocess.run(['clang++', '-std=c++20', '-O0', '-I', str(src), '-x', 'c++', '-', '-o', str(exe)], input=code.encode(), check=True)

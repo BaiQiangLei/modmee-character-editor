@@ -340,7 +340,7 @@ public:
                 row(0, "Undo", Undo, 0, std::to_string(undo_.size()) + " step" + (undo_.size() > 1 ? "s" : ""));
             row(0, "Reset fit", ResetFit);
             row(2, "Fabric colours");
-            row(4, "Read from the file's materials and textures, gathered into regions. The game paints each region one colour: prints and fine detail do not transfer.");
+            row(4, "Read from the file's materials and textures, gathered into regions.");
             for (size_t r = 0; r < fit.colours.size(); ++r) {
                 Row x;
                 x.kind = 6, x.act = Region, x.arg = int(r);

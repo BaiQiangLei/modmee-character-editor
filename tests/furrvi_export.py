@@ -132,7 +132,8 @@ def fitted(path):
     d = path.read_bytes()
     assert d[:4] == b'MGF1' and struct.unpack_from('<I', d, len(d)-4)[0] == zlib.crc32(d[:-4])
     nv, nt, nr = struct.unpack_from('<3I', d, 20)
-    kind = np.dtype([('pos', '<f4', 3), ('nrm', '<f4', 3), ('uv', '<f4', 2), ('region', 'u1'), ('weld', '<u4'), ('joint', '<u4', 4), ('weight', '<f4', 4)])
+    wide = {1: 4, 2: 8}[struct.unpack_from('<I', d, 4)[0]]  # joints a point
+    kind = np.dtype([('pos', '<f4', 3), ('nrm', '<f4', 3), ('uv', '<f4', 2), ('region', 'u1'), ('weld', '<u4'), ('joint', '<u4', wide), ('weight', '<f4', wide)])
     v = np.frombuffer(d, kind, nv, 92)
     at = 92+nv*kind.itemsize
     idx = np.frombuffer(d, '<u4', nt*3, at)
@@ -291,7 +292,11 @@ with TemporaryDirectory(prefix='modmee-export-') as tmp, ThreadPoolExecutor(3) a
         shown = colours(m)[m['idx']].reshape(-1, 3, 3)
         assert np.array_equal(shown[clear], np.repeat(paint[region][:, None], 3, axis=1)[clear]) and clear.mean() > .99
         assert (0x10, 0xC0, 0x40) in {tuple(c) for c in paint} and len(paint) == (1 if sex == 'jason' else len(paint)) and (sex == 'jason' or len(paint) > 1)
-        assert abs(m['weight'][m['idx']]-by_joint(v['joint'], v['weight'], m['joints'])[idx]).max() < 1e-5
+        # the weights; a Studio file has room for four joints a point: the strongest four, together all of it again
+        given, want = m['weight'][m['idx']], by_joint(v['joint'], v['weight'], m['joints'])[idx]
+        kept = np.where(given > 0, want, 0)
+        assert abs(given-kept/kept.sum(1, keepdims=True)).max() < 1e-5 and abs(np.sort(want, 1)[:, -4:].sum(1)-kept.sum(1)).max() < 1e-5
+        assert kept.sum(1).min() > .8, kept.sum(1).min()
         assert m['about'] == dict(version=1, what='top', body=sex) and m['copyright'] == 'Made by a tester' and m['name'] == name
         assert m['at']['SKEL_L_Hand'][0] > .5 and m['at']['SKEL_R_Hand'][0] < -.5 and m['at']['BM_Head'][1] > .5 and m['at']['BM_L_Foot'][1] < -.85
         faces = m['pos'][m['idx']].reshape(-1, 3, 3)

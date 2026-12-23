@@ -2096,7 +2096,7 @@ ROTATE	회전
 RUN	달리기
 Random	무작위
 Read everyone once	모든 인물 정보 한 번씩 불러오기
-Read from the file's materials and textures, gathered into regions. The game paints each region one colour: prints and fine detail do not transfer.	파일의 재질과 텍스처에서 읽은 색상을 영역별로 묶었습니다. 게임에서는 각 영역을 한 가지 색으로 칠하므로 프린트와 세부 무늬는 옮겨지지 않습니다.
+Read from the file's materials and textures, gathered into regions.	파일의 재질과 텍스처에서 읽은 색상을 영역별로 묶었습니다.
 Read them with my vicerpf.exe	내 vicerpf.exe로 읽기
 Reading	읽는 중
 Reading everyone takes some minutes; you can keep playing. Nothing is put on anyone. After that every look goes on in about a second.	모든 인물의 정보를 읽는 데 몇 분이 걸립니다. 그동안 계속 플레이할 수 있으며 누구에게도 의상을 입히지 않습니다. 완료 후에는 어떤 외모든 약 1초 만에 적용됩니다.
@@ -2774,6 +2774,7 @@ The current outfit doesn't match the active character. Wait for the outfit to fi
 The face shape is back at the game's own (Undo brings it back).	얼굴형을 게임 기본값으로 복원했습니다('실행 취소'로 되돌릴 수 있습니다).
 The game could not draw the extra garment. The original stays on.	게임에서 추가 의상을 표시할 수 없어 원래 의상을 유지했습니다.
 The game had no room for that look just now: pick it again.	방금 게임 내 공간이 부족해 외모를 불러오지 못했습니다. 다시 선택하십시오.
+The game has not loaded this piece right now. Nothing changed. Try it again later.	게임에서 이 항목을 아직 불러오지 않았습니다. 변경된 사항이 없습니다. 잠시 후 다시 시도하십시오.
 The game has this character loaded: its slot frees when you restart the game.	게임에서 이 캐릭터를 불러온 상태입니다. 게임을 재시작하면 슬롯이 비워집니다.
 The game left that piece off. Previous outfit kept (modmee.log has the piece).	게임에서 해당 아이템을 착용하지 못해 이전 복장을 유지했습니다. 아이템 정보는 modmee.log에서 확인하십시오.
 The game refused the outfit. Previous choice kept.	게임에서 복장을 적용할 수 없어 이전 선택을 유지했습니다.

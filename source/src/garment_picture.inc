@@ -171,6 +171,7 @@ bool mount(const std::filesystem::path& file, const mgs::picnote::Note& note, st
     if (!rd(IRIS_AT(pl::RVA_COUNT), n0) || !n0 || n0 > 0xf0)
         return why = "the game's pool count is " + std::to_string(n0), false;
     const std::string path = iris_live::narrow(file);
+    std::string used;  // (the name it was loaded under)
     bool fault = false;
     int before = 0, after = 0, load = 0;
     {
@@ -179,8 +180,7 @@ bool mount(const std::filesystem::path& file, const mgs::picnote::Note& note, st
             return why = "the game's pool lock", false;
         before = resolved(note.keys, fault);
         if (!fault && !before && n0 < MOST_POOLS && g_mounts < MOST_MOUNTS && !path.empty()) {
-            load = pl::seh_load(path.c_str());
-            rd(IRIS_AT(pl::RVA_COUNT), n1);
+            load = pl::load(path, n0, n1, used);
             if (load == 1)
                 after = resolved(note.keys, fault);
         }
@@ -199,10 +199,10 @@ bool mount(const std::filesystem::path& file, const mgs::picnote::Note& note, st
     if (!load)
         return why = path.empty() ? "its folder's name cannot be given to the game's loader" :
                      n0 >= MOST_POOLS || g_mounts >= MOST_MOUNTS ? "there is no room for more pictures until the game is started again (" + std::to_string(n0) + " pools, " + std::to_string(g_mounts) + " garments)" :
-                                                                   "the game's loader refused the file", false;
+                                                                   pl::refusal(path, "the game's loader refused the file"), false;
     ++g_mounts;
     const uintptr_t rec = record_of(note.keys);
-    logf("garment picture: mounted %s as pool %u (%u now), record %llx, %d of 5 names found", path.c_str(), n0, n1, (unsigned long long)rec, after);
+    logf("garment picture: mounted %s as pool %u (%u now), record %llx, %d of 5 names found", used.c_str(), n0, n1, (unsigned long long)rec, after);
     if (n1 != n0 + 1 || !rec || after != 5)
         return why = "mounted, but the game does not find it", false;
     return true;

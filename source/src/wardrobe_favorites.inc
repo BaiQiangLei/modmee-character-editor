@@ -33,6 +33,7 @@ uint64_t wd_favorite_key(int arg)
     const auto item=wd_arg_item(arg);
     return WdFavorites::key(item.h,item.v);
 }
+void wd_keep_starred(size_t at);  // wardrobe_kept.inc: the row itself, for the next start of the game
 void wd_toggle_favorite(const CcRow& row)
 {
     if (!cc_is_wd(g_cc.page) || g_cc.cmp || row.act!=A_WD_PIECE ||
@@ -49,6 +50,7 @@ void wd_toggle_favorite(const CcRow& row)
         return;
     }
     const bool added=g_wd_favorites.has(row.favorite_key);
+    if (added && wd_arg_extra(row.arg)) wd_keep_starred(static_cast<size_t>(row.arg-WD_XARG));
     g_cc_note=(added ? "Added to favorites - " : "Removed from favorites - ")+wd_arg_label(row.arg);
     if (g_wd_favorites_only && !added) su_prev_back("removed favorite");
 }

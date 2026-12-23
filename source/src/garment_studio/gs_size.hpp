@@ -679,4 +679,110 @@ inline std::string shoes(Work& w, const body::Body& b)
     return said;
 }
 
+// ---------------------------------------------------------------- shoes in the file of trousers or of a whole outfit
+// Left on the garment they hang on its hems: a leg is found by the end that is farthest along the cloth (limbs::find_tube), and that was
+// the tip of a shoe. Of a pair of track trousers with their shoes only one leg was found that way, so neither was laid on the body's
+// legs, and both shoes stood beside the feet.
+// Is it one? Seen from above it is longer than wide and closed (a hem or a cuff is a ring). `flat`: the area of its cloth on the ground.
+struct Footprint {
+    Box box;
+    float flat = 0;
+    bool closed(float part) const { return flat > part * std::max(1e-9f, box.size()[0] * box.size()[1]); }
+    bool shoe(float height) const  // height: of the whole garment
+    {
+        const V3 s = box.size();
+        return closed(0.8f) && s[1] > 1.25f * s[0] && s[1] > 0.1f * height && s[1] < 0.45f * height;
+    }
+};
+inline float on_ground(const V3& a, const V3& b, const V3& c) { return 0.5f * std::fabs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])); }
+inline bool pair_of(const Footprint& a, const Footprint& b, float height)
+{
+    const auto alike = [](float x, float y) { return std::min(x, y) > 0.7f * std::max(x, y); };
+    return a.shoe(height) && b.shoe(height) && alike(a.box.size()[1], b.box.size()[1]) && alike(a.flat, b.flat) && std::fabs(a.box.lo[2] - b.box.lo[2]) < 0.05f * height;
+}
+// The shoes as a garment of their own, out of `w`; nothing (and `w` as it was) without a pair at its lower end. For any unit of the file.
+inline std::optional<Work> take_shoes(Work& w, Kind kind)
+{
+    if ((kind != Kind::Bottom && kind != Kind::Full) || w.idx.empty())
+        return std::nullopt;
+    const Box g = box_of(w.pos.begin(), w.pos.end());
+    const float height = g.size()[2], knee = g.lo[2] + height * (kind == Kind::Bottom ? 0.42f : 0.30f), middle_x = g.centre()[0];
+    weld(w);
+    std::vector<uint32_t> up(w.nweld);
+    std::iota(up.begin(), up.end(), 0u);
+    auto top = [&](uint32_t i) {
+        while (up[i] != i)
+            i = up[i] = up[up[i]];
+        return i;
+    };
+    for (size_t t = 0; t + 2 < w.idx.size(); t += 3)
+        for (size_t k = 1; k < 3; ++k)
+            up[top(w.weld[w.idx[t + k]])] = top(w.weld[w.idx[t]]);
+    std::vector<Footprint> piece(w.nweld);
+    std::vector<uint32_t> all;
+    for (size_t t = 0; t + 2 < w.idx.size(); t += 3) {
+        const uint32_t i = top(w.weld[w.idx[t]]);
+        const V3 &a = w.pos[w.idx[t]], &b = w.pos[w.idx[t + 1]], &c = w.pos[w.idx[t + 2]];
+        if (piece[i].box.lo[0] > piece[i].box.hi[0])
+            all.push_back(i);
+        piece[i].box.add(a), piece[i].box.add(b), piece[i].box.add(c), piece[i].flat += on_ground(a, b, c);
+    }
+    std::array<Footprint, 2> shoe;
+    std::vector<uint8_t> of(w.nweld, 0);
+    for (size_t side : {0u, 1u}) {
+        // what lies wholly below the knee and on this side; the one that covers the most ground is the shoe or its sole
+        std::vector<uint32_t> low;
+        for (uint32_t i : all) {
+            const Box& b = piece[i].box;
+            const float over = side ? b.hi[0] - middle_x : middle_x - b.lo[0];  // (so far across the middle)
+            if (b.hi[2] < knee && (side ? b.centre()[0] < middle_x : b.centre()[0] > middle_x) && over < 0.15f * std::max(b.size()[0], 1e-6f))
+                low.push_back(i);
+        }
+        if (low.empty())
+            return std::nullopt;
+        std::sort(low.begin(), low.end(), [&](uint32_t i, uint32_t j) { return piece[i].flat != piece[j].flat ? piece[i].flat > piece[j].flat : i < j; });
+        Footprint& s = shoe[side];
+        s = piece[low[0]], of[low[0]] = 1;
+        // ... with everything over it: upper, tongue, laces. (A ring above it is the hem of the trousers.)
+        for (const bool rings : {false, true})
+            for (uint32_t i : low) {
+                const Footprint& p = piece[i];
+                const float spare = 0.02f * height;
+                if (of[i] || (!p.closed(0.35f) && !rings) || (rings && p.box.centre()[2] > s.box.hi[2]) || p.box.lo[0] < s.box.lo[0] - spare || p.box.hi[0] > s.box.hi[0] + spare ||
+                    p.box.lo[1] < s.box.lo[1] - spare || p.box.hi[1] > s.box.hi[1] + spare)
+                    continue;
+                of[i] = 1, s.flat += p.flat, s.box.add(p.box.lo), s.box.add(p.box.hi);
+            }
+        if (s.box.lo[2] > g.lo[2] + 0.06f * height)
+            return std::nullopt;
+    }
+    if (!pair_of(shoe[0], shoe[1], height))
+        return std::nullopt;
+    std::vector<uint8_t> mine(w.pos.size(), 0), rest(w.pos.size(), 0);
+    size_t n = 0;
+    for (size_t v = 0; v < w.pos.size(); ++v)
+        mine[v] = of[top(w.weld[v])], rest[v] = !mine[v], n += rest[v];
+    if (!n)
+        return std::nullopt;
+    Work out = w;
+    only(out, mine), only(w, rest);
+    return out;
+}
+// ... and back: one garment again
+inline void join(Work& w, const Work& o)
+{
+    const uint32_t n = uint32_t(w.pos.size());
+    auto put = [&](auto& to, const auto& from) {
+        if (to.size() == n && from.size() == o.pos.size())
+            to.insert(to.end(), from.begin(), from.end());
+    };
+    if (w.tri_colour.size() == w.triangles() && o.tri_colour.size() == o.triangles())
+        w.tri_colour.insert(w.tri_colour.end(), o.tri_colour.begin(), o.tri_colour.end());
+    for (uint32_t i : o.idx)
+        w.idx.push_back(n + i);
+    put(w.nrm, o.nrm), put(w.uv, o.uv), put(w.part, o.part), put(w.tint, o.tint), put(w.sj, o.sj), put(w.sw, o.sw), put(w.limb, o.limb), put(w.region, o.region);
+    w.pos.insert(w.pos.end(), o.pos.begin(), o.pos.end());
+    weld(w);
+}
+
 }  // namespace mgs::size

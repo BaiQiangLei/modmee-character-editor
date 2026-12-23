@@ -234,6 +234,7 @@ bool wd_index_partial()
     return g_wd_group_fail || g_wd_slot_fail || g_wd_kit_incomplete || g_wd_library.incomplete ||
            g_wd_item_piece.empty() || (!g_wd_library.pending.empty() && g_wd_library.accepted.empty());
 }
+#include "wardrobe_kept.inc"
 void wd_extra_build(WdSlice slice = {})
 {
     if (g_wd_unavailable || g_wd_extra_done || g_wd_kind_slots.empty() || g_people.empty() ||
@@ -245,7 +246,7 @@ void wd_extra_build(WdSlice slice = {})
         return;
     }
     static WdExtraBuild build;
-    static size_t hair = 0, baked = 0, owner = 0, piece = 0;
+    static size_t hair = 0, baked = 0, owner = 0, piece = 0, kept = 0, back = 0;
     static bool initialized = false;
     static std::unordered_map<uint64_t, size_t> person;
     static std::unordered_set<uint32_t> body_places;
@@ -316,8 +317,16 @@ void wd_extra_build(WdSlice slice = {})
         const int sx = cc_sex(who.first, cc_tag(who.first));
         build.add(p.h, p.v, m, k, sx == 1 ? 2 : sx == 2 ? 1 : 0, who.second + "'s " + WD_ONE[k]);
     }
+    // Starred rows of an earlier session that this one does not have.
+    if (wd_load_kept())
+        while (kept < g_wd_kept.rows.size()) {
+            if (slice.expired()) return;
+            back += wd_put_back(build, g_wd_kept.rows[kept++]);
+        }
     if (!build.finish(slice) || slice.expired()) return;
     build.publish();
+    if (back) logf("wardrobe: %zu favorites of an earlier session put back", back);
+    wd_kept_settle();
     logf("wardrobe: %zu extra rows %s, library accepted %zu/%zu", g_wd_extra.size(),
          wd_index_partial() ? "partial" : "ready",
          g_wd_library.accepted.size(), g_wd_library.pending.size());
@@ -1447,6 +1456,13 @@ void wd_press(int act, int arg, int chip)
             return;
         if (wd_arg_extra(arg) && !wd_stock_ready(g_wd_extra[arg - WD_XARG]))
             return;
+        if (wd_arg_extra(arg) && !wd_kept_wake(static_cast<size_t>(arg - WD_XARG))) {
+            const auto worn = w.kinds.find(wd_arg_kind(arg));
+            if (worn == w.kinds.end() || !wd_marked(worn->second, wd_arg_item(arg))) {
+                g_cc_note = "The game has not loaded this piece right now. Nothing changed. Try it again later.";
+                return;
+            }
+        }
         if ((!g_pe.on || !g_wd_wear_any) && wd_garment(wd_arg_kind(arg))) {
             arg = wd_garment_arg(arg, wd_clothing_body());
             if (arg < 0) {

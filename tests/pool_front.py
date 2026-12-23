@@ -111,6 +111,20 @@ code = r"""
 #define __except(x) else if (false)
 #define EXCEPTION_EXECUTE_HANDLER 1
 using DWORD = uint32_t; using HMODULE = void*; using LPCWSTR = const wchar_t*;
+#define WINAPI
+constexpr unsigned CP_UTF8 = 65001;  // (what the loader is asked by which name: tests/pool_names.py)
+int MultiByteToWideChar(unsigned, DWORD, const char*, int, wchar_t*, int) { return 0; }
+DWORD GetLastError() { return 0; }
+void SetLastError(DWORD) {}
+using BOOL = int; constexpr BOOL FALSE = 0; constexpr DWORD MAX_PATH = 260;
+struct FILETIME { DWORD low, high; };
+struct WIN32_FILE_ATTRIBUTE_DATA { DWORD dwFileAttributes; FILETIME ftCreationTime, ftLastAccessTime, ftLastWriteTime; DWORD nFileSizeHigh, nFileSizeLow; };
+enum { GetFileExInfoStandard };
+int WideCharToMultiByte(unsigned, DWORD, const wchar_t*, int, char*, int, const char*, BOOL*) { return 0; }
+DWORD GetTempPathW(DWORD, wchar_t*) { return 0; }  // (no temp folder: no copy)
+BOOL CreateDirectoryW(const wchar_t*, void*) { return 0; }
+BOOL GetFileAttributesExW(const wchar_t*, int, void*) { return 0; }
+BOOL CopyFileW(const wchar_t*, const wchar_t*, BOOL) { return 0; }
 int checks, bad;
 #define WANT(x, ...) do { ++checks; if (!(x)) { ++bad; printf("FAIL line %d [%s]: %s ", __LINE__, form.c_str(), #x); printf("" __VA_ARGS__); puts(""); } } while (0)
 std::string form;  // what the small game looks like now
@@ -214,6 +228,7 @@ constexpr uintptr_t RVA_LOCK_FN = 0x4b40, RVA_UNLOCK_FN = 0x4d9dab0;
 bool seh_lock(uintptr_t a, bool on) { game_lock(a, on); return true; }
 """ + part(live, "struct Lock {", "struct Cat {") + "}\n" + pool + probe + r"""
 std::string utf8(const std::filesystem::path& p) { return p.string(); }
+std::string narrow(const std::filesystem::path& p) { return p.string(); }
 }
 """ + part(plugin, "std::string trim(std::string s)", "\n}\n", True) + part(plugin, "#define MM_NAME", "\n", True) + part(plugin, "const char* DEFAULT_INI =", ";\n", True) + r"""
 std::filesystem::path INI;  // the editor's settings: in the plugins folder, two above the character's own

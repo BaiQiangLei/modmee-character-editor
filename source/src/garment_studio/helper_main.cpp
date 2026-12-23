@@ -426,13 +426,14 @@ bool ini_on(const fs::path& plugins, const char* key, bool otherwise)
     return v.empty() ? otherwise : v == "1" || v == "true" || v == "on" || v == "yes";
 }
 // Fit a garment. modmee.ini garment_fit=0 places it the way 0.42.0 did; so does a fit that fails the new way, with a note.
+// garment_muscles=0 binds it as 0.42.1 did: to the four strongest joints of the skin, 72 a garment.
 pipe::FitOut fit_it(const Plan& plan, const fs::path& plugins, const Job& job)
 {
     if (!ini_on(plugins, "garment_fit", true))
         return pipe::fit(plan, plugins, job, true);
     std::string why;
     try {
-        return pipe::fit(plan, plugins, job);
+        return pipe::fit(plan, plugins, job, false, ini_on(plugins, "garment_muscles", true));
     } catch (const Cancelled&) {
         throw;
     } catch (const std::exception& e) {  // (whatever it was: the old way is still there)
@@ -756,7 +757,7 @@ int main(int argc, char** argv)
     std::vector<std::string> v(argv + 1, argv + argc);
 #endif
     if (v.size() == 1 && v[0] == "--version") {
-        puts("Modmee Garment Studio 1 (0.42.1)");
+        puts("Modmee Garment Studio 1 (0.42.2)");
         return 0;
     }
 #ifdef MGS_TEST_PINS

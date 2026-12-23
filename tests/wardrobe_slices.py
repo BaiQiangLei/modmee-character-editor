@@ -20,6 +20,8 @@ code = r'''
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -27,6 +29,8 @@ code = r'''
 #include <vector>
 #include "zrox_tables.hpp"
 #include "people_slots.inc"
+#include "core/favorites.hpp"
+#include "core/kept_rows.hpp"
 ''' + part('plugin.cpp','struct Item {','bool g_pool_ok') + part(
     'plugin.cpp','template <size_t N>\nbool in(', 'bool is_known_identity('
 ) + part('plugin.cpp','#include "people_adult.inc"','bool complete_look_legs(') + r'''
@@ -54,6 +58,7 @@ std::vector<Item> coll_items(uint32_t c,bool* complete=nullptr){
     return {{current,1}};
 }
 void coll_release(uint32_t c){assert(c==1 && held);held=false;++releases;}
+struct {bool favorite_rows=true;} g_cfg;
 int appear_sub(uint32_t){return -1;}
 void logf(const char*,...){}
 void tk_lap(const char*){}
@@ -114,6 +119,14 @@ int cc_tag(const std::string&){return 0;}
 int cc_sex(const std::string&,int){return 1;}
 bool dv2_on(){return true;}
 int dv2_kind(uint32_t h){return wd_kind_of(h);}
+// No favorites here: the rows are those of the tables and of the game alone (tests/kept_rows.py has the rest).
+std::filesystem::path g_dir="no such folder";
+using WdFavorites=modmee::wardrobe::Favorites;
+WdFavorites g_wd_favorites;
+bool wd_load_favorites(){return true;}
+bool publish_file(const std::filesystem::path&,bool,auto,auto){assert(false);return false;}
+struct PersonRead{};
+bool person_load(uint64_t,PersonRead&){assert(false);return false;}
 ''' + part('wear_ui.inc','const char* const WD_ONE[]', '// ---- lookfilter:') + r'''
 struct { bool loaded=true, open=false; } g_cc;
 bool g_load_screen=false, g_who_played=true;

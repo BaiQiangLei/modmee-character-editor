@@ -1,6 +1,8 @@
 """Use private synthetic thumbnails only, never game assets or the desktop."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import errno
 import io
 import sys
 
@@ -43,6 +45,16 @@ with TemporaryDirectory() as tmp:
     install_cards.progress(target,dict(list(paths.items())[:1]),'png',lambda:['idle'])
     assert len(bundle.validate(partial.read_bytes(),'png'))==2
     pack.write_bytes(b'previous')
+    # The disk fills up while the previous pack is backed up (half of it reached the disk): the pack stays,
+    # no part of the backup is left under its name, and once there is room the next install backs it up.
+    def disk_full(src,out,*args):
+        out.write(src.read()[:4])
+        raise OSError(errno.ENOSPC,'No space left on device')
+    with patch('shutil.copyfileobj',disk_full):
+        try:install_cards.install(folder,target,'png',lambda:['idle'])
+        except OSError:pass
+        else:raise AssertionError('Backup write fault ignored')
+    assert pack.read_bytes()==b'previous' and not list(pack.parent.glob('*.bak')) and not list(pack.parent.glob('*.tmp'))
     def reject(probe):
         try:install_cards.install(folder,target,'png',probe)
         except (RuntimeError,ValueError):return
@@ -59,4 +71,4 @@ with TemporaryDirectory() as tmp:
     reject(lambda:['idle'])
     assert pack.read_bytes()==saved
     assert not list(pack.parent.glob('*.tmp'))
-print('PASS 5350 catalogue rows, game guard, interrupted publish, default cards, backup, cache hit, corruption')
+print('PASS 5350 catalogue rows, game guard, interrupted publish, default cards, backup, backup on a full disk, cache hit, corruption')

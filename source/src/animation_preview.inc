@@ -7,10 +7,27 @@ struct Preview {
     vise::NativeHandle copy{};
     uint32_t generation=0,base=0,animation=0,style=0,priorStyle=0;
     int mode=0,page=0;
-    double end=0,audit=0;
+    double end=0,audit=0,judge=0;
+    float asked=0,told=-1.f;        // the pace we asked for, the speed the game reports
+    float least=1e9f,most=-1e9f;    // the feet's distance so far
+    int looks=0;
     std::string choice;
-    bool checked=false;
+    bool checked=false,judged=false;
 } live;
+// How far apart the feet are, in metres, -1 when they cannot be read. A step changes it by half a metre; turning or moving
+// the model does not change it at all. Reading only, with the calls the F5 view uses for the same feet.
+float feet_apart(uintptr_t actor){
+    StSkel s;
+    if(!site_ok(S_BONE_ID_TO_IDX) || !site_ok(S_SKEL_WORLD_POS) || !st_open(actor,s))return -1.f;
+    StV4 at[2];
+    const char* const names[2]={"skel_l_foot","skel_r_foot"};
+    for(int i=0;i<2;++i){
+        const int b=un_bone_idx(s.obj,st_bone_id(names[i]));
+        if(b<0 || !st_world_pos(s.obj,b,at[i]) || !std::isfinite(at[i].x+at[i].y+at[i].z))return -1.f;
+    }
+    const float x=at[0].x-at[1].x,y=at[0].y-at[1].y,z=at[0].z-at[1].z;
+    return std::sqrt(x*x+y*y+z*z);
+}
 bool owned(){
     return live.actor && live.generation==g_load_over_gen && !in_load() &&
            live.actor==g_doll.ptr && live.actor==g_subj.ptr && g_editor_peds.count(live.actor) &&
@@ -71,9 +88,27 @@ void start(int chip){
     if(k.style && live.priorStyle!=walk::UNREAD && live.priorStyle!=k.style && walk::in_table(k.style)){
         live.style=k.style;walk::set_style(live.copy,k.style);
     }
-    live.end=g_now+6.;live.audit=g_now+.35;
+    live.end=g_now+6.;live.audit=g_now+.35;live.judge=g_now+2.;
     g_cc_note="Six-second preview. Stop returns to idle.";
     logf("motion preview: %s on editor copy, style=%08x loco=%08x",mode==1?"walk":"run",live.style,k.loco);
+}
+// GUESS (0.42.2, #87): what the game reports is the speed the body wants to move at, not the pace we asked for, and in every
+// saved log it was 0.00 for this model, which is held in its place: each preview ended after a third of a second. So the legs
+// decide now: they get two seconds. Only when the feet cannot be read does the reported speed decide, as in 0.42.1.
+void judge(){
+    const float apart=feet_apart(live.actor);
+    if(apart>=0.f){
+        live.least=std::min(live.least,apart);live.most=std::max(live.most,apart);++live.looks;
+    }
+    if(g_now<live.judge || !live.checked)return;
+    live.judged=true;
+    const bool seen=live.looks>1;
+    const float moved=seen?live.most-live.least:-1.f;
+    const bool walks=seen?moved>=.08f:live.told>.05f;
+    logf("motion preview: after 2 s the legs %s (the feet's distance changed by %.2f m, looked at %d times; asked for %.1f, "
+         "game reported %.2f, held in place %d)%s",!seen?"could not be read":walks?"move":"do not move",moved,live.looks,
+         live.asked,live.told,cc_q(0xA848BFF0F7C2B682ULL,live.copy),walks?"":" - ended");
+    if(!walks){stop();g_cc_note="The preview model stayed still.";}
 }
 void tick(){
     if(!live.mode)return;
@@ -90,9 +125,10 @@ void tick(){
     if(!live.checked && g_now>=live.audit){
         vise::NativeCall q{};q.push_handle(live.copy);
         const float applied=call(readBlend,q)?q.return_f32():-1.f;
-        live.checked=true;
+        live.checked=true;live.asked=speed;live.told=applied;
         logf("motion preview: requested %.1f, game reported %.2f",speed,applied);
-        if(!(applied>.05f)){stop();g_cc_note="The preview model stayed still.";}
+        if(!g_cfg.walk_preview && !(applied>.05f)){stop();g_cc_note="The preview model stayed still.";}
     }
+    if(g_cfg.walk_preview && live.mode && !live.judged)judge();
 }
 } // namespace motion_preview

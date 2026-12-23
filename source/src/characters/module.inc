@@ -183,9 +183,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
         return VISE_ERR_NOT_FOUND;
     m32::path32=dir;
     auto& arm=m32::batch[0];arm.stem=v.stem;arm.kit=v.kit;arm.mesh=v.mesh[0];arm.stock=v.combined;
-    m32::pool::pathStorage32=(dir/L"pack"/L"variants.ttpf").string();
+    m32::pool::pathStorage32=iris_live::utf8(dir/L"pack"/L"variants.ttpf"); // (for the log; string() throws on letters outside Windows' code page)
     m32::pool::kPath=m32::pool::pathStorage32.c_str();
     memcpy(m32::pool::keys,v.keys,sizeof(v.keys));
+    iris_live::pool::g_drives=m32::pool::drives_wanted(); // (its model files are named to the game before the pictures are)
     photo::stream10::names=v.mesh;photo::stream10::atlasKey=v.combined;
 
     if(core_init(host,dir.c_str())||!g_log)return VISE_ERR_NOT_FOUND;
@@ -195,7 +196,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
         core_shutdown();
         return VISE_ERR_NOT_FOUND;
     }
-    g_cfg.import_kit=(dir/L"kits").string();logf("import character pid=%lu bank=%u",GetCurrentProcessId(),i);
+    g_cfg.import_kit=dir/L"kits";logf("import character pid=%lu bank=%u",GetCurrentProcessId(),i);
     return VISE_OK;
 }
 // Called synchronously under the same editor gate as step. Only prepare
@@ -256,7 +257,7 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
     if(mode==0){*actor=ai::mage::current11().kit;return 0;}
     if(mode==1){
         retryNotice=0;
-        g_cfg.import_kit=(ai::mage::path32/L"kits").string();
+        g_cfg.import_kit=ai::mage::path32/L"kits";
         if(delivered){
             const bool gone=noEntity(trial.life.h),prior=trial.life.birth.live(trial.actor);
             const bool camera=cameraGone(),drained=at::drained(),off=gone && !prior && camera && drained && stream10::off();

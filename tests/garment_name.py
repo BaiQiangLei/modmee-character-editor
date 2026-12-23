@@ -413,6 +413,21 @@ second = common + r'''
 #define __try try
 #define __except(x) catch (...)
 #define CORE_VERSION "9.9.9"
+#define WINAPI
+using DWORD = uint32_t;
+constexpr unsigned CP_UTF8 = 65001;  // (by which name the loader is asked: tests/pool_names.py)
+int MultiByteToWideChar(unsigned, DWORD, const char*, int, wchar_t*, int) { return 0; }
+DWORD GetLastError() { return 0; }
+void SetLastError(DWORD) {}
+using BOOL = int; constexpr BOOL FALSE = 0; constexpr DWORD MAX_PATH = 260;
+struct FILETIME { DWORD low, high; };
+struct WIN32_FILE_ATTRIBUTE_DATA { DWORD dwFileAttributes; FILETIME ftCreationTime, ftLastAccessTime, ftLastWriteTime; DWORD nFileSizeHigh, nFileSizeLow; };
+enum { GetFileExInfoStandard };
+int WideCharToMultiByte(unsigned, DWORD, const wchar_t*, int, char*, int, const char*, BOOL*) { return 0; }
+DWORD GetTempPathW(DWORD, wchar_t*) { return 0; }  // (no temp folder: no copy)
+BOOL CreateDirectoryW(const wchar_t*, void*) { return 0; }
+BOOL GetFileAttributesExW(const wchar_t*, int, void*) { return 0; }
+BOOL CopyFileW(const wchar_t*, const wchar_t*, BOOL) { return 0; }
 ''' + code_table + r'''
 // ---- the small game
 uintptr_t g_base = 0;  // its image: zero but for the code bytes above and what a case puts there

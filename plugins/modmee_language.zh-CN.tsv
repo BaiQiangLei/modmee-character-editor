@@ -1162,7 +1162,7 @@ ROTATE	旋转
 RUN	跑步
 RawStreamer not ready (its vtable is not the 1.0.2.1 one)	RawStreamer 未就绪（它的 vtable 不是 1.0.2.1 的）
 Read everyone once	读取所有人一次
-Read from the file's materials and textures, gathered into regions. The game paints each region one colour: prints and fine detail do not transfer.	从文件的材质和贴图读取颜色，并汇总为若干区域。游戏为每个区域涂一种颜色：印花和细节不会保留。
+Read from the file's materials and textures, gathered into regions.	从文件的材质和贴图读取颜色，并汇总为若干区域。
 Read them with my vicerpf.exe	用我的 vicerpf.exe 读取
 Reading	读取中
 Reading everyone takes some minutes; you can keep playing. Nothing is put on anyone. After that every look goes on in about a second.	读取所有人需要几分钟；你可以继续游戏。不会给任何人换装。之后每个外观约一秒即可完成穿戴。
@@ -1442,6 +1442,7 @@ The game could not draw the extra garment. The original stays on.	游戏无法�
 The game did not take these pieces just now: nothing was put on	游戏刚才没有接受这些单品：没有穿上任何东西
 The game dropped a tattoo. Previous selection restored. Try another placement.	游戏丢弃了一个纹身。已恢复之前的选择。请尝试其他位置。
 The game had no room for that look just now: pick it again.	游戏刚才没有空间加载那个外观：请重新选择。
+The game has not loaded this piece right now. Nothing changed. Try it again later.	游戏目前尚未加载此物品。未做任何更改。请稍后再试。
 The game left a layer off. Previous outfit restored.	游戏漏掉了一层。已恢复之前的服装。
 The game left that piece off. Previous outfit kept (modmee.log has the piece).	游戏没有穿上那件单品。已保留之前的服装（modmee.log 中有该单品）。
 The game refused the outfit. Previous choice kept.	游戏拒绝了这套服装。已保留之前的选择。

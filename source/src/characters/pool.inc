@@ -27,7 +27,7 @@ bool file_ok(std::string& why) {
     if(!(receipt>>kSize>>kCrc>>a>>b1>>c) || !(asked>>x>>y>>z) ||
        a!="CUSTOM" || b1!="MODEL" || c!="ATLAS" || a!=x || b1!=y || c!=z ||
        (asked>>x) || (receipt>>x) || kSize<131072||kSize>16777216||kSize%256){why="RGB verification";return false;}
-    std::ifstream f(kPath,std::ios::binary);
+    std::ifstream f(path32/L"pack"/L"variants.ttpf",std::ios::binary);
     if (!f) { why = "pool file missing"; return false; }
     std::vector<char> b(kSize + 1);
     f.read(b.data(), b.size());
@@ -41,11 +41,6 @@ bool file_ok(std::string& why) {
     return true;
 }
 uintptr_t seh_find(uint64_t k, bool& fault) { return iris_live::pool::seh_find(k, fault); }
-int seh_load(const char* p) {       // 1 ok, 0 refused by the engine, -1 fault
-    using Fn = uint8_t (*)(const char*);
-    __try { return reinterpret_cast<Fn>(g_base + RVA_LOAD)(p) ? 1 : 0; }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
-}
 void lock() { reinterpret_cast<void (*)(uintptr_t)>(g_base + RVA_LOCK)(g_base + RVA_CHANGE_LOCK); }
 void unlock() { reinterpret_cast<void (*)(uintptr_t)>(g_base + RVA_UNLOCK)(g_base + RVA_CHANGE_LOCK); }
 int resolved(bool& fault) { int n = 0; for (auto k : keys) n += seh_find(k, fault) != 0; return n; }
@@ -57,17 +52,20 @@ void status() {
 }
 // An imported character is a module of its own that reads no settings. lookup_front turns a guess off (iris_live.inc kept_find), so it
 // has to count here too: from the editor's modmee.ini, two folders above the slot, read as load_cfg reads it. Not readable: as 0.
-bool front_wanted() {
+// hidden_drives (iris_live.inc g_drives) the same way.
+int editor_switch(const char* name, int most) {
     std::ifstream f(path32.parent_path().parent_path()/L"modmee.ini");
-    bool on = bool(f);
+    int on = f ? 1 : 0;
     for (std::string line; std::getline(f, line);) {
         const auto eq = line.find('=');
-        if (eq == std::string::npos || trim(line.substr(0, eq)) != "lookup_front") continue;
+        if (eq == std::string::npos || trim(line.substr(0, eq)) != name) continue;
         const std::string v = trim(line.substr(eq + 1));
-        on = v == "1" || v == "true" || v == "on" || v == "yes";
+        on = v == "1" || v == "true" || v == "on" || v == "yes" ? 1 : v == "2" && most == 2 ? 2 : 0;
     }
     return on;
 }
+bool front_wanted() { return editor_switch("lookup_front", 1) == 1; }
+int drives_wanted() { return editor_switch("hidden_drives", 2); }
 bool mount() {
     if (state) { status(); return state == 1; }
     std::string why;
@@ -79,6 +77,7 @@ bool mount() {
         return false;
     };
     iris_live::pool::g_front = front_wanted();
+    iris_live::pool::g_drives = drives_wanted();
     if (!abi()) return refused("pool loader");
     // The import compares the game's search for models (+257fe90) as well, but only later, with its files loaded. A mod that hooks the
     // texture find can have hooked that search too (ExtendedShops 1.2 does): then no, here and before anything is loaded, as 0.42.0.
@@ -97,11 +96,12 @@ bool mount() {
     bool fault = false;
     int before = 0, load = 0, after = 0;
     uint32_t n1 = 0;
+    const std::string name = iris_live::narrow(path32/L"pack"/L"variants.ttpf");
+    std::string used;
     lock();
     before = resolved(fault);
-    if (!fault && before == 0) {
-        load = seh_load(kPath);
-        n1 = val<uint32_t>(g_base + RVA_COUNT, 0);
+    if (!fault && before == 0 && !name.empty()) {
+        load = iris_live::pool::load(name, n0, n1, used);
         if (load == 1) after = resolved(fault);
     }
     unlock();
@@ -125,9 +125,10 @@ bool mount() {
          unsigned(val<uint8_t>(g_base + RVA_MERGED, 0)), unsigned(val<uint8_t>(g_base + RVA_CHANGED, 0)));
     if (load == 1 && n1 == n0 + 1 && rn == 5 && live == 1 && !mask && k0 == keys[0] && after == 5) {
         state = 1;
-        logf("POOL: mounted %s, 5 private keys registered (not yet shown on anyone)", kPath);
+        logf("POOL: mounted %s, 5 private keys registered (not yet shown on anyone)", used.c_str());
         return true;
     }
+    if (!load) logf("POOL: refused - %s", name.empty() ? "its folder's name cannot be given to the game's loader" : iris_live::pool::refusal(name, "the engine refused the pool file").c_str());
     logf("POOL: not usable - no pool arm will run with this core");
     return false;
 }

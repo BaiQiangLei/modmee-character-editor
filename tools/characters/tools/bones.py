@@ -176,6 +176,12 @@ def by_words(names, parent):
         k = first(None, part)
         if k is not None:
             found[part] = k
+    if 'Neck' not in found:
+        # Reallusion (Character Creator, iClone) calls its two neck bones NeckTwist01 and NeckTwist02.
+        k = next((i for i in order if [w for w in words(names[i]) if w not in NOISE and not w.isdigit()] ==
+                  ['neck', 'twist']), None)
+        if k is not None:
+            found['Neck'] = k
     for s in 'LR':
         got = {p: first(s, p) for p in PART}
         leg = got['Leg']

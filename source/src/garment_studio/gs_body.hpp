@@ -97,16 +97,25 @@ inline uint32_t cloth_joint(uint32_t joint)
     return it == all.end() ? joint : it->second;
 }
 
+constexpr size_t INFLUENCES = 8;  // so many joints one point of the game's skin follows at most, and one of a garment
+
 struct Body {
     int sex = 1;  // 1 male body (mr1, Jason), 2 female body (fr1, Lucia)
     bool real = false;
     bool as_0420 = false;  // garments are fitted to it the way 0.42.0 did (modmee.ini garment_fit=0)
+    // Garments follow every joint the skin under them follows. The game shapes the two leads by the sizes of small muscle joints (Jason
+    // about 145 of them, on his arms, shoulders, back and calves), which the body files do not show. Cloth that knows only some of
+    // them stays behind, and arms and shoulders come through. false: the 4 strongest and at most 72 joints a garment, as 0.42.1
+    // (modmee.ini garment_muscles=0; always so with garment_fit=0).
+    bool muscles = false;
     std::string source = "mannequin";
     std::vector<V3> pos, nrm;
     std::vector<std::array<uint32_t, 3>> tris;
     std::vector<uint8_t> region;
     std::vector<std::array<uint32_t, 4>> joint;  // joint hash ids (joaat of the bone name)
     std::vector<std::array<float, 4>> weight;    // sum 1
+    std::vector<std::array<uint32_t, INFLUENCES>> every_joint;  // the same with all of them (empty: the 4 above are all)
+    std::vector<std::array<float, INFLUENCES>> every_weight;
     Joints joints;                               // measures: where the body narrows and bends, told by its surface
     Joints rest;                                 // where its limbs really turn: the joints of the game's skeleton at rest
     std::vector<std::array<float, 5>> share;     // per point: how much of its weight is trunk, arm L, arm R, leg L, leg R
@@ -684,6 +693,14 @@ inline Body from_pieces(int sex, const std::vector<Piece>& pieces)
             for (auto& x : w)
                 x = sum > 0 ? x / sum : 0;
             b.joint.push_back(j), b.weight.push_back(w);
+            std::array<uint32_t, INFLUENCES> every{};
+            std::array<float, INFLUENCES> part{};
+            sum = 0;
+            for (const auto& x : inf)
+                sum += x.first;
+            for (size_t k = 0; k < std::min(INFLUENCES, inf.size()); ++k)
+                every[k] = inf[k].second, part[k] = inf[k].first / sum;
+            b.every_joint.push_back(every), b.every_weight.push_back(part);
         }
         for (const auto& t : G.tris)
             b.tris.push_back({t[0] + first, t[1] + first, t[2] + first});

@@ -10,12 +10,14 @@ ASan/UBSan, makes self-made fixtures (tests/_garment_fixtures.py: no game data) 
   - game files set up in F5 by the player's vicerpf (a mock) or from an AutoFit folder (read only);
   - the kit read back with the repository's own decoders (tools/clothing/app/gta6imp), its manifest, embedded name,
     joint tables, weights and region marks; source, reference and AutoFit files unchanged;
+  - cloth that follows the many small joints which give the leads their shape (muscles), and the way without them;
   - two leads kept apart, cancellation, a stale plan, a changed source, a damaged saved garment, delete and put back;
   - the F5 pages replayed with the real converter (tests/garment_studio.cpp replay).
 Set MODMEE_EVIDENCE=<new folder> to keep previews and a JSON report.
 """
 import hashlib
 import json
+import math
 import os
 import shutil
 import signal
@@ -24,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -62,10 +65,11 @@ def answer(r, kind):
 def mgf(path):
     d = Path(path).read_bytes()
     assert d[:4] == b'MGF1' and struct.unpack_from('<I', d, len(d) - 4)[0] == (__import__('zlib').crc32(d[:-4]) & 0xffffffff)
-    sex, kind, flags, nv, nt, nr, nbv, nbt = struct.unpack_from('<8I', d, 8)
+    version, sex, kind, flags, nv, nt, nr, nbv, nbt = struct.unpack_from('<9I', d, 4)
     adj = struct.unpack_from('<13f', d, 40)
     at = 92
-    vt = np.dtype([('pos', '<f4', 3), ('nrm', '<f4', 3), ('uv', '<f4', 2), ('region', 'u1'), ('weld', '<u4'), ('joint', '<u4', 4), ('weight', '<f4', 4)])
+    wide = {1: 4, 2: 8}[version]  # joints a point
+    vt = np.dtype([('pos', '<f4', 3), ('nrm', '<f4', 3), ('uv', '<f4', 2), ('region', 'u1'), ('weld', '<u4'), ('joint', '<u4', wide), ('weight', '<f4', wide)])
     v = np.frombuffer(d, vt, nv, at)
     at += nv * vt.itemsize
     idx = np.frombuffer(d, '<u4', nt * 3, at).reshape(-1, 3)
@@ -77,7 +81,7 @@ def mgf(path):
         area = struct.unpack_from('<f', d, at + 6)[0]
         regions.append((tuple(a), tuple(c), area))
         at += 10
-    return dict(sex=sex, kind=kind, posed=bool(flags & 1), real=bool(flags & 2), v=v, idx=idx, regions=regions, adjust=adj, nbv=nbv, nbt=nbt)
+    return dict(version=version, sex=sex, kind=kind, posed=bool(flags & 1), real=bool(flags & 2), v=v, idx=idx, regions=regions, adjust=adj, nbv=nbv, nbt=nbt)
 
 
 def middle(m):
@@ -115,6 +119,115 @@ def palettes(dr):
             rows.append(t)
     assert [len(a) for a in rows] == sizes
     return rows
+
+
+def follows(dr, gi):
+    """{joint id: how much each point of a mesh of a kit follows it}"""
+    raw, table = dr.geometry(gi)['raw'], palettes(dr)[gi]
+    ids = np.hstack([np.frombuffer(raw[k][1], 'u1').reshape(-1, 4) for k in (8, 9) if k in raw])
+    weights = np.hstack([np.frombuffer(raw[k][1], 'u1').reshape(-1, 4) for k in (6, 7) if k in raw]).astype(int)
+    if ids.shape != weights.shape:  # (a level with 4 joints a point)
+        ids = ids[:, :weights.shape[1]]
+    assert np.all(weights.sum(1) == 255) and ids[weights > 0].max() < len(table)
+    out = {}
+    for lane in range(ids.shape[1]):
+        for j in np.unique(ids[weights[:, lane] > 0, lane]):
+            on = np.flatnonzero((ids[:, lane] == j) & (weights[:, lane] > 0))
+            out.setdefault(int(table[j]), np.zeros(len(ids)))[on] += weights[on, lane] / 255
+    return out
+
+
+def muscles(helper, tmp):
+    """The game gives the leads their shape with the sizes of many small joints under the skin (Jason's jacket lies on about 150). Cloth
+    has to follow the same ones, or the arms come through it: its joint table grows with them, a point follows up to 8. Here a body
+    with 92 or 164 such joints, each pushed out by 3 cm: the cloth has to go out with the skin under it."""
+    source = tmp / 'shirt.obj'
+    F.obj_shirt(tmp)
+
+    def made(name, around, ini='', short=False):
+        d = tmp / name
+        job, plugins, refs = d / 'job', d / 'plugins', d / 'refs'
+        for p in (job, plugins, refs):
+            p.mkdir(parents=True)
+        body = F.body_files(1, muscles=around)
+        files = {**F.carrier_files(short), **body}
+        for n, (data, _) in files.items():
+            (refs / (n + '.zdd')).write_bytes(data)
+        (refs / 'toc.jsonl').write_text(''.join(json.dumps(dict(name=n, type='zdd', virtual=v)) + '\n' for n, (_, v) in files.items()))
+        (d / 'pins.txt').write_text(''.join('%s %d %s\n' % (n, v, hashlib.sha256(x).hexdigest()) for n, (x, v) in files.items()))
+        env = dict(ENV, MGS_TEST_PINS=str(d / 'pins.txt'))
+        if ini:
+            (plugins / 'modmee.ini').write_text(ini)
+        run(helper, 'reference', '--plugins', plugins, '--from', refs, env=env)
+        (job / 'source.txt').write_text(str(source) + '\n')
+        run(helper, 'inspect', '--job', job, env=env)
+        (job / 'plan.txt').write_text(plan_text(source, sha(source), source.stat().st_size, sex=1))
+        run(helper, 'fit', '--job', job, '--plugins', plugins, env=env)
+        run(helper, 'save', '--job', job, '--plugins', plugins, env=env)
+        kit = next((plugins / 'modmee_garments/library/jason').glob('*/additem-gs*'))
+        out = {}
+        for f in kit.glob('*.zdd'):
+            data = f.read_bytes()
+            F.check_far_boxes(data)
+            F.check_groups(data)
+            dr = W.Drawable(data[16:], struct.unpack_from('<I', data, 8)[0] & 0x7ffffff0, f.stem)
+            out[(f.stem.rpartition('_full')[2]) or 'far'] = dr
+        assert sorted(out) == ['+hi', '+lo', 'far']
+        # the skin under the cloth: the points of trunk and arms, how far each goes when the small joints push
+        data, virt = next(v for k, v in body.items() if k.startswith('hand_'))
+        skin = W.Drawable(data, virt, 'hand')
+        return mgf(job / 'fit.mgf'), out, skin
+
+    def pushed(dr, gi, names):
+        """how far the points go when every small joint goes 3 cm away from the middle of the skin it holds"""
+        geo = dr.geometry(gi)
+        out = np.zeros((len(geo['pos']), 3))
+        for j, share in follows(dr, gi).items():
+            if j in names:
+                out += share[:, None] * names[j]
+        return geo['pos'].astype(np.float64), out
+
+    def behind(kit, skin, level, around):
+        """how far the cloth stays behind the skin under it, in mm on average"""
+        names = {}
+        for j, (at, _, t) in F.muscle_names(around).items():
+            names[j] = .03 * np.array([math.cos(t), math.sin(t), 0] if isinstance(at, int) else [math.cos(t) * .5, math.sin(t), math.cos(t) * .8])
+        at, goes = pushed(skin, 0, names)
+        idx = skin.geometry(0)['tris']
+        a, b, c = (at[idx[:, k]] for k in range(3))
+        n = np.cross(b - a, c - a)
+        n /= (n * n).sum(1)[:, None]
+        p, q = pushed(kit[level], 0, names)
+        off = []
+        for i in range(0, len(p), max(1, len(p) // 400)):
+            w = np.stack([(np.cross(c - b, p[i] - b) * n).sum(1), (np.cross(a - c, p[i] - c) * n).sum(1), (np.cross(b - a, p[i] - a) * n).sum(1)], 1).clip(0, 1)
+            w /= w.sum(1)[:, None]
+            t = np.argmin(np.linalg.norm(np.einsum('tk,tkx->tx', w, at[idx]) - p[i], axis=1))  # the nearest place on the skin
+            off.append(np.linalg.norm(w[t] @ goes[idx[t]] - q[i]))
+        return float(np.mean(off)) * 1000
+
+    cases = {'grown': (8, '', False), 'off': (8, 'garment_muscles=0\n', False), 'short': (8, '', True), 'many': (16, '', False)}
+    with ThreadPoolExecutor(2) as pool:
+        got = dict(zip(cases, pool.map(lambda c: made(c, *cases[c]), cases)))
+    tables, lanes, used, late = {}, {}, {}, {}
+    for c, (fitted, kit, skin) in got.items():
+        tables[c] = sorted({len(t) for dr in kit.values() for t in palettes(dr)})
+        used[c] = set(np.unique(fitted['v']['joint'][fitted['v']['weight'] > 0]).tolist())
+        lanes[c] = {level: max(int((np.array(list(follows(dr, gi).values())) > 0).sum(0).max()) for gi in range(len(dr.geos))) for level, dr in kit.items()}
+        late[c] = {level: behind(kit, skin, level, cases[c][0]) for level in ('+hi', '+lo')}
+    small = set(F.muscle_names(8))
+    fitted, kit, _ = got['grown']
+    assert fitted['version'] == 2 and tables['grown'] == [len(used['grown'])] and len(used['grown'] & small) > 72, (tables, len(used['grown']))
+    assert all(set(t.tolist()) == used['grown'] for dr in kit.values() for t in palettes(dr))
+    assert lanes['grown'] == {'+hi': 8, 'far': 4, '+lo': 4}, lanes
+    assert late['grown']['+hi'] < 2.6 and late['many']['+hi'] < 2.8, late  # (0.42.1: 4.3 and 8.3 mm)
+    assert late['grown']['+hi'] < late['off']['+hi'] * .6 and late['grown']['+lo'] < late['off']['+lo'], late
+    assert tables['many'] == [153] and len(used['many']) > 153, (tables, len(used['many']))  # no garment of the game has more
+    print('PASS cloth follows the small joints under the skin: %d joints in the table (at most 153), 8 a point near and 4 far; %.1f mm behind the skin, %.1f as 0.42.1'
+          % (tables['grown'][0], late['grown']['+hi'], late['off']['+hi']))
+    assert got['off'][0]['version'] == 1 and tables['off'] == [72] and set(lanes['off'].values()) == {4}, (tables, lanes)
+    assert got['short'][0]['version'] == 2 and tables['short'] == [72] and used['short'] == used['grown'], tables
+    print('PASS garment_muscles=0 keeps 72 joints, 4 a point; so does a carrier whose joint table is not laid out as the game\'s files have it')
 
 
 def main():
@@ -530,6 +643,10 @@ def main():
         assert answer(run(helper, 'restore', '--plugins', plugins, '--lead', 'lucia', env=env), 'OK') == 'restore ' + lid
         assert not list((plugins / 'modmee_garments' / 'library' / 'lucia').glob('build-*')) and not list(jason.parent.glob('build-*'))
         print('PASS put back keeps each lead apart: Lucia\'s "My jason tee" is never put back for Jason; no scratch folder in a library')
+
+        # ---------------------------------------------------------------- the muscles under the skin
+        (tmp / 'muscles').mkdir()
+        muscles(helper, tmp / 'muscles')
 
         # ---------------------------------------------------------------- previews and the F5 replay
         evidence = Path(os.environ['MODMEE_EVIDENCE']) if os.environ.get('MODMEE_EVIDENCE') else tmp / 'evidence'

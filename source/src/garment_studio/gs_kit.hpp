@@ -17,7 +17,8 @@
 namespace mgs::kit {
 
 struct Lanes {
-    std::vector<std::array<uint8_t, 8>> ids, weights;  // per final vertex, 8 lanes (4-lane geometries use the first 4)
+    std::vector<std::array<uint8_t, 8>> ids, weights;    // per final vertex: the near and middle levels of a carrier have 8 lanes a point,
+    std::vector<std::array<uint8_t, 4>> ids4, weights4;  // the farthest has 4: the strongest four, together all of the weight again
 };
 
 // the nearest of a set of points (a uniform grid; exact)
@@ -79,7 +80,7 @@ inline std::vector<uint32_t> table(const Fitted& f, const std::vector<uint32_t>&
 {
     std::map<uint32_t, std::pair<float, double>> score;  // joint -> (most, sum)
     for (size_t v = 0; v < f.pos.size(); ++v)
-        for (int k = 0; k < 4; ++k)
+        for (size_t k = 0; k < body::INFLUENCES; ++k)
             if (f.weight[v][size_t(k)] > 0) {
                 auto& s = score[f.joint[v][size_t(k)]];
                 s.first = std::max(s.first, f.weight[v][size_t(k)]);
@@ -107,6 +108,21 @@ inline std::vector<uint32_t> table(const Fitted& f, const std::vector<uint32_t>&
         fail("internal: joint table");
     return t;
 }
+// How long the table of this garment is: the carrier's own 72 joints are far too few for a sleeve, a shoulder and a back (131 to 152
+// joints), and what is left out stands still while the muscle under it grows. The game's own clothes list up to 153, no garment here
+// more. GUESS until it was seen in the game: that a carrier with a longer table shows like they do (Fitted::every_joint).
+constexpr size_t MOST_JOINTS = 153;
+inline size_t table_size(const Fitted& f, size_t carrier, bool may_grow)
+{
+    if (!f.every_joint || !may_grow)
+        return carrier;
+    std::unordered_set<uint32_t> used;
+    for (size_t v = 0; v < f.pos.size(); ++v)
+        for (size_t k = 0; k < body::INFLUENCES; ++k)
+            if (f.weight[v][k] > 0)
+                used.insert(f.joint[v][k]);
+    return std::max(carrier, std::min(used.size(), MOST_JOINTS));
+}
 // A garment over arms, trunk and legs follows more joints than the table has room for. Each one left out is replaced by the joint of
 // the table that moves the same cloth and turns with the same limb: small muscle joints hand over to the large one beside them, but
 // the front of the shoulder never to the upper arm.
@@ -115,10 +131,10 @@ inline std::map<uint32_t, uint32_t> stand_ins(const Fitted& f, const std::vector
     const auto listed = [&](uint32_t j) { return std::binary_search(t.begin(), t.end(), j); };
     std::map<uint32_t, std::map<uint32_t, double>> beside;
     for (size_t v = 0; v < f.pos.size(); ++v)
-        for (size_t a = 0; a < 4; ++a)
+        for (size_t a = 0; a < body::INFLUENCES; ++a)
             if (f.weight[v][a] > 0 && !listed(f.joint[v][a])) {
                 auto& b = beside[f.joint[v][a]];
-                for (size_t k = 0; k < 4; ++k)
+                for (size_t k = 0; k < body::INFLUENCES; ++k)
                     if (k != a && f.weight[v][k] > 0)
                         b[f.joint[v][k]] += double(f.weight[v][a]) * f.weight[v][k];
             }
@@ -148,17 +164,50 @@ inline std::map<uint32_t, uint32_t> stand_ins(const Fitted& f, const std::vector
         }
     return out;
 }
-// weights to 255 by the largest remainder, strongest first, joints as table positions (autokit.skinning rows)
+// weights to 255 by the largest remainder, strongest first (autokit.skinning rows)
+inline std::vector<std::pair<int, uint32_t>> to_255(const std::vector<std::pair<float, uint32_t>>& w)
+{
+    float sum = 0;
+    for (const auto& x : w)
+        sum += x.first;
+    std::vector<int> q(w.size());
+    std::vector<double> rem(w.size());
+    int total = 0;
+    for (size_t k = 0; k < w.size(); ++k) {
+        const double exact = w[k].first / sum * 255.0;
+        q[k] = int(std::floor(exact));
+        rem[k] = exact - q[k];
+        total += q[k];
+    }
+    std::vector<size_t> by(w.size());
+    std::iota(by.begin(), by.end(), size_t(0));
+    std::stable_sort(by.begin(), by.end(), [&](size_t a, size_t b) { return rem[a] > rem[b]; });
+    for (size_t k = 0; total < 255 && k < by.size(); ++k)
+        ++q[by[k]], ++total;
+    std::vector<size_t> rank(w.size());
+    std::iota(rank.begin(), rank.end(), size_t(0));
+    std::stable_sort(rank.begin(), rank.end(), [&](size_t a, size_t b) { return q[a] > q[b]; });
+    std::vector<std::pair<int, uint32_t>> out;
+    for (size_t k : rank)
+        if (q[k] > 0)
+            out.push_back({q[k], w[k].second});
+    return out;
+}
+// each point's joints as table positions
 inline Lanes lanes(const Fitted& f, const std::vector<uint32_t>& t, const std::map<uint32_t, uint32_t>& instead, const std::vector<uint32_t>& ids)
 {
     Lanes L;
-    L.ids.resize(ids.size()), L.weights.resize(ids.size());
+    L.ids.resize(ids.size()), L.weights.resize(ids.size()), L.ids4.resize(ids.size()), L.weights4.resize(ids.size());
+    const auto put_lanes = [](const std::vector<std::pair<int, uint32_t>>& w, auto& joint, auto& weight) {
+        for (size_t k = 0; k < joint.size(); ++k)
+            joint[k] = uint8_t(k < w.size() ? w[k].second : w.empty() ? 0 : w.back().second), weight[k] = uint8_t(k < w.size() ? w[k].first : 0);
+    };
     for (size_t i = 0; i < ids.size(); ++i) {
         const uint32_t v = ids[i];
         std::vector<std::pair<float, uint32_t>> w;
-        for (int k = 0; k < 4; ++k) {
-            const uint32_t j = f.joint[v][size_t(k)];
-            const float x = f.weight[v][size_t(k)];
+        for (size_t k = 0; k < body::INFLUENCES; ++k) {
+            const uint32_t j = f.joint[v][k];
+            const float x = f.weight[v][k];
             if (x <= 0)
                 continue;
             auto it = std::lower_bound(t.begin(), t.end(), j);
@@ -177,41 +226,12 @@ inline Lanes lanes(const Fitted& f, const std::vector<uint32_t>& t, const std::m
         }
         if (w.empty())
             w.push_back({1.f, uint32_t(std::lower_bound(t.begin(), t.end(), joaat("SKEL_Pelvis")) - t.begin()) % uint32_t(t.size())});
-        float sum = 0;
-        for (const auto& x : w)
-            sum += x.first;
-        std::vector<int> q(w.size());
-        std::vector<double> rem(w.size());
-        int total = 0;
-        for (size_t k = 0; k < w.size(); ++k) {
-            const double exact = w[k].first / sum * 255.0;
-            q[k] = int(std::floor(exact));
-            rem[k] = exact - q[k];
-            total += q[k];
+        put_lanes(to_255(w), L.ids[i], L.weights[i]);
+        if (w.size() > 4) {
+            std::stable_sort(w.begin(), w.end(), [](auto& a, auto& b) { return a.first > b.first; });
+            w.resize(4);
         }
-        std::vector<size_t> by(w.size());
-        std::iota(by.begin(), by.end(), size_t(0));
-        std::stable_sort(by.begin(), by.end(), [&](size_t a, size_t b) { return rem[a] > rem[b]; });
-        for (size_t k = 0; total < 255 && k < by.size(); ++k)
-            ++q[by[k]], ++total;
-        std::vector<size_t> rank(w.size());
-        std::iota(rank.begin(), rank.end(), size_t(0));
-        std::stable_sort(rank.begin(), rank.end(), [&](size_t a, size_t b) { return q[a] > q[b]; });
-        size_t n = 0;
-        for (size_t k : rank)
-            if (q[k] > 0 && n < 8) {
-                L.ids[i][n] = uint8_t(w[k].second);
-                L.weights[i][n] = uint8_t(q[k]);
-                ++n;
-            }
-        for (size_t k = n; k < 8; ++k)
-            L.ids[i][k] = n ? L.ids[i][n - 1] : 0, L.weights[i][k] = 0;
-        // four lanes: the strongest four, to 255 again
-        int four = 0;
-        for (size_t k = 0; k < 4; ++k)
-            four += L.weights[i][k];
-        if (four != 255 && four > 0)
-            L.weights[i][0] = uint8_t(L.weights[i][0] + (255 - four));
+        put_lanes(to_255(w), L.ids4[i], L.weights4[i]);
     }
     return L;
 }
@@ -544,7 +564,7 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
         for (uint32_t j : car[0].palette_values(p))
             pad.push_back(j);
     job.step(20, "choosing joints");
-    const auto T = table(f, pad, tsize);
+    const auto T = table(f, pad, table_size(f, tsize, std::all_of(car.begin(), car.end(), [](const auto& d) { return d.may_grow(); })));
     // quantised positions (the decoded values the game will see)
     Box box = box_of(f.pos.begin(), f.pos.end());
     std::vector<V3> corners = {zdd::model_to_slots(sub(box.lo, V3{1e-5f, 1e-5f, 1e-5f}), 1), zdd::model_to_slots(add(box.hi, V3{1e-5f, 1e-5f, 1e-5f}), 1)};
@@ -579,9 +599,7 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
     for (int li = 0; li < 3; ++li) {
         job.step(40 + li * 15, std::string("writing the detail level ") + (li == 0 ? "high" : li == 1 ? "middle" : "low"));
         zdd::Drawable& d = car[size_t(li)];
-        const auto pals = d.palettes();
-        for (const auto& p : pals)
-            d.set_palette(p, T);
+        d.set_palettes(T);
         for (size_t gi = 0; gi < d.geos.size(); ++gi) {
             const zdd::Geometry G = d.geometry(gi);
             if (G.header.mode != 1 || G.fmt(8) != 0x25 || !G.stream(6))
@@ -596,10 +614,9 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
                     const size_t lane = (slot % 2) * 4;
                     if (lane && !eight)
                         fail("the carrier's weights are of an unexpected format");
-                    // (four lanes: the strongest four already sum to 255, lanes())
                     for (size_t i = 0; i < n; ++i)
                         for (size_t k = 0; k < 4; ++k)
-                            a.push_back(slot <= 7 ? (eight ? L.weights[i][lane + k] : L.weights[i][k]) : L.ids[i][lane + k]);
+                            a.push_back(eight ? (slot <= 7 ? L.weights : L.ids)[i][lane + k] : (slot <= 7 ? L.weights4 : L.ids4)[i][k]);
                 } else if (slot == 2) {
                     const uint32_t keep = ref.stream(2) ? Bytes(*ref.stream(2)).u32(size_t(sample) * 4) : 0;
                     for (size_t i = 0; i < n; ++i)
@@ -716,7 +733,7 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
             if (back.geos.size() != (li == 1 ? 2u : 1u))
                 fail("kit check: the levels of detail changed");
             for (const auto& pal : back.palettes())
-                if (back.palette_values(pal) != T)
+                if (back.palette_values(pal) != T || (T.size() != tsize && !back.may_grow()))
                     fail("kit check: a joint table changed");
             const auto tilted = back.tilted_boxes();
             if (tilted.size() != car[size_t(li)].tilted_boxes().size())
@@ -746,16 +763,14 @@ inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uin
                 for (size_t i = 0; i < pos.size(); ++i)
                     if (G.pos[i] != pos[i])
                         fail("kit check: a point moved");
-                const auto* w0 = G.stream(6);
-                const auto* j0 = G.stream(8);
+                const bool eight = G.stream(7) != nullptr;
                 for (size_t i = 0; i < pos.size(); ++i) {
                     int sum = 0;
-                    for (int k = 0; k < 4; ++k)
-                        sum += (*w0)[i * 4 + size_t(k)];
-                    if (const auto* w1 = G.stream(7))
-                        for (int k = 0; k < 4; ++k)
-                            sum += (*w1)[i * 4 + size_t(k)];
-                    if (sum != 255 || (*j0)[i * 4] >= T.size())
+                    bool listed = true;
+                    for (int set = 0; set < (eight ? 2 : 1); ++set)
+                        for (size_t k = 0; k < 4; ++k)
+                            sum += (*G.stream(6 + set))[i * 4 + k], listed &= (*G.stream(8 + set))[i * 4 + k] < T.size();
+                    if (sum != 255 || !listed)
                         fail("kit check: a weight row is wrong");
                 }
                 if (picture)

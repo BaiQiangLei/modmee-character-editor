@@ -522,7 +522,7 @@ bool host_try(uintptr_t rs, uintptr_t vt, const std::filesystem::path& dir, cons
             }
         }
         const auto u8 = dst.u8string();
-        const std::string p(reinterpret_cast<const char*>(u8.data()), u8.size());
+        const std::string p = iris_live::pool::streamer_name(std::string(reinterpret_cast<const char*>(u8.data()), u8.size()));
         auto& x = f3[i];
         x.stem = hs;
         if (p.size() > 250 || !imp::seh_bind(rs, vt, p.c_str(), &x.m) || x.m.raw == imp::BAD_RAW || x.m.type >= imp::BAD_TYPE) {
@@ -799,7 +799,7 @@ bool files_in(const std::filesystem::path& dir, const std::string& name, const P
         if(cached)x.m=confirmed.at(f->name);
         else{
             const auto u8 = (live / f->name).u8string();
-            boundPaths.push_back(std::make_unique<const std::string>(reinterpret_cast<const char*>(u8.data()),u8.size()));
+            boundPaths.push_back(std::make_unique<const std::string>(iris_live::pool::streamer_name(std::string(reinterpret_cast<const char*>(u8.data()),u8.size()))));
             const auto& p=*boundPaths.back();
             if (p.size() > 250) {
                 why = "the live path is longer than 250 bytes (vise-vfs's limit): set import_kit to a shorter folder";

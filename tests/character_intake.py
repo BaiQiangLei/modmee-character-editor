@@ -40,6 +40,8 @@ STYLES = {
     'maya': style('hero_root_jnt|hero_spineA_jnt|hero_spineC_jnt|hero_neckA_jnt|hero_head_jnt',
                   ['hero_%%_%s_jnt' % n for n in ('shoulder', 'elbow', 'wrist', 'hip', 'knee', 'ankle')], 'lf', 'rt'),
     'vrchat': style('Hips|Spine|Chest|Neck|Head', ['% '+n for n in ('arm', 'elbow', 'wrist', 'leg', 'knee', 'ankle')], 'Left', 'Right'),
+    'reallusion': style('CC_Base_Hip|CC_Base_Waist|CC_Base_Spine02|CC_Base_NeckTwist01|CC_Base_Head',
+                        ['CC_Base_%_'+n for n in ('Upperarm', 'Forearm', 'Hand', 'Thigh', 'Calf', 'Foot')]),
     'numbered': ['Bone.%03d' % i for i in range(17)],
     'nameless': [None]*17,
 }
@@ -229,6 +231,12 @@ with tempfile.TemporaryDirectory(prefix='character-intake-') as tmp:
         got = read(tmp/(name+'.glb'))
         same(got, base, 1e-3, 1e-3)
         assert 'placed_joints' not in got[5], (name, got[5])
+    # Reallusion's neck is two bones, NeckTwist01 and NeckTwist02: skin on the second one stays with the neck
+    table = {'skel_'+s: n for s, n in zip(F.STEMS, STYLES['reallusion'])} | {'upper_neck': 'CC_Base_NeckTwist02'}
+    F.model(tmp/'neck.glb', rename=lambda n: table.get(n.lower(), 'helper_'+n[-2:]),
+            extra=[('upper_neck', 'SKEL_Neck1', (0, .01, .5), [('upper_neck', 1.)])])
+    ring = [w[np.abs(p-F.gltf((0, .01, .5))).max(1) < .03] for p, _, _, w, _ in read(tmp/'neck.glb')[3]]
+    assert sum(map(len, ring)) and all(np.all(w[:, W.NAMES.index('Neck')] == 1) for w in ring)
     obj = C.prepare(tmp/'nameless.glb')
     assert obj.w.shape[1] == 17 and len(obj.faces) == sum(len(a[1]) for a in base[3])
     print('PASS loose files, small integers, WebP and oversized pictures,', len(STYLES), 'naming styles')

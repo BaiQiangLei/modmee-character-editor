@@ -662,7 +662,7 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
             }
         }
         else if (!saved && k == "label")
-            ok = !clean_text(val, 60).empty();
+            ok = true;  // a person's caption, in any script: never a reason to refuse the editor's own file
         else if (k == "face" || k == "jiggle" || k == "fit") {
             const size_t s2 = val.find(' ');
             ok = s2 != std::string::npos && is_key(val.substr(0, s2)) && is_numbers(val.substr(s2 + 1));
@@ -678,7 +678,7 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
             ++f.dropped;
             continue;
         }
-        f.body.push_back(!saved && k == "label" ? "label " + clean_text(val, 60) : k + " " + val);
+        f.body.push_back(!saved && k == "label" ? "label " + display_name(val, 60) : k + " " + val);
     }
     if (!saved && !model_seen)
         f.body.insert(f.body.begin(), "model " + hex64(f.h.model));

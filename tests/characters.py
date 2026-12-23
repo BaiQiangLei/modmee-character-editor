@@ -1,5 +1,5 @@
 """Cross-check the importer and runtime without game assets."""
-import json,shutil
+import errno,json,os,shutil
 import hashlib
 import struct
 import zlib
@@ -123,6 +123,16 @@ with TemporaryDirectory() as tmp:
         dest.write_bytes(previous)
         template=d/'replacement.bin'
         template.write_bytes(current)
+        # The disk fills up while the backup is written (half of it reached the disk): the module stays as it was,
+        # no part of the backup is left under its name, and once there is space the same command backs it up.
+        def disk_full(fd):
+            os.ftruncate(fd,os.fstat(fd).st_size//2)
+            raise OSError(errno.ENOSPC,'No space left on device')
+        with patch.object(installation.os,'fsync',side_effect=disk_full):
+            try:installation.refresh_slot(d,s,template)
+            except OSError:pass
+            else:raise AssertionError('Backup write fault ignored')
+        assert dest.read_bytes()==previous and not list(d.glob(f'module-{i}-*.bak')) and not (d/f'.install-{i}').exists()
         backup=installation.refresh_slot(d,s,template)
         assert backup.read_bytes()==previous and dest.read_bytes()==current
         assert installation.refresh_slot(d,s,template) is None

@@ -120,7 +120,7 @@ void logf(const char* fmt, ...) { char b[2048]; va_list a; va_start(a, fmt); vsn
 bool logged(const char* s) { for (auto& l : g_log) if (l.find(s) != std::string::npos) return true; return false; }
 constexpr uint32_t PERSCHAR_LUCIA = 0xD058819Fu, PERSCHAR_JASON = 0x072B3FF4u;
 constexpr uint64_t CC_DOLL_JASON = 0xFBF1DAE41545B75Dull;
-struct Cfg { int copy_mode = 0; bool copy_any_sex = false, look_clothes = false; int body_align = 1, skin_match = 1, skin_match_gain = 100; } g_cfg;
+struct Cfg { int copy_mode = 0; bool copy_any_sex = false, look_clothes = false, copy_height = false; int body_align = 1, skin_match = 1, skin_match_gain = 100; } g_cfg;
 std::map<std::string, std::string> g_ini;
 void ini_set(const char* k, const std::string& v) { g_ini[k] = v; }
 uint32_t g_cc_who = PERSCHAR_LUCIA;
@@ -137,6 +137,7 @@ void cc_touch() {}
 std::map<uint32_t, float> g_cc_over;
 constexpr float CC_MIN_CTL = -1.0f, CC_MAX_CTL = 1.0f, CC_MIN_SIZE = 0.942f, CC_MAX_SIZE = 1.25f;
 float g_cc_size = 0;
+float cc_size_floor() { return g_cc_who == PERSCHAR_JASON ? 1.f : CC_MIN_SIZE; }  // (Jason never gets smaller than he is)
 int g_cc_zone[3] = {0, 0, 0};
 // the people list: Alicia (woman), Andy (man), Kid (a child: refused), Nora (no record yet), Bea (woman, bald, no makeup)
 std::vector<std::pair<std::string, std::string>> g_people = {{"a_f_alicia", "Alicia"}, {"a_m_andy", "Andy"}, {"a_f_kid", "Kid"}, {"a_f_nora", "Nora"}, {"a_f_bea", "Bea"}};
@@ -291,12 +292,15 @@ bool person_load(uint64_t m, PersonRead& r, std::string* why = nullptr)
     const auto it = g_records.find(m);
     if (it == g_records.end()) return false;
     r.model = m, r.items = it->second;
-    if (m == M(0)) r.dofs = {{0x11u, 0.5f}, {0x22u, 9.f}, {0x33u, NAN}};
+    if (m == M(0)) r.dofs = {{0x11u, 0.5f}, {0x22u, 9.f}, {0x33u, NAN}}, r.frame = 1.03f;
+    if (m == M(4)) r.frame = 0.97f;  // Bea: a height, no body controls read
     if (m == M(1)) r.dofs = {{0x11u, 0.8f}}, r.frame = 1.1f;  // Andy (a man): bodysteal cross-sex checks
     return true;
 }
 bool person_known(uint64_t m) { return g_records.count(m) != 0; }
 void person_save(const PersonRead& r) { g_records[r.model] = r.items; }
+int storySex(uint64_t) { return 0; }
+@@HEIGHT@@
 float src_stature(uintptr_t) { return 1.7f; }
 float frame_of(uintptr_t) { return 1.f; }
 bool model_child(uint64_t m) { return m == M(2); }
@@ -325,6 +329,7 @@ void fresh(uint32_t who)
 {
     g_cc_who = who, g_wear = {}, g_cpy_from = {}, g_cc_undo.clear(), g_cc_over.clear(), g_calls.clear(), g_cc_note.clear(), g_look = g_head = -1;
     g_full_model = 0, body_preset::saved = {}, g_fc = {}, g_wd_seen.clear(), g_cc_hair = {}, g_cfg.copy_any_sex = false, g_near = 0;
+    g_cc_size = 0, g_cfg.copy_height = false;
 }
 bool has_call(const std::string& s) { return std::find(g_calls.begin(), g_calls.end(), s) != g_calls.end(); }
 std::vector<Item> kind(int k) { return g_wear.has(k) ? g_wear.kinds.at(k) : std::vector<Item>{{0xDEAD, 0}}; }
@@ -503,6 +508,55 @@ int main()
     }
     expect(cpy_now().body_t == "Andy's" && cpy_row_on(M(1), cpy_now()) == "body on now", "Body: the on-now line and the row");
 
+    // Body with "Their height too" (pull request #59). Off: as before, a body of the same sex leaves the height alone
+    const auto says = [](const char* s) { return g_cc_note.find(s) != std::string::npos; };
+    fresh(PERSCHAR_LUCIA);
+    g_cfg.copy_mode = CPY_BODY;
+    cpy_press_person(person(0));
+    expect(g_cc_size == 0 && says("(their shape too)") && !says("height") && cpy_help() == "Click a person: Lucia gets their body. Lucia's head, hair and clothes stay.",
+           "height off (the default): a body of the same sex brings its shape only, as before");
+    // on, with that person's body worn: their height at once (their row would only say that the body is on already)
+    cpy_height_press(1);
+    expect(g_cfg.copy_height && g_ini["copy_height"] == "1" && std::fabs(g_cc_size - 1.03f) < 1e-6f, "height on: Alicia's height goes on at once, remembered in the ini");
+    expect(g_cc_undo.size() == 2 && g_cc_undo.back().what == "Alicia's height" && says("Alicia's height is on Lucia now. Undo (Ctrl+Z) goes back."), "... as one named Undo step");
+    expect(cpy_help() == "Click a person: Lucia gets their body and height. Lucia's head, hair and clothes stay.", "... and the help line says so");
+    cpy_height_press(0);
+    expect(!g_cfg.copy_height && g_ini["copy_height"] == "0" && g_cc_size == 0 && says("Copy body leaves the height as it is. Alicia's height is off again."), "height off again: hers comes back");
+    cpy_height_press(-1);
+    expect(g_cfg.copy_height && std::fabs(g_cc_size - 1.03f) < 1e-6f, "Left/Right (no chip) turns it round");
+    cpy_set_mode(CPY_HEAD), cpy_set_mode(CPY_BODY);
+    expect(g_cc_note == "Copy body: clicking a person puts on their body and height only.", "the mode's own line names the height");
+    // a person clicked with it on: body, shape and height in one Undo step
+    fresh(PERSCHAR_LUCIA);
+    g_cfg.copy_height = true;
+    cpy_press_person(person(0));
+    expect(std::fabs(g_cc_size - 1.03f) < 1e-6f && g_cc_undo.size() == 1 && says("(their shape and height too)") && logged("and their size"), "a person clicked: body, shape and height, one Undo step");
+    cpy_press_person(person(4));  // Bea: her height is read, her body controls are not
+    expect(std::fabs(g_cc_size - 0.97f) < 1e-6f && says("(their height too, their shape is not read yet"), "a person whose shape is not read brings the height alone, and it is said");
+    cpy_own();
+    expect(has_call("own shape Bea"), "own body back: the height goes with it (own_shape, tests/copy_person.py)");
+    // Jason never gets smaller than he is: said, not promised
+    fresh(PERSCHAR_JASON);
+    g_cfg.copy_any_sex = g_cfg.copy_height = true;
+    cpy_press_person(person(4));
+    expect(says("Jason cannot get smaller than he is: the height stays.") && !says("height too"), "a smaller person on Jason: the note says that his height stays");
+    cpy_press_person(person(1));
+    expect(std::fabs(g_cc_size - 1.1f) < 1e-6f && says("(their shape and height too)"), "a taller person on Jason brings the height");
+    // nobody's body on: the switch alone
+    fresh(PERSCHAR_LUCIA);
+    g_cc_size = 1.2f;
+    cpy_height_press(0);
+    expect(g_cc_note == "Copy body leaves the height as it is." && g_cc_undo.empty() && std::fabs(g_cc_size - 1.2f) < 1e-6f, "switched with no person's body on: nothing worn changes");
+    cpy_height_press(1);
+    expect(g_cc_note == "Copy body brings the person's height too." && g_cc_undo.empty() && std::fabs(g_cc_size - 1.2f) < 1e-6f, "... either way");
+    g_records[M(3)] = g_records[M(0)];  // Nora: read without her height
+    cpy_press_person(person(3));
+    expect(std::fabs(g_cc_size - 1.2f) < 1e-6f && says("Their height is not read yet: 'Read everyone once'."), "a height nobody has read: said, the height stays");
+    cpy_height_press(1);
+    expect(says("Their height is not read yet"), "... at the switch too");
+    g_records.erase(M(3));
+    g_cfg.copy_height = false, g_cc_size = 0;
+
     // Head: Copy face kept at once (one Undo step, named); a whole look on Lucia: its head-from path
     fresh(PERSCHAR_JASON);
     g_cfg.copy_mode = CPY_HEAD;
@@ -642,9 +696,13 @@ def build_and_run():
     if not cm or not cmfrom or not kinds or not pages:
         check("copy modes build and run offline", False, "copy_modes.inc, CpyFrom (creator.inc) or wear.inc pieces not found")
         return
+    # the height of a picked person: production code of body_presets.inc (0.42.1 and older have none of it)
+    height = between(body, "// A person's height as the size slider holds it", "// bodysteal: the body controls a Copy -> Body wrote come off")
+    height = "namespace body_preset {\n" + height + "}\n" if height else "void cpy_height_press(int) {}  // (this source has no height switch)\n"
     code = (CPP.replace("@@CMFROM@@", cmfrom)
                .replace("@@WDKINDS@@", '#include "core/wardrobe.hpp"\nconstexpr int WD_N = 43;\n' + kinds.group(0))
-               .replace("@@PAGES@@", pages))
+               .replace("@@PAGES@@", pages)
+               .replace("@@HEIGHT@@", height))
     compiler = shutil.which("clang++") or shutil.which("g++")
     if not compiler:
         check("copy modes build and run offline", False, "no C++ compiler")

@@ -512,7 +512,7 @@ bool host_try(uintptr_t rs, uintptr_t vt, const std::filesystem::path& dir, cons
             }
         }
         const auto u8 = dst.u8string();
-        const std::string p(reinterpret_cast<const char*>(u8.data()), u8.size());
+        const std::string p = iris_live::pool::streamer_name(std::string(reinterpret_cast<const char*>(u8.data()), u8.size()));
         auto& x = f3[i];
         x.stem = hs;
         if (p.size() > 250 || !imp::seh_bind(rs, vt, p.c_str(), &x.m) || x.m.raw == imp::BAD_RAW || x.m.type >= imp::BAD_TYPE) {

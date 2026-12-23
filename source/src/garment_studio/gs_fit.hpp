@@ -778,8 +778,8 @@ inline Clearance push_out(Work& w, const Grid& grid, Kind kind, const Job& job, 
 
 // ---------------------------------------------------------------- weights
 struct Skin {
-    std::vector<std::array<uint32_t, 4>> joint;  // per vertex, joint ids
-    std::vector<std::array<float, 4>> weight;    // sum 1
+    std::vector<std::array<uint32_t, INFLUENCES>> joint;  // per vertex, joint ids, the strongest first
+    std::vector<std::array<float, INFLUENCES>> weight;    // sum 1
 };
 inline uint32_t head_joint(const Body& b)
 {
@@ -796,15 +796,17 @@ inline uint32_t head_joint(const Body& b)
             most = m, best = j;
     return best;
 }
-inline Skin weigh(const Work& w, const Body& body, const Grid& grid, Kind kind, const Job& job)
+// most: so many joints a point may follow. (Finding the place of sleeves and legs needs the large joints only: 4.)
+inline Skin weigh(const Work& w, const Body& body, const Grid& grid, Kind kind, const Job& job, size_t most = 4)
 {
+    const bool every = most > 4 && body.every_joint.size() == body.pos.size() && !body.as_0420;
     Skin s;
     s.joint.resize(w.pos.size());
     s.weight.resize(w.pos.size());
     if (rigid(kind)) {
         const uint32_t h = head_joint(body);
         for (size_t v = 0; v < w.pos.size(); ++v)
-            s.joint[v] = {h, 0, 0, 0}, s.weight[v] = {1, 0, 0, 0};
+            s.joint[v] = {h}, s.weight[v] = {1.f};
         return s;
     }
     // per welded point: a sparse map joint -> weight
@@ -839,10 +841,17 @@ inline Skin weigh(const Work& w, const Body& body, const Grid& grid, Kind kind, 
         if (best.size() > 4)
             best.resize(4);
         sum.clear();
-        for (const auto& [cost, bv] : best)
+        for (const auto& [cost, bv] : best) {
+            if (every) {
+                for (size_t k = 0; k < INFLUENCES; ++k)
+                    if (body.every_weight[bv][k] > 0)
+                        sum[cloth_joint(body.every_joint[bv][k])] += body.every_weight[bv][k] / (cost + 1e-5f);
+                continue;
+            }
             for (int k = 0; k < 4; ++k)
                 if (body.weight[bv][size_t(k)] > 0)
                     sum[body.as_0420 ? body.joint[bv][size_t(k)] : cloth_joint(body.joint[bv][size_t(k)])] += body.weight[bv][size_t(k)] / (cost + 1e-5f);
+        }
         double total = 0;
         for (const auto& x : sum)
             total += x.second;
@@ -854,7 +863,9 @@ inline Skin weigh(const Work& w, const Body& body, const Grid& grid, Kind kind, 
         if ((i & 1023) == 0)
             job.check();
         all.clear();
-        if (limbs::is_web(L[i])) {  // round the armpit: over from the trunk to the arm, step by step
+        if (limbs::is_web(L[i]) && every)  // round the armpit: with all its joints the skin itself goes over from the trunk to the arm
+            follow(i, -1, -1, 1);
+        else if (limbs::is_web(L[i])) {  // with a few of them: step by step
             const auto web = limbs::web_of(L[i]);
             follow(i, -1, web.other, 1 - web.part);
             follow(i, -1, web.limb, web.part);
@@ -890,15 +901,15 @@ inline Skin weigh(const Work& w, const Body& body, const Grid& grid, Kind kind, 
     for (size_t v = 0; v < w.pos.size(); ++v) {
         auto f = field[w.weld[v]];
         std::sort(f.begin(), f.end(), [](auto& a, auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
-        if (f.size() > 4)
-            f.resize(4);
+        if (f.size() > std::min(most, INFLUENCES))
+            f.resize(std::min(most, INFLUENCES));
         float t = 0;
         for (const auto& x : f)
             t += x.second;
         for (size_t k = 0; k < f.size(); ++k)
             s.joint[v][k] = f[k].first, s.weight[v][k] = t > 0 ? f[k].second / t : 0;
         if (f.empty())
-            s.joint[v] = {joaat("SKEL_Pelvis"), 0, 0, 0}, s.weight[v] = {1, 0, 0, 0};
+            s.joint[v] = {joaat("SKEL_Pelvis")}, s.weight[v] = {1.f};
     }
     return s;
 }
@@ -989,15 +1000,26 @@ inline void on_limbs(Work& w, Kind kind, const Body& body, const Job& job, Place
     for (const bool leg : {false, true}) {
         if (leg ? !legs : !arms || kind == Kind::Vest)  // (what hangs down from a vest is a flap or a strap)
             continue;
-        std::vector<uint32_t> core;  // the cloth it is measured from: the middle of the trunk, the waist
         const float waist = body.rest.at({Thigh, 1})[2] + 0.06f;
-        for (uint32_t i = 0; i < net.at.size(); ++i)
-            if (net.area[i] > 0 && (leg ? net.at[i][2] > waist : std::fabs(net.at[i][0]) < 0.03f))
-                core.push_back(i);
-        const auto away = limbs::along_cloth(net, core);
-        for (int side : {1, 2}) {
-            job.check();
-            tube[size_t(side + (leg ? 2 : 0))] = limbs::find_tube(net, away, body, side, leg);
+        auto find = [&](const limbs::Net& in) {
+            std::vector<uint32_t> core;  // the cloth it is measured from: the middle of the trunk, the waist
+            for (uint32_t i = 0; i < in.at.size(); ++i)
+                if (in.area[i] > 0 && (leg ? in.at[i][2] > waist : std::fabs(in.at[i][0]) < 0.03f))
+                    core.push_back(i);
+            const auto away = limbs::along_cloth(in, core);
+            for (int side : {1, 2}) {
+                job.check();
+                tube[size_t(side + (leg ? 2 : 0))] = limbs::find_tube(in, away, body, side, leg);
+            }
+        };
+        find(net);
+        if (leg && !(tube[3].found && tube[4].found)) {
+            const float shin = (body.rest.at({Calf, 1})[2] + body.rest.at({Foot, 1})[2]) / 2;
+            if (const auto high = limbs::without_feet(net, shin)) {
+                find(*high);
+                if (tube[3].found && tube[4].found)
+                    limbs::with_feet(net, *high, tube[3], tube[4]);
+            }
         }
         if (leg && tube[3].found != tube[4].found)  // (one leg alone is a fold of a dress or the edge of short trousers)
             tube[3] = tube[4] = {};
@@ -1145,7 +1167,7 @@ inline void on_limbs(Work& w, Kind kind, const Body& body, const Job& job, Place
 
 // ---------------------------------------------------------------- lighter, when too many triangles
 // Merge points within a grid cell (same region, same welded side), drop the triangles that collapse.
-inline void lighten(Work& w, Skin& skin, size_t most, const Job& job)
+inline void lighten(Work& w, Skin& skin, size_t most, const Job& job, size_t influences = 4)
 {
     if (w.triangles() <= most)
         return;
@@ -1203,9 +1225,9 @@ inline void lighten(Work& w, Skin& skin, size_t most, const Job& job)
             o.region[m] = w.region.empty() ? 0 : w.region[v];
         }
         ++count[m];
-        for (int k = 0; k < 4; ++k)
-            if (skin.weight[v][size_t(k)] > 0)
-                wmap[m][skin.joint[v][size_t(k)]] += skin.weight[v][size_t(k)];
+        for (size_t k = 0; k < INFLUENCES; ++k)
+            if (skin.weight[v][k] > 0)
+                wmap[m][skin.joint[v][k]] += skin.weight[v][k];
     }
     Skin s2;
     s2.joint.resize(n), s2.weight.resize(n);
@@ -1215,8 +1237,8 @@ inline void lighten(Work& w, Skin& skin, size_t most, const Job& job)
         o.nrm[m] = unit(o.nrm[m]);
         std::vector<std::pair<uint32_t, float>> f(wmap[m].begin(), wmap[m].end());
         std::sort(f.begin(), f.end(), [](auto& a, auto& b) { return a.second > b.second; });
-        if (f.size() > 4)
-            f.resize(4);
+        if (f.size() > std::min(influences, INFLUENCES))
+            f.resize(std::min(influences, INFLUENCES));
         float t = 0;
         for (const auto& x : f)
             t += x.second;

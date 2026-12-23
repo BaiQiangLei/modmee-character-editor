@@ -529,6 +529,13 @@ check('ini: garment_fit defaults on, is read, written to a new ini and logged; G
       'config: garment_fit=%d (' in plugin and 'int(g_cfg.garment_fit)' in plugin and
       'ini_on(plugins, "garment_fit", true)' in (src / 'garment_studio/helper_main.cpp').read_text())
 check('README: the garment_fit row', '| `garment_fit` | 1 (the default; new in 0.42.1)' in readme)
+# (the game test decides whether it goes out as 1 or 0: code, the helper, new ini and README have to say the same)
+muscles_on = 'bool garment_muscles = true;' in plugin
+check('ini: garment_muscles is on or off by default (GUESS), is read, written to a new ini and logged; Garment Studio reads the same line',
+      muscles_on != ('bool garment_muscles = false;' in plugin) and 'k == "garment_muscles"' in plugin and '"garment_muscles=%d\\n"' % muscles_on in plugin and
+      'config: garment_muscles=%d (GUESS' in plugin and 'int(g_cfg.garment_muscles)' in plugin and
+      'ini_on(plugins, "garment_muscles", %s)' % ('true' if muscles_on else 'false') in (src / 'garment_studio/helper_main.cpp').read_text())
+check('README: the garment_muscles row', '| `garment_muscles` | %d (the default; new in 0.42.2)' % muscles_on in readme)
 check('README: the wear_waits row', '| `wear_waits` | 1 (the default; new in 0.41.2)' in readme)
 if failures:
     print('wear_close: FAILED ' + ', '.join(failures))

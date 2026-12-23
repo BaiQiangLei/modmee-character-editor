@@ -313,6 +313,7 @@ const char* const WD_ONE[43] = {"top", "shirt", "sweatshirt", "hoodie", "jacket"
     "necklace", "watch", "bracelet", "ring", "gloves", "bag", "armour", "outfit", "other", "hair", "hair colour", "beard",
     "beard colour", "eyebrows", "makeup", "nails", "tattoo", "piercing", "grill", "chest hair", "other"};
 std::string wd_lower(std::string s) { for (auto& c : s) c = char(tolower(c)); return s; }
+void wd_kept_copied(size_t) {}  // wardrobe_kept.inc (tests/kept_rows.py)
 struct WdExtra { uint32_t h = 0, v = 0; int kind = -1; uint8_t sex = 0; uint64_t model = 0; std::string label, low; };
 std::vector<WdExtra> g_wd_extra;
 std::unordered_map<uint32_t, uint32_t> g_wd_extra_of;

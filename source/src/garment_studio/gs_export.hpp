@@ -20,8 +20,8 @@ struct Shape {
     int sex = 2;                     // whose body it stands on: 1 Jason, 2 Lucia
     std::vector<V3> pos, nrm;        // the game's axes
     std::vector<V2> uv;
-    std::vector<std::array<uint32_t, 4>> joint;  // by the hash of the joint's name
-    std::vector<std::array<float, 4>> weight;
+    std::vector<std::array<uint32_t, body::INFLUENCES>> joint;  // by the hash of the joint's name
+    std::vector<std::array<float, body::INFLUENCES>> weight;
     std::vector<uint32_t> idx;
     std::vector<uint8_t> png;
 };
@@ -165,7 +165,7 @@ inline std::vector<uint8_t> glb(const Shape& s)
     std::map<uint32_t, int> of = bones.of;
     std::map<uint32_t, std::array<double, 4>> strange;
     for (size_t v = 0; v < n; ++v)
-        for (size_t k = 0; k < 4; ++k)
+        for (size_t k = 0; k < body::INFLUENCES; ++k)
             if (s.weight[v][k] > 0 && !of.count(s.joint[v][k])) {
                 auto& c = strange[s.joint[v][k]];
                 for (size_t a = 0; a < 3; ++a)
@@ -224,7 +224,7 @@ inline std::vector<uint8_t> glb(const Shape& s)
     for (size_t v = 0; v < n; ++v) {
         std::map<int, float> sum;
         float all = 0;
-        for (size_t k = 0; k < 4; ++k)
+        for (size_t k = 0; k < body::INFLUENCES; ++k)
             if (const float w = s.weight[v][k]; std::isfinite(w) && w > 0)
                 sum[of.at(s.joint[v][k])] += w, all += w;
         if (all <= 0)
@@ -233,6 +233,12 @@ inline std::vector<uint8_t> glb(const Shape& s)
         for (const auto& [j, w] : sum)
             best.push_back({w / all, j});
         std::sort(best.begin(), best.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+        if (best.size() > 4) {  // (the file has room for four: together they are all of it again)
+            best.resize(4);
+            const float kept = best[0].first + best[1].first + best[2].first + best[3].first;
+            for (auto& x : best)
+                x.first /= kept;
+        }
         for (size_t k = 0; k < 4; ++k) {
             push<uint8_t>(bin, uint8_t(k < best.size() ? best[k].second : 0));
             weights[v][k] = k < best.size() ? best[k].first : 0.f;
@@ -366,7 +372,10 @@ inline Shape character(const fs::path& plugins, int n)
         const body::Body b = body::from_pieces(2, {{&d, 0}});
         if (d.geos.size() != 1 || g.uv0.size() != b.pos.size())
             fail("its body file has an unknown layout");
-        s.pos = b.pos, s.nrm = b.nrm, s.uv = g.uv0, s.joint = b.joint, s.weight = b.weight;
+        s.pos = b.pos, s.nrm = b.nrm, s.uv = g.uv0;
+        s.joint.resize(b.pos.size()), s.weight.resize(b.pos.size());
+        for (size_t v = 0; v < b.pos.size(); ++v)
+            std::copy(b.joint[v].begin(), b.joint[v].end(), s.joint[v].begin()), std::copy(b.weight[v].begin(), b.weight[v].end(), s.weight[v].begin());
         for (const auto& t : b.tris)
             s.idx.insert(s.idx.end(), t.begin(), t.end());
     } catch (const Error& e) {

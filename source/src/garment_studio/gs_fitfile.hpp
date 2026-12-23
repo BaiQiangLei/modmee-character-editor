@@ -6,7 +6,7 @@
 
 namespace mgs {
 
-constexpr uint32_t MGF_VERSION = 1;
+constexpr uint32_t MGF_VERSION = 2;  // 1: a point follows at most 4 joints (0.42.1 and before, and every garment made without every_joint)
 constexpr uint32_t MGF_MAX_VERTICES = 65535, MGF_MAX_TRIANGLES = 65535, MGF_MAX_BODY = 200000;
 
 struct Fitted {
@@ -17,8 +17,9 @@ struct Fitted {
     std::vector<V2> uv;
     std::vector<uint8_t> region;
     std::vector<uint32_t> weld;
-    std::vector<std::array<uint32_t, 4>> joint;
-    std::vector<std::array<float, 4>> weight;
+    bool every_joint = false;  // it follows every joint of the skin under it (body::Body::muscles): up to 8 a point, and its kit lists them all
+    std::vector<std::array<uint32_t, body::INFLUENCES>> joint;
+    std::vector<std::array<float, body::INFLUENCES>> weight;
     std::vector<uint32_t> idx;
     std::vector<std::array<uint8_t, 3>> auto_colours;  // per region, from the source
     std::vector<std::array<uint8_t, 3>> colours;       // per region, with the player's choices
@@ -36,7 +37,8 @@ inline std::vector<uint8_t> mgf_write(const Fitted& f)
     if (f.pos.size() > MGF_MAX_VERTICES || f.triangles() > MGF_MAX_TRIANGLES || f.colours.size() > 8 || f.body_pos.size() > MGF_MAX_BODY)
         fail("internal: fitted garment too large");
     std::vector<uint8_t> d{'M', 'G', 'F', '1'};
-    push<uint32_t>(d, MGF_VERSION);
+    const size_t influences = f.every_joint ? body::INFLUENCES : 4;
+    push<uint32_t>(d, f.every_joint ? MGF_VERSION : 1);
     push<uint32_t>(d, uint32_t(f.sex));
     push<uint32_t>(d, uint32_t(f.kind));
     push<uint32_t>(d, uint32_t(f.posed) | uint32_t(f.real_body) << 1);
@@ -57,10 +59,10 @@ inline std::vector<uint8_t> mgf_write(const Fitted& f)
         push<float>(d, f.uv[v][1]);
         push<uint8_t>(d, f.region[v]);
         push<uint32_t>(d, f.weld[v]);
-        for (int k = 0; k < 4; ++k)
-            push<uint32_t>(d, f.joint[v][size_t(k)]);
-        for (int k = 0; k < 4; ++k)
-            push<float>(d, f.weight[v][size_t(k)]);
+        for (size_t k = 0; k < influences; ++k)
+            push<uint32_t>(d, f.joint[v][k]);
+        for (size_t k = 0; k < influences; ++k)
+            push<float>(d, f.weight[v][k]);
     }
     for (uint32_t i : f.idx)
         push<uint32_t>(d, i);
@@ -83,11 +85,13 @@ inline std::vector<uint8_t> mgf_write(const Fitted& f)
 inline Fitted mgf_read(const std::vector<uint8_t>& d)
 {
     const Bytes b(d);
-    if (d.size() < 16 + 4 || memcmp(d.data(), "MGF1", 4) || b.u32(4) != MGF_VERSION)
+    if (d.size() < 16 + 4 || memcmp(d.data(), "MGF1", 4) || b.u32(4) < 1 || b.u32(4) > MGF_VERSION)
         fail("the fitted garment file is not one of this version");
     if (crc32(d.data(), d.size() - 4) != b.u32(d.size() - 4))
         fail("the fitted garment file is damaged");
     Fitted f;
+    f.every_joint = b.u32(4) > 1;
+    const size_t influences = f.every_joint ? body::INFLUENCES : 4;
     size_t at = 8;
     auto u32 = [&]() { const uint32_t v = b.u32(at); at += 4; return v; };
     auto f32 = [&]() {
@@ -108,7 +112,7 @@ inline Fitted mgf_read(const std::vector<uint8_t>& d)
                     &f.adjust.yaw, &f.adjust.pitch, &f.adjust.roll, &f.centre[0], &f.centre[1], &f.centre[2]};
     for (float* x : adj)
         *x = f32();
-    const size_t need = size_t(nv) * (24 + 8 + 1 + 4 + 16 + 16) + size_t(nt) * 12 + size_t(nr) * 10 + size_t(nbv) * 12 + size_t(nbt) * 12 + 4;
+    const size_t need = size_t(nv) * (24 + 8 + 1 + 4 + 8 * influences) + size_t(nt) * 12 + size_t(nr) * 10 + size_t(nbv) * 12 + size_t(nbt) * 12 + 4;
     if (d.size() - at != need)
         fail("the fitted garment file is damaged (size)");
     f.pos.resize(nv), f.nrm.resize(nv), f.uv.resize(nv), f.region.resize(nv), f.weld.resize(nv), f.joint.resize(nv), f.weight.resize(nv);
@@ -122,10 +126,10 @@ inline Fitted mgf_read(const std::vector<uint8_t>& d)
         if (f.region[v] >= nr)
             fail("the fitted garment file is damaged (region)");
         f.weld[v] = u32();
-        for (int k = 0; k < 4; ++k)
-            f.joint[v][size_t(k)] = u32();
-        for (int k = 0; k < 4; ++k)
-            f.weight[v][size_t(k)] = f32();
+        for (size_t k = 0; k < influences; ++k)
+            f.joint[v][k] = u32();
+        for (size_t k = 0; k < influences; ++k)
+            f.weight[v][k] = f32();
     }
     f.idx.resize(size_t(nt) * 3);
     for (auto& i : f.idx) {

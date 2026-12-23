@@ -269,7 +269,8 @@ inline body::Body body_for(const fs::path& plugins, const fs::path& extra, int s
 
 // as_0420: place it the way 0.42.0 did (modmee.ini garment_fit=0, and the way out when the new one fails): sleeves are only
 // lowered, never laid onto the arms, and skin that shows through is left alone. Its colours are the same in both.
-inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, bool as_0420 = false)
+// muscles: see body::Body::muscles. Where the points of the garment lie does not depend on it.
+inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, bool as_0420 = false, bool muscles = true)
 {
     FitOut out;
     std::vector<std::string> notes;
@@ -283,7 +284,8 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, boo
             fail("a chosen mesh is not in the file any more: choose the file again");
     job.step(20, "reading the body");
     body::Body b = body_for(plugins, plan.reference, plan.sex, notes);
-    b.as_0420 = as_0420;
+    b.as_0420 = as_0420, b.muscles = muscles && !as_0420;
+    const size_t influences = b.muscles ? body::INFLUENCES : 4;
     body::Grid grid;
     grid.build(b);
     // the working mesh in the clothing space, still in the file's units
@@ -356,6 +358,7 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, boo
         if (!pl.posed) {
             if (!as_0420 && size::stand_up(w, plan.kind))
                 pl.notes.push_back("set upright: it lies on its back in the file");
+            auto shoes = as_0420 ? std::nullopt : size::take_shoes(w, plan.kind);
             const auto boxed = fit::by_box(w, plan.kind, b);
             pl.notes.insert(pl.notes.end(), boxed.notes.begin(), boxed.notes.end());
             pl.resized = boxed.resized;
@@ -373,6 +376,13 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, boo
                     if (const std::string said = size::shoes(w, b); !said.empty())
                         pl.notes.push_back(said);
                 fit::on_limbs(w, plan.kind, b, job, pl);
+                if (shoes) {  // (as if they came in a file of their own)
+                    fit::by_box(*shoes, Kind::Shoes, b);
+                    const std::string said = size::shoes(*shoes, b);
+                    pl.notes.push_back("the shoes in the file go on the feet" + (said.empty() ? said : ": " + said));
+                    fit::limbs_by_place(*shoes, Kind::Shoes, b);
+                    size::join(w, *shoes);
+                }
             }
         } else if (mgs::rigid(plan.kind))
             fit::limbs_by_place(w, plan.kind, b);
@@ -422,18 +432,18 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, boo
         skin = finished::own_skin(w, s, b, open);
         pl.posed = open.empty();
         if (!open.empty()) {
-            const auto body_skin = fit::weigh(w, b, grid, plan.kind, job);
+            const auto body_skin = fit::weigh(w, b, grid, plan.kind, job, influences);
             for (uint32_t v : open)
                 skin.joint[v] = body_skin.joint[v], skin.weight[v] = body_skin.weight[v];
         }
         notes.push_back(open.empty() ? "it moves by its own weights" : open.size() == w.pos.size() ? "it moves by the body's weights (no bones with the game's names)"
                                      : std::to_string(open.size()) + " points without a game bone move by the body's weights");
     } else
-        skin = fit::weigh(w, b, grid, plan.kind, job);
+        skin = fit::weigh(w, b, grid, plan.kind, job, influences);
     if (w.triangles() > TRIANGLE_BUDGET) {
         job.step(88, "making it lighter");
         const size_t before = w.triangles();
-        fit::lighten(w, skin, TRIANGLE_BUDGET, job);
+        fit::lighten(w, skin, TRIANGLE_BUDGET, job, influences);
         normals(w);
         notes.push_back("made lighter: " + std::to_string(before) + " -> " + std::to_string(w.triangles()) + " triangles");
     }
@@ -451,7 +461,7 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, boo
     Fitted& f = out.f;
     f.sex = plan.sex, f.kind = plan.kind, f.posed = pl.posed, f.real_body = b.real, f.adjust = plan.adjust;
     f.pos = w.pos, f.nrm = w.nrm, f.uv = w.uv, f.region = w.region, f.weld = w.weld, f.idx = w.idx;
-    f.joint = skin.joint, f.weight = skin.weight;
+    f.joint = skin.joint, f.weight = skin.weight, f.every_joint = b.muscles;
     f.auto_colours = paint.colours, f.region_area = paint.area;
     f.colours = paint.colours;
     for (size_t r = 0; r < f.colours.size(); ++r)

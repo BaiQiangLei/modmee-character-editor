@@ -3,6 +3,7 @@
 //   garment_pose make KIND SEX FILE.obj          a jacket in one piece: sleeves that hang, slope or stick out, or none; or shorts, a hat, shoes
 //   garment_pose measure SEX FIT.mgf [PLUGINS]   one line per pose
 //   garment_pose seat SEX FIT.mgf [PLUGINS]      is it the right size, and does it sit where it is worn?
+//   garment_pose legs SEX FIT.mgf [PLUGINS]      are the legs in the trouser legs and the feet in the shoes?
 //   garment_pose <any command of the converter>
 #include <set>
 
@@ -110,6 +111,30 @@ Shape shape(const std::string& kind, int sex)
                     return up > 0 ? std::min(cloth, line({q[0], std::fabs(p[1]), p[2]}, {0.09f, 0.125f, top - 0.02f}, {0.07f, 0.09f, top + up}, 0.016f)) : cloth;
                 },
                 [=](const V3& p) { return (p[2] > top && std::fabs(p[1]) < 0.05f) || p[2] > top + up || p[2] < hem; }, {-0.26f, -0.20f, hem - 0.04f}, {0.26f, 0.20f, P.hip_z + 0.16f + up}, 0.0135f, 2.1f};
+    }
+    if (kind == "outfit" || kind == "grown-outfit") {  // trousers and, below them, shoes; the feet stand further apart than the leads' do
+        const bool grown = kind == "grown-outfit";       // (all one piece, as a generated model is; otherwise the shoes are pieces of their own)
+        const float top = P.hip_z + 0.12f, hem = P.ankle + 0.045f, half = P.foot_len / 2 + 0.02f;
+        const V3 a{P.hip_x, 0, P.hip_z}, b{P.hip_x + 0.08f, 0, P.ankle};
+        const float wide = P.knee_r + 0.034f;            // the trouser legs, all the way down
+        const auto shoe = [=](const V3& q) {
+            const V3 d{std::fabs(q[0] - b[0]) - 0.022f, std::fabs(q[1] + half - 0.06f) - half + 0.022f, std::fabs(q[2] - P.floor - 0.034f) - 0.014f};
+            const float foot = len({std::max(d[0], 0.f), std::max(d[1], 0.f), std::max(d[2], 0.f)}) + std::min(0.f, std::max({d[0], d[1], d[2]})) - 0.022f;
+            const float shaft = line(q, {b[0], 0, P.floor + 0.05f}, {b[0], 0, P.ankle + 0.20f}, 0.044f), r = std::hypot(q[0] - b[0], q[1]);
+            const float cuff = grown ? std::max(std::fabs(q[2] - hem - 0.02f) - 0.014f, r - wide) : 1.f;  // (a floor in the hem that holds shoe and leg together)
+            return std::min(round_off(foot, shaft), cuff);
+        };
+        return {[=](const V3& p) {
+                    const V3 q{std::fabs(p[0]), p[1], p[2]};
+                    const float legs = round_off(std::max({j->trunk(p) + Jacket::kLoose - 0.012f, P.hip_z - 0.05f - p[2], p[2] - top - 0.02f}), line(q, a, b, wide));
+                    return std::min(std::max(legs, hem - 0.03f - p[2]), shoe(q));
+                },
+                [=](const V3& p) {
+                    const V3 q{std::fabs(p[0]), p[1], p[2]};
+                    if (shoe(q) < line(q, a, b, wide) || p[2] < hem - 0.05f)
+                        return p[2] > P.ankle + 0.10f;  // (the shaft ends inside the trouser leg)
+                    return p[2] > top || (p[2] < hem && !grown);
+                }, {-0.34f, -0.26f, P.floor - 0.02f}, {0.34f, 0.20f, P.hip_z + 0.16f}, 0.0105f, 1.f};
     }
     const auto ball = [](const V3& p, const V3& r) { return (len({p[0] / r[0], p[1] / r[1], p[2] / r[2]}) - 1) * std::min({r[0], r[1], r[2]}); };
     const auto block = [](const V3& p, const V3& c, const V3& half) {
@@ -380,12 +405,14 @@ struct Rig {
         return l < 2 ? std::array<V3, 3>{at(body::Arm, l + 1), at(body::Forearm, l + 1), at(body::Hand, l + 1)}
                      : std::array<V3, 3>{at(body::Thigh, l - 1), at(body::Calf, l - 1), at(body::Foot, l - 1)};
     }
-    std::vector<V3> pose(const std::vector<V3>& p, const std::vector<std::array<uint32_t, 4>>& j, const std::vector<std::array<float, 4>>& w,
+    // (a garment's point may follow more joints than one of the skin)
+    template <size_t N>
+    std::vector<V3> pose(const std::vector<V3>& p, const std::vector<std::array<uint32_t, N>>& j, const std::vector<std::array<float, N>>& w,
                          const std::array<Move, 9>& m) const
     {
         std::vector<V3> r(p.size(), V3{0, 0, 0});
         for (size_t v = 0; v < p.size(); ++v)
-            for (size_t k = 0; k < 4; ++k)
+            for (size_t k = 0; k < N; ++k)
                 if (w[v][k] > 0) {
                     const auto it = part.find(j[v][k]);
                     r[v] = add(r[v], mul(m[size_t(it == part.end() ? 0 : it->second)](p[v]), w[v][k]));
@@ -393,6 +420,29 @@ struct Rig {
         return r;
     }
 };
+
+// how much of a limb has cloth outside the skin, in percent: 14 places on the line q (0 to 1 its first half, 1 to 2 the second), 24 directions
+double inside(const Mesh& skin, const Mesh& over, const V3 (&q)[3], float first, float last)
+{
+    int on = 0, all = 0;
+    for (int i = 0; i < 14; ++i) {
+        const float u = first + (last - first) * float(i) / 13;
+        const V3 a = q[int(u)], d = unit(sub(q[int(u) + 1], a)), c = add(a, mul(sub(q[int(u) + 1], a), u - std::floor(u)));
+        const V3 s1 = unit(cross(d, std::fabs(d[0]) < 0.8f ? V3{1, 0, 0} : V3{0, 1, 0})), s2 = cross(d, s1);
+        float r[24], sorted[24];
+        for (int k = 0; k < 24; ++k) {
+            const V3 o = add(mul(s1, std::cos(k * 0.2617994f)), mul(s2, std::sin(k * 0.2617994f)));
+            r[k] = sorted[k] = skin.ray(c, o, 0.16f);
+        }
+        std::sort(sorted, sorted + 24);
+        for (int k = 0; k < 24; ++k) {
+            const V3 o = add(mul(s1, std::cos(k * 0.2617994f)), mul(s2, std::sin(k * 0.2617994f)));
+            const float here = std::min(r[k], sorted[12] * 1.8f), from = here + 0.12f, hit = over.ray(add(c, mul(o, from)), mul(o, -1), from);
+            on += hit < from && from - hit >= here - 0.0005f, ++all;
+        }
+    }
+    return 100.0 * on / all;
+}
 
 struct Pose {
     const char* name;
@@ -486,28 +536,10 @@ void measure(int sex, const fs::path& file, const fs::path& plugins)
                     o << "f " << t[0] + 1 << ' ' << t[1] + 1 << ' ' << t[2] + 1 << '\n';
             }
         }
-        // how much of an arm has cloth outside the skin: 14 places from below the armpit to above the wrist, 24 directions
-        for (int l = 0; l < 2; ++l) {
+        for (int l = 0; l < 2; ++l) {  // from below the armpit to above the wrist
             const auto rest = rig.limb(l);
             const V3 q[3] = {m[size_t(l * 2 + 1)](rest[0]), m[size_t(l * 2 + 1)](rest[1]), m[size_t(l * 2 + 2)](rest[2])};
-            int on = 0, all = 0;
-            for (int i = 0; i < 14; ++i) {
-                const float u = 0.36f + 1.4f * float(i) / 13;
-                const V3 a = q[int(u)], d = unit(sub(q[int(u) + 1], a)), c = add(a, mul(sub(q[int(u) + 1], a), u - std::floor(u)));
-                const V3 s1 = unit(cross(d, std::fabs(d[0]) < 0.8f ? V3{1, 0, 0} : V3{0, 1, 0})), s2 = cross(d, s1);
-                float r[24], sorted[24];
-                for (int k = 0; k < 24; ++k) {
-                    const V3 o = add(mul(s1, std::cos(k * 0.2617994f)), mul(s2, std::sin(k * 0.2617994f)));
-                    r[k] = sorted[k] = skin.ray(c, o, 0.16f);
-                }
-                std::sort(sorted, sorted + 24);
-                for (int k = 0; k < 24; ++k) {
-                    const V3 o = add(mul(s1, std::cos(k * 0.2617994f)), mul(s2, std::sin(k * 0.2617994f)));
-                    const float here = std::min(r[k], sorted[12] * 1.8f), from = here + 0.12f, hit = over.ray(add(c, mul(o, from)), mul(o, -1), from);
-                    on += hit < from && from - hit >= here - 0.0005f, ++all;
-                }
-            }
-            printf(" arm%c %.1f", l ? 'R' : 'L', 100.0 * on / all);
+            printf(" arm%c %.1f", l ? 'R' : 'L', inside(skin, over, q, 0.36f, 1.76f));
         }
         // skin in front of the outermost cloth, and skin with no cloth over it, in square centimetres; trunk and arms
         double through[2] = {}, bare[2] = {}, whole[2] = {};
@@ -602,6 +634,27 @@ void seat(int sex, const fs::path& file, const fs::path& plugins)
     printf("\n");
 }
 
+// Standing as built: how much of each leg (from below the crotch to above the ankle) and of each foot (heel to toes) has the cloth outside.
+void legs(int sex, const fs::path& file, const fs::path& plugins)
+{
+    const Fitted g = mgf_read(read_file(file, 64 << 20, "fitted garment"));
+    std::vector<std::string> notes;
+    const body::Body b = plugins.empty() ? body::mannequin(sex) : pipe::body_for(plugins, {}, sex, notes);
+    const Rig rig(b);
+    std::vector<Face> cloth;
+    for (size_t i = 0; i + 2 < g.idx.size(); i += 3)
+        cloth.push_back({g.idx[i], g.idx[i + 1], g.idx[i + 2]});
+    const Mesh skin(b.pos, b.tris), over(g.pos, cloth);
+    for (int l = 0; l < 2; ++l) {
+        const auto r = rig.limb(l + 2);
+        const V3 leg[3] = {r[0], r[1], r[2]};
+        const auto along = [&](float y) { return V3{r[2][0], r[2][1] - y, b.floor + 0.045f}; };
+        const V3 foot[3] = {along(-0.02f), along(0.06f), along(0.14f)};
+        printf("leg%c %.1f foot%c %.1f ", l ? 'R' : 'L', inside(skin, over, leg, 0.35f, 1.85f), l ? 'R' : 'L', inside(skin, over, foot, 0, 1.999f));
+    }
+    printf("\n");
+}
+
 // joints NAME ...: what the converter takes every bone of one skeleton for
 void joints(int n, char** names)
 {
@@ -629,6 +682,8 @@ int main(int argc, char** argv)
             return measure(atoi(argv[2]), argv[3], argc > 4 ? argv[4] : ""), 0;
         if (what == "seat" && argc >= 4)
             return seat(atoi(argv[2]), argv[3], argc > 4 ? argv[4] : ""), 0;
+        if (what == "legs" && argc >= 4)
+            return legs(atoi(argv[2]), argv[3], argc > 4 ? argv[4] : ""), 0;
         if (what == "joints")
             return joints(argc - 2, argv + 2), 0;
     } catch (const std::exception& e) {

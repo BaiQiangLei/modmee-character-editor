@@ -534,12 +534,50 @@ public:
             v[i] = r.S().u32(p.at + 4 * i);
         return v;
     }
-    void set_palette(const Palette& p, const std::vector<uint32_t>& table)
+    // A joint table may be longer than the reference's when everything that names its size is where it is in the game's own files. They
+    // have tables of 1 to 199 joints (the clothes up to 153) in one layout: the number at +4 of the table's record and again in the low
+    // byte of +32, the list at +24, and the number at +36 of the mesh. A joint is one byte in a point, so 255 is the end.
+    bool is_record(size_t off, const Palette& p) const
     {
-        if (table.size() != p.n)
-            fail("internal: joint table size");
-        for (size_t i = 0; i < p.n; ++i)
-            put<uint32_t>(r.sys, p.at + 4 * i, table[i]);
+        const Bytes s = r.S();
+        return off + 40 <= r.sys.size() && s.u32(off) == 0x10001u && s.u16(off + 4) == p.n && s.u16(off + 6) == 1 && r.sys_off(s.u64(off + 24)) == p.at &&
+               r.sys[off + 32] == uint8_t(p.n);
+    }
+    bool may_grow() const
+    {
+        const auto rows = palettes();
+        for (const auto& p : rows) {
+            size_t named = 0;
+            for (size_t off = 0; off + 40 <= r.sys.size(); off += 8)
+                named += is_record(off, p);
+            if (named != 1)
+                return false;
+        }
+        return true;
+    }
+    // the same table for every mesh; a longer one gets a list of its own for each at the end of the system part
+    void set_palettes(const std::vector<uint32_t>& table)
+    {
+        const auto rows = palettes();
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const Palette& p = rows[i];
+            size_t at = p.at;
+            if (table.size() != p.n) {
+                if (table.empty() || table.size() > 255 || !may_grow())
+                    fail("internal: joint table size");
+                size_t record = 0;
+                while (!is_record(record, p))
+                    record += 8;
+                at = r.sys.size();
+                r.sys.resize(at + align(4 * table.size(), 16), 0);
+                put<uint16_t>(r.sys, record + 4, uint16_t(table.size()));
+                put<uint64_t>(r.sys, record + 24, SYS_BASE + at);
+                r.sys[record + 32] = uint8_t(table.size());
+                put<uint16_t>(r.sys, geos[i].record + 36, uint16_t(table.size()));
+            }
+            for (size_t k = 0; k < table.size(); ++k)
+                put<uint32_t>(r.sys, at + 4 * k, table[k]);
+        }
     }
     // ---- edits
     struct Change {

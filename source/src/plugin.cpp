@@ -72,6 +72,7 @@
 #include "core/tattoo.hpp"
 #include "core/ink_composition.hpp"
 #include "core/favorites.hpp"
+#include "core/kept_rows.hpp"
 #include "core/gtafits_stars.hpp"
 #include "core/editor_options.hpp"
 #include "core/body_finish.hpp"
@@ -113,7 +114,7 @@
 #include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.42.1"
+#define CORE_VERSION "0.42.2"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -1806,7 +1807,7 @@ std::string dump(const std::vector<Item>& v)
 struct Config {
 #ifdef MODMEE_CHARACTER
     bool additem=true, additem_host=true, additem_host_joaat=true;
-    std::string import_kit;
+    std::filesystem::path import_kit;
 #else
     bool additem=true,additem_host=true,additem_host_joaat=true;
     bool import_ui=true,import_add_open=false;
@@ -1899,6 +1900,9 @@ struct Config {
     // the other sex - 1 (default) its body controls laid on this rig (their difference from their sex's story body), its
     // size, the anatomy of the body's sex; 2 also Lucia's own hands-and-feet piece off under a man's body; 0 as test12
     int body_align = 1;
+    // The People page's "Their height too" under Copy > Body (from pull request #59): 1 a copied body brings that person's
+    // height as well, for a body of the same sex too. 0 (default): as before, their shape only.
+    bool copy_height = false;
     // bodysteal GUESS: skin match when a body or head is copied - 1 (default) the body's zones to the head's tone, 2 the
     // head to the body's, 0 off (the Copy page's Skin row sets it)
     int skin_match = 1;
@@ -1995,6 +1999,11 @@ struct Config {
     // of a garment are laid onto the character's own, and cloth is lifted off skin that would show through. Counts for the
     // next import or Edit. 0 = placed as in 0.42.0
     bool garment_fit = true;
+    // GUESS (0.42.2, read by the same helper; here only for the log): a garment follows every joint the skin under it
+    // follows, with a joint table as long as it takes (at most 153, as the game's own clothes), 8 joints a point near. The game
+    // gives Jason and Lucia their shape with the sizes of about 150 small joints: with 72 of them the arms came through a
+    // jacket. Counts for the next import or Edit. 0 = 72 joints and 4 a point, as in 0.42.1
+    bool garment_muscles = true;
     // #118 (creator.inc pg_scene_part): changed people of the world keep their head, hair, skin and body in a scene, in
     // the scene's clothes. 0 = as 0.39.0 to 0.41.2 (they are themselves until the scene is over)
     bool npc_scenes = true;
@@ -2034,10 +2043,26 @@ struct Config {
     // iris_live.inc game_roots (#124): the game's folder is also looked for on the runner's command line, in lmb.toml, in
     // game_dir below and in the other launchers' settings, after the places of 0.41.2. 0 = only those
     bool iris_find_folder = true;
+    // GUESS (0.42.2, #135, iris_live.inc g_drives): the game does not see Modmee's folder on a PC drive G: or T: (the console's own
+    // letters), nor under a name with letters outside English: eye colours, garment pictures and imported models are given to it
+    // under a name it finds. 0 = as 0.42.1, 2 = the second name first (for a test on any drive)
+    int hidden_drives = 1;
+    // GUESS (0.42.2, #133, creator.inc cc_doll_alone): when the game script that made F5's copy of the character has ended, the
+    // view leaves the copy's old place in memory (somebody else may stand there) and the copy is let go of, so that the next
+    // visit gets one of its own. 0 = as 0.42.1
+    bool editor_copy_watch = true;
+    // 0.42.2 (creator.inc wd_close_player): the game refused a piece of the set, F5 is closed. On: the player gets the
+    // clothes F5 goes on showing. 0 = nothing changes, the clothes worn before stay on
+    bool refused_outfit = true;
+    // 0.42.2 (#136, wardrobe_kept.inc wd_load_kept): the row of a starred piece is kept and put back when the list is made
+    // without it. 0 = as 0.42.1: no row is kept or put back, modmee_favorite_rows.txt is neither read nor written
+    bool favorite_rows = true;
+    // GUESS (0.42.2, #87, animation_preview.inc judge): Preview motion in F5 is judged by the model's legs. 0 = as 0.42.1: it
+    // ends as soon as the game reports no walking speed, which it did every time
+    bool walk_preview = true;
     // GUESS posehook.inc: the pose hook also goes in front of VISE's own, which another mod uses. 0 = as 0.41.2 (face
     // sliders, height, bounce and clothes fit stay off for that session)
     bool pose_front = true;
-    bool face_only = false;       // "Face and body only": donor face/body/body shape, Lucia's own hair, hair colour and clothes
 };
 Config g_cfg;
 std::atomic<bool> g_knee_fix{true};  // animation jobs read this independently of ini reloads
@@ -2074,7 +2099,6 @@ bool src_cross()
     static uint64_t model = 0;
     static int sex = 0;
     static double at = -1e9;
-    if (g_cfg.face_only) return false;
     const uint64_t m = g_cfg.src_model ? g_cfg.src_model : DEFAULT_SOURCE_MODEL;
     if (m != model || (!sex && g_now - at > 1.0))
         model = m, sex = wd_sex_of_model(m), at = g_now;
@@ -2085,7 +2109,7 @@ bool src_cross()
 bool full_pick(uint32_t who, uint64_t source);
 bool full_pending(uint32_t who);
 void full_target(uint32_t who, uint64_t source);
-bool src_clothes() { return !g_cfg.face_only && (g_cfg.source_clothes || src_cross()) && !src_default(); }
+bool src_clothes() { return (g_cfg.source_clothes || src_cross()) && !src_default(); }
 bool ol_clothing(uint32_t h);  // other_look.inc: clothing, also pieces that are in no table
 // A person's clothing piece that stays off her: her clothes are the game wardrobe's, as with any played character.
 bool src_cloth_off(uint32_t h) { return !src_default() && !src_clothes() && ol_clothing(h); }
@@ -2188,8 +2212,6 @@ const char* DEFAULT_INI =
     "# " MM_NAME ".ini - read again whenever it changes (no restart needed)\n"
     "# 0: Lucia stays herself. 1: she wears the look of the person chosen in the menu or in the editor\n"
     "enabled=0\n"
-    "# 1: with enabled=1, take the person's face and body (shape/size/skin); Lucia's hair, hair colour and clothes stay hers\n"
-    "face_only=0\n"
     "# 1 uses donor meshes. 0 keeps native meshes (Jason needs a same-rig look)\n"
     "body_meshes=1\n"
     "# copy the person's body controls (shape, weight, height ...)\n"
@@ -2262,6 +2284,8 @@ const char* DEFAULT_INI =
     "body_keep=1\n"
     "body_align=1\n"
     "skin_match=1\n"
+    "# Copy -> Body brings the person's height too (Their height too, under Copy): 1 on, 0 off\n"
+    "copy_height=0\n"
     "# The skin match also works when the head came with a picked person's look: 1 on, 0 as before 0.42.0 (often no match)\n"
     "skin_owner=1\n"
     "# Own body means own body (a stolen body's pieces never stay as clothes), skin match from what is worn: 1 on, 0 disabled\n"
@@ -2288,6 +2312,8 @@ const char* DEFAULT_INI =
     "garment_picture=1\n"
     "# Garments you import are laid onto the arms and legs, and no skin shows through. It counts for the next import or Edit: 1 on, 0 placed as in 0.42.0\n"
     "garment_fit=1\n"
+    "# Experimental: garments you import follow the muscles of Jason and Lucia as well. It counts for the next import or Edit: 1 on, 0 as in 0.42.1\n"
+    "garment_muscles=1\n"
     "# Experimental: arms and legs of a character you import turn on the game's own joints. It counts for the next import: 1 on, 0 as before 0.42.0\n"
     "character_limbs=0\n"
     "# Experimental: the game's own wardrobe also lists the garments you saved in Custom clothing. Needs VISE 0.9.5 or newer; the game saves these items: 1 on, 0 off\n"
@@ -2318,6 +2344,16 @@ const char* DEFAULT_INI =
     "lookup_front=1\n"
     "# Eye colours find the game's folder in more launchers' settings: 1 on, 0 as before 0.42.0\n"
     "iris_find_folder=1\n"
+    "# Eye colours and imported clothes and characters also work from a drive G: or T: and from folders with letters outside English: 1 on, 0 as before 0.42.2\n"
+    "hidden_drives=1\n"
+    "# The F5 view never stays on somebody else after the game has dropped the editor's copy of your character: 1 on, 0 as before 0.42.2\n"
+    "editor_copy_watch=1\n"
+    "# When the game refuses a piece of an outfit, closing F5 leaves your character in the clothes F5 shows: 1 on, 0 in the clothes from before F5\n"
+    "refused_outfit=1\n"
+    "# A starred piece stays in the list after a restart, also when the game has not loaded it: 1 on, 0 as before 0.42.2\n"
+    "favorite_rows=1\n"
+    "# Preview motion in F5 runs on as long as the model's legs move: 1 on, 0 as before 0.42.2 (it ended at once)\n"
+    "walk_preview=1\n"
     "# Face sliders, height, bounce and clothes fit also work after another mod has posed somebody through VISE: 1 on, 0 as before 0.42.0\n"
     "pose_front=1\n"
     "f5_face_hold=1\n"
@@ -2368,7 +2404,7 @@ FILE* open_held(const std::filesystem::path& path)
         Sleep(25);
     }
 }
-namespace iris_live::pool { extern bool g_front; }  // iris_live.inc
+namespace iris_live::pool { extern bool g_front; extern int g_drives; }  // iris_live.inc
 void load_cfg(bool force)
 {
     const auto path = g_dir / MM_BASE L".ini";
@@ -2438,7 +2474,6 @@ void load_cfg(bool force)
         else if (k == "source_kit") c.source_kit = static_cast<uint32_t>(parse_hex(v));
         else if (k == "source_clothes") c.source_clothes = on;
         else if (k == "head_model") c.head_model = parse_hex(v);  // experimental: "Head from"
-        else if (k == "face_only") c.face_only = on;
         else if (k == "pad") c.pad = on;
         else if (k == "pad_open") c.pad_open = v;
         else if (k == "ui3") c.ui3 = on;
@@ -2479,6 +2514,7 @@ void load_cfg(bool force)
         else if (k == "layered_clothing") c.layered_clothing = v == "1" ? 1 : v == "2" ? 2 : 0;
         else if (k == "body_keep") c.body_keep = on;
         else if (k == "body_align") c.body_align = std::clamp(atoi(v.c_str()), 0, 2);
+        else if (k == "copy_height") c.copy_height = on;
         else if (k == "skin_match") c.skin_match = std::clamp(atoi(v.c_str()), 0, 2);
         else if (k == "skin_owner") c.skin_owner = on;
         else if (k == "body_back") c.body_back = on;
@@ -2522,6 +2558,7 @@ void load_cfg(bool force)
         else if (k == "wear_waits") c.wear_waits = on;
         else if (k == "garment_picture") c.garment_picture = on;
         else if (k == "garment_fit") c.garment_fit = on;
+        else if (k == "garment_muscles") c.garment_muscles = on;
         else if (k == "npc_scenes") c.npc_scenes = on;
         else if (k == "npc_own_face") c.npc_own_face = on;
         else if (k == "face_any_runner") c.face_any_runner = on;
@@ -2534,12 +2571,17 @@ void load_cfg(bool force)
         else if (k == "iris_own_lookup") c.iris_own_lookup = on;
         else if (k == "lookup_front") c.lookup_front = on;
         else if (k == "iris_find_folder") c.iris_find_folder = on;
+        else if (k == "hidden_drives") c.hidden_drives = v == "2" ? 2 : on ? 1 : 0;
+        else if (k == "editor_copy_watch") c.editor_copy_watch = on;
+        else if (k == "refused_outfit") c.refused_outfit = on;
+        else if (k == "walk_preview") c.walk_preview = on;
         else if (k == "pose_front") c.pose_front = on;
         else if (k == "stock") {
             c.stock.clear();
             each_token(v, [&](const std::string& t) { c.stock.insert(static_cast<uint32_t>(parse_hex(t))); });
         }
         else if (k == "skip") each_token(v, [&](const std::string& t) { c.skip.insert(static_cast<uint32_t>(parse_hex(t))); });
+        if (k == "favorite_rows") c.favorite_rows = on;  // not in the chain: that is near the depth the Windows compiler takes
     }
     fclose(f);
     if (!c.picked_seen && (c.enabled || c.source_model))
@@ -2561,6 +2603,7 @@ void load_cfg(bool force)
     g_gt_own_target = c.own_target;               // GtOwn (GUESS LMB-C)
     g_leave_front = c.lock_leave_front;           // lock_leave_fronted (GUESS #127): asked for when the game starts
     iris_live::pool::g_front = c.lookup_front;    // kept_find (GUESS #124)
+    iris_live::pool::g_drives = c.hidden_drives;  // device_name (GUESS #135)
     g_cfg = std::move(c);
     g_wd_wear_any = g_cfg.wear_any;
     g_stack_clothes = g_cfg.layered_clothing == 1;
@@ -2589,6 +2632,7 @@ void load_cfg(bool force)
          "0 = as before 0.41.2)", int(g_cfg.wear_waits));
     logf("config: garment_picture=%d (GUESS: an imported garment is drawn with its own colour picture; 0 = in one colour, as 0.42.0)", int(g_cfg.garment_picture));
     logf("config: garment_fit=%d (the next import or Edit: sleeves and legs laid onto the character's, no skin through the cloth; 0 = placed as 0.42.0)", int(g_cfg.garment_fit));
+    logf("config: garment_muscles=%d (GUESS: the next import or Edit follows every joint of the skin under it, up to 153 in its table; 0 = 72, as 0.42.1)", int(g_cfg.garment_muscles));
     logf("config: npc_scenes=%d (0.42.0: changed people keep face, hair and body in a cutscene; 0 = as before)", int(g_cfg.npc_scenes));
     logf("config: npc_own_face=%d (GUESS, 0.42.0: people with a beard, hair or clothes from F5 keep their own head and eyes; 0 = as 0.41.2)", int(g_cfg.npc_own_face));
     logf("config: face_any_runner=%d (0.42.0: face sliders on runner builds not known byte for byte; 0 = known builds only)", int(g_cfg.face_any_runner));
@@ -2604,12 +2648,14 @@ void load_cfg(bool force)
     logf("config: iris_own_lookup=%d (GUESS, 0.42.0: eye colours do without the game's locked texture lookup when other code stands there; 0 = as 0.41.2)", int(g_cfg.iris_own_lookup));
     logf("config: lookup_front=%d (GUESS, 0.42.1: eye colours, imported characters and garment pictures go past another mod's jump in front of the game's texture find; 0 = as 0.42.0)", int(g_cfg.lookup_front));
     logf("config: iris_find_folder=%d (0.42.0: eye colours find the game's folder in more places; 0 = as 0.41.2)", int(g_cfg.iris_find_folder));
+    logf("config: hidden_drives=%d (GUESS, 0.42.2: eye colours, garment pictures and imported models also load from a drive G: or T: and from folders with letters outside English; 0 = as 0.42.1)", g_cfg.hidden_drives);
+    logf("config: editor_copy_watch=%d (GUESS, 0.42.2: when the game script that made F5's copy of the character has ended, the view leaves the copy's old place and the copy is let go of; 0 = as 0.42.1)", g_cfg.editor_copy_watch ? 1 : 0);
+    logf("config: refused_outfit=%d (0.42.2, not played: after a piece the game refuses, closing F5 gives the player the clothes F5 shows; 0 = the clothes from before F5 stay on)", int(g_cfg.refused_outfit));
+    logf("config: favorite_rows=%d (0.42.2, not played: a starred piece the game has not loaded, or one copied from a person, stays in the list after a restart; 0 = as 0.42.1)", int(g_cfg.favorite_rows));
+    logf("config: walk_preview=%d (GUESS, 0.42.2: Preview motion in F5 is judged by the model's legs; 0 = as 0.42.1: it ends when the game reports no walking speed)", int(g_cfg.walk_preview));
     logf("config: pose_front=%d (GUESS, 0.42.0: the pose hook also goes in front of VISE's when another mod has posed somebody first; 0 = as 0.41.2)", int(g_cfg.pose_front));
     logf("config: start_dress=%d (GUESS, 0.42.1: while the game loads, the second step of its dress keeps the outfit of the first; 0 = as 0.42.0)", int(g_cfg.start_dress));
     logf("config: lock_leave_front=%d (GUESS, 0.42.1: 1 also starts next to a mod with its own function in front of the game's lock-leave; 0 = as 0.42.0)", int(g_cfg.lock_leave_front));
-    logf("config: frame=%d glasses=%d stand=%d custom_looks=%d source_clothes=%d dress_gate=%d dress_v2=%d body_swap=%d hair_hit=%d face_only=%d pad=%d pad_open=%s editor_key=%s",
-         g_cfg.frame, g_cfg.glasses, g_cfg.stand, g_cfg.custom_looks, g_cfg.source_clothes, g_cfg.dress_gate, g_cfg.dress_v2, g_cfg.body_swap, g_cfg.hair_hit, g_cfg.face_only,
-         g_cfg.pad, g_cfg.pad_open.c_str(), g_cfg.editor_key.c_str());
     if (!bad_key.empty())
         logf("config: editor_key=%s cannot open the editor - F5 stays. Use F1 to F24, INSERT, HOME, END, PAUSE, SCROLLLOCK or a virtual-key code such as 0x7A; not a "
              "key the editor uses itself (arrows, Enter, Esc, Delete ...), one that types in its search box, or F4 (the trainer menu's)",
@@ -3062,14 +3108,6 @@ int appear_sub(uint32_t h)
 }
 // Sub-pages that belong to the face itself and always follow the person: eyebrows, eyelashes, teeth.
 bool sub_is_face(int sub) { return sub == 7 || sub == 9 || sub == 44; }
-// "Face and body only": donor hair (style, colour, accessories) is never taken; Lucia's own hair stays hers.
-bool face_body_only_hair(uint32_t h)
-{
-    const uint32_t sl = wd_slot(h);
-    if (sl == story_body::hair || sl == story_body::colour) return true;
-    const int sub = appear_sub(h);
-    return sub == 0 || sub == 1 || sub == 2;
-}
 // A look piece the player chose in the game (barber, salon, tattoo shop ...): an appearance item on Lucia
 // that is neither her stock hair nor one of the person's own pieces.
 bool is_custom_look(uint32_t h, int sub)
@@ -3266,7 +3304,7 @@ bool src_cloth_back(std::vector<Item>& list, const std::vector<Item>* look)
 std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)
 {
     // a man's look: nothing she wears of her own goes with it (see below); after one: his pieces off, her own back
-    if (!g_cfg.face_only && full_pick(PERSCHAR_LUCIA, g_cfg.src_model)) {
+    if (full_pick(PERSCHAR_LUCIA, g_cfg.src_model)) {
         g_custom_text.clear();
         // Start with the source, never the previous body's unknown pieces.
         // No reverse lookup into Lucia's shop catalog is needed here.
@@ -3316,8 +3354,7 @@ std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)
     for (const auto& l : lucia) {
         const int sub = look_sub(l.h);
         bool keep;
-        if (g_cfg.face_only && face_body_only_hair(l.h)) keep = true;  // face and body only: Lucia keeps her own hair
-        else if (g_cfg.remove.count(l.h) || is_old(l.h)) keep = false;
+        if (g_cfg.remove.count(l.h) || is_old(l.h)) keep = false;
         else if (g_cfg.keep.count(l.h)) keep = true;
         else if (cross && is_body_mesh(l.h) && !g_cfg.body_meshes) keep = true;
         else if (cross) keep = false;  // a man's look: his pieces and clothes only (re-added from his list below)
@@ -3349,7 +3386,6 @@ std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)
     std::string lf;     // lookfilter: the person's pieces that stay off (piece@place)
     std::string marks;  // #6: the person's freckles and moles left off
     for (const auto& m : g_src_items) {
-        if (g_cfg.face_only && face_body_only_hair(m.h)) continue;  // face and body only: never the donor's hair
         if ((is_wearable(m.h) && !src_clothes()) || g_cfg.skip.count(m.h) || src_cloth_off(m.h)) {
             if (!g_cfg.skip.count(m.h)) {
                 char b[16];
@@ -3900,14 +3936,16 @@ void src_head_from(const std::vector<Item>& v)
             g_src_head = i.h;
             break;
         }
-    if (!g_src_head)
-        for (const auto& i : v)
-            if (wd_slot(i.h) == story_body::head) {
-                g_src_head = i.h;
-                break;
-            }
     if (!g_src_head && contains(v, SRC_HEAD_ITEM_DEFAULT))
         g_src_head = SRC_HEAD_ITEM_DEFAULT;
+    // Some people have a head the list does not hold (Debora, Rita and others): without this their look counted as one
+    // with no head, and everything that asks for "the person's head" skipped it. Found by its place instead (pull request
+    // #59): the game's own places, or the ones the mod brings for adults when those are not read yet.
+    for (size_t i = 0; !g_src_head && i < v.size(); ++i)
+        if (story_body::model_slot(v[i].h) == story_body::head) {
+            g_src_head = v[i].h;
+            logf("look: the head is %08x, found by its place (it is not on the list of heads)", g_src_head);
+        }
 }
 std::filesystem::path look_file() { return src_file(L"look"); }
 void look_save()
@@ -5890,6 +5928,7 @@ void recover_old_garments(){
 #endif
 #endif
 #include "photonote.inc"  // #126: two lines in modmee.log after a pause (photo mode), nothing else
+#include "watchnote.inc"  // #128: lines in modmee.log when a watch comes on or goes off, nothing else
 bool clothing_rgb::busy()
 {
     // Temporary outfits can still be replaced by the wardrobe on this tick.
@@ -5964,6 +6003,7 @@ void tick_steps(double dt)
     if (dt > 0 && dt < 5)
         g_now += dt;
     pn_tick();  // photonote.inc: what a pause with photo mode found (#126)
+    wn_tick();  // watchnote.inc: is a watch that is on there to be seen (#128)
     {  // nopoll counters: once a minute
         static double wc_at = -1;
         if (wc_at < 0 || g_now < wc_at)

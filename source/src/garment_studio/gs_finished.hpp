@@ -148,8 +148,8 @@ inline fit::Skin own_skin(const Work& w, const src::Source& s, const body::Body&
         }
         std::vector<std::pair<uint32_t, float>> best(sum.begin(), sum.end());
         std::sort(best.begin(), best.end(), [](auto& x, auto& y) { return x.second != y.second ? x.second > y.second : x.first < y.first; });
-        if (best.size() > 4)
-            best.resize(4);
+        if (const size_t most = b.muscles ? body::INFLUENCES : 4; best.size() > most)
+            best.resize(most);
         float total = 0;
         for (const auto& x : best)
             total += x.second;

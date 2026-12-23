@@ -156,10 +156,15 @@ def refresh_slot(folder,profile,template):
     lock.mkdir()
     try:
         if not backup.exists():
-            with backup.open('xb') as out:
-                out.write(old)
-                out.flush()
-                os.fsync(out.fileno())
+            # Written in full before it takes its name: a write that stops (disk full, Ctrl+C) leaves no partial
+            # backup, which every later refresh would refuse.
+            with tempfile.TemporaryDirectory(dir=folder) as d:
+                part=Path(d)/"backup.bin"
+                with part.open('xb') as out:
+                    out.write(old)
+                    out.flush()
+                    os.fsync(out.fileno())
+                part.rename(backup)
         require(backup.resolve()==backup.absolute() and backup.stat().st_size==len(old) and
                 backup.read_bytes()==old,"Module backup differs")
         with tempfile.TemporaryDirectory(dir=folder) as d:

@@ -1586,7 +1586,7 @@ void tb_kind_items(int k, int sex, double band, std::vector<TbItem>& out, size_t
             if (out.size() >= cap)
                 return;
             const WdExtra& x = g_wd_extra[xi];
-            if (!x.stock && (k == 19 || wd_fits_sex(x.sex, sex)))
+            if (!x.stock && !x.back && (k == 19 || wd_fits_sex(x.sex, sex)))
                 add(WD_XARG + static_cast<int>(xi), x.h);
         }
 }

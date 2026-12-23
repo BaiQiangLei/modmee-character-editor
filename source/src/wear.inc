@@ -442,6 +442,7 @@ struct WdExtra {
     uint8_t featured = 0;  // zero for ordinary items
     const WdState* stock = nullptr;
     std::string title;  // for alternate rows, separate from their state caption
+    bool back = false;  // a favorite put back from an earlier session, not asked for yet (wardrobe_kept.inc)
 };
 std::vector<WdExtra> g_wd_extra;                       // made once the places are known (wd_extra_build, wear_ui.inc)
 std::unordered_map<uint32_t, uint32_t> g_wd_extra_of;  // piece -> its entry
@@ -795,14 +796,28 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
                 return true;
             };
             w1 = w0;
+            uint64_t lost = 0;  // the kinds left with nothing
             for (auto it = w1.kinds.begin(); it != w1.kinds.end();) {
                 auto& v = it->second;
                 const size_t n0 = v.size();
                 v.erase(std::remove_if(v.begin(), v.end(), out), v.end());
                 if (n0 && v.empty())
-                    w1.was.erase(it->first), it = w1.kinds.erase(it);
+                    lost |= wd_bit(it->first), w1.was.erase(it->first), it = w1.kinds.erase(it);
                 else
                     ++it;
+            }
+            // 0.42.2: the empty rows beside such a piece (the shorts it displaced, the kinds a saved outfit does not
+            // hold) count on it. With nothing else of the set on that half of the body, what is worn there stays on.
+            for (const bool legs : {false, true}) {
+                const uint64_t half = legs ? modmee::wardrobe::bottoms | (modmee::wardrobe::suits & ~wd_bit(7)) : modmee::wardrobe::tops | modmee::wardrobe::suits;
+                const bool dressed = std::any_of(w1.kinds.begin(), w1.kinds.end(), [&](const auto& row) { return !row.second.empty() && (half & wd_bit(row.first)); });
+                if (!(lost & half) || dressed)
+                    continue;
+                for (auto it = w1.kinds.begin(); it != w1.kinds.end();)
+                    if (it->second.empty() && (half & wd_bit(it->first)))
+                        w1.was.erase(it->first), it = w1.kinds.erase(it);
+                    else
+                        ++it;
             }
             for (auto it = w1.was.begin(); it != w1.was.end();) {
                 auto& v = it->second;

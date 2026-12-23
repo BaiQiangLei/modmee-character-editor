@@ -29,10 +29,15 @@ Chin width	Chin width
 Choose	Choose
 Choose a file to apply it to this person.	Choose a file to apply it to this person.
 Choose an outfit to review   Enter select   Insert star	Choose an outfit to review   Enter select   Insert star
+Click a person: Jason gets their body and height. Jason's head, hair and clothes stay.	Click a person: Jason gets their body and height. Jason's head, hair and clothes stay.
+Click a person: Lucia gets their body and height. Lucia's head, hair and clothes stay.	Click a person: Lucia gets their body and height. Lucia's head, hair and clothes stay.
 Clothes	Clothes
 Clothes fit	Clothes fit
 Clothes page, Outfits	Clothes page, Outfits
 Confirm	Confirm
+Copy body brings the person's height too.	Copy body brings the person's height too.
+Copy body leaves the height as it is.	Copy body leaves the height as it is.
+Copy body: clicking a person puts on their body and height only.	Copy body: clicking a person puts on their body and height only.
 Copy clothes	Copy clothes
 Could not read your starred outfits. modmee_gtafits_stars.txt stays as it is.	Could not read your starred outfits. modmee_gtafits_stars.txt stays as it is.
 Could not save the menu size.	Could not save the menu size.
@@ -174,6 +179,7 @@ The nearest person	The nearest person
 The nearest person to you	The nearest person to you
 The other way round	The other way round
 The whole body	The whole body
+Their height too	Their height too
 These pieces cannot be combined. Nothing saved.	These pieces cannot be combined. Nothing saved.
 This piece back as made	This piece back as made
 Throat (Adam's apple)	Throat (Adam's apple)

@@ -216,6 +216,34 @@ int main(){
     assert(g_sup.active() && mask(g_wear)==m59);  // a genuine move away and back tries it on again
     su_prev_back("done");
     puts("PASS ui3 try-on words, keep words, Esc / B gives back without trying it on again");
+    // #136: a starred row put back from an earlier session is asked of the game by a click or Enter only. Resting on it
+    // with the keys, the pad or as the first search result does nothing to the body and says nothing.
+    constexpr uint32_t kept=0x85cf0f27u;
+    WdExtra waits{kept,WD_BASE,19,0,0,"Hairstyle 85CF0F27"};
+    waits.back=true;
+    g_wd_extra.push_back(waits);
+    CcView k{0,{{A_WD_PIECE,WD_XARG},{A_WD_PIECE,WD_XARG+int(g_wd_extra.size())-1}}};
+    int asked=0;
+    for(bool ui3:{false,true})for(bool npc:{false,true}){
+        g_ui3_test=ui3;g_pe.on=npc;g_pe.dirty=false;g_wd_changed_in_subj=false;
+        g_wd_extra.back().back=true;
+        wd_cur().kinds[19]={{old,WD_BASE}};
+        g_wd_mask_ids.insert(kept);  // only so that the stand-in above takes it, if it is asked after all
+        k.sel=0;su_prev_tick(k);g_cc_note="as before";
+        k.sel=1;su_prev_tick(k);g_now+=.31;su_prev_tick(k);g_now+=1;su_prev_tick(k);
+        asked+=g_sup.active() || mask(wd_cur())!=old || g_cc_note!="as before" || g_pe.dirty || g_wd_changed_in_subj;
+        su_prev_back("next");
+        assert(!su_prev_press(k.rows[1]));  // Enter or a click goes on to the press itself
+        g_wd_extra.back().back=false;       // it was asked for: from now on a row like any other
+        k.sel=0;su_prev_tick(k);
+        k.sel=1;su_prev_tick(k);g_now+=.31;su_prev_tick(k);
+        assert(g_sup.active() && mask(wd_cur())==kept);
+        su_prev_back("done");
+    }
+    printf("Rows of an earlier session asked for without a click: %d/4\n",asked);
+    fflush(stdout);
+    assert(!asked);
+    puts("PASS a starred row of an earlier session waits for a click");
 }
 '''
 with tempfile.TemporaryDirectory() as root:

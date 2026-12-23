@@ -5,7 +5,9 @@ models have it), gives them to the real converter and puts the finished garment 
 as built, standing, a hand on the hip, arms forward, arms up, walking. The body is the converter's built-in one, so no game
 data is needed. For the arms it counts how much of them lies inside the sleeve; for the cloth how much is torn long.
 
-0.42.0 left hanging sleeves beside the body: the arm was inside for 16 to 64 of 100. MODMEE_GAME_REFERENCE=<folder with the
+0.42.0 left hanging sleeves beside the body: the arm was inside for 16 to 64 of 100. 0.42.1 did not find the legs of trousers
+that come with shoes in the same file (the farthest cloth from the waist is the tip of a shoe) and left the shoes where they stood,
+beside the feet: a third of a foot was inside, or less. MODMEE_GAME_REFERENCE=<folder with the
 bodies made from the game's files> repeats the hanging sleeves on the real bodies; without it that part is skipped.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -52,6 +54,9 @@ def run(*a):
 # what the player says it is; the others are tops
 KIND = dict(vest='vest', flaps='vest', shorts='bottom', braces='bottom', trousers='bottom', hat='hat', crown='hat', helmet='hat', glasses='glasses', lenses='glasses', card='glasses', boots='shoes', pairs='shoes', joined='shoes')
 KIND['lying-trousers'] = 'bottom'
+KIND['outfit'] = KIND['grown-outfit'] = 'bottom'
+# trousers with shoes below them, the feet further apart than the leads': separate pieces, or all in one
+LEGGED = ('outfit', 'grown-outfit')
 SEATED = ('shorts', 'braces', 'trousers', 'lying-trousers', 'hat', 'crown', 'helmet', 'glasses', 'lenses', 'card', 'boots', 'pairs', 'joined')
 
 
@@ -126,8 +131,8 @@ def one(exe, tmp, kind, sex, reference=None):
         'sex %d' % sex, 'kind ' + KIND.get(kind, 'top'), 'parts 0', 'colours 8', 'size 1.0000', 'width 1.0000', 'depth 1.0000', 'length 1.0000',
         'offset 0.0000 0.0000 0.0000', 'turn 0.0000 0.0000 0.0000', 'label jacket', 'end']) + '\n')
     run(exe, 'fit', '--job', job, '--plugins', plugins)
-    if kind in SEATED:
-        said = run(exe, 'seat', sex, job / 'fit.mgf', *([plugins] if reference else []))
+    if kind in SEATED or kind in LEGGED:
+        said = run(exe, 'legs' if kind in LEGGED else 'seat', sex, job / 'fit.mgf', *([plugins] if reference else []))
         return made, said, (job / 'fit.txt').read_text()
     said = run(exe, 'measure', sex, job / 'fit.mgf', *([plugins] if reference else []))
     poses = {}
@@ -176,9 +181,9 @@ def main():
         subprocess.run([*FLAGS, str(root / 'tests/garment_pose.cpp'), '-o', str(exe)], check=True)
         bones(exe)
         # (flaps: the hanging jacket given as a vest. What hangs beside the body then is a flap or a strap, as on a life jacket)
-        work = [(k, s, None) for k in ('hanging', 'sloping', 'tee', 'lying', 'vest', 'flaps', 'ruff', *SEATED) for s in (1, 2)]
+        work = [(k, s, None) for k in ('hanging', 'sloping', 'tee', 'lying', 'vest', 'flaps', 'ruff', *SEATED, *LEGGED) for s in (1, 2)]
         if reference and Path(reference).is_dir():
-            work += [(k, s, Path(reference).resolve()) for k in ('hanging', *SEATED) for s in (1, 2)]
+            work += [(k, s, Path(reference).resolve()) for k in ('hanging', *SEATED, *LEGGED) for s in (1, 2)]
         else:
             print('skipped: the bodies made from the game\'s files (MODMEE_GAME_REFERENCE is not set)')
         with ThreadPoolExecutor(3) as pool:
@@ -191,6 +196,15 @@ def main():
         lies = kind.startswith('lying')
         check(('set upright' in notes) == lies, '%s: %s' % (name, 'it was not set upright' if lies else 'it was turned over'))
         if kind == 'ruff':
+            continue
+        if kind in LEGGED:
+            print('%-34s inside: %s' % (name, poses.strip()))
+            share = {m[1]: float(m[2]) for m in re.finditer(r'(\w+) (\d+\.\d)', poses)}
+            check(sorted(share) == ['footL', 'footR', 'legL', 'legR'] and min(share['legL'], share['legR']) >= 97, '%s: %s of 100 of a leg inside the trousers' % (name, min(share['legL'], share['legR'])))
+            check(min(share['footL'], share['footR']) >= 80, '%s: %s of 100 of a foot inside the shoe' % (name, min(share['footL'], share['footR'])))
+            # (on the bodies of the game itself these trousers can already lie well: up to 2 degrees nothing is turned, nothing is said)
+            check(ref is not None or 'trouser legs laid on the legs' in notes, '%s: the trouser legs were not found' % name)
+            check(('the shoes in the file go on the feet' in notes) == (kind == 'outfit'), '%s: %s' % (name, 'the shoes were not found' if kind == 'outfit' else 'shoes were cut out of one piece'))
             continue
         if kind in SEATED:
             print('%-34s %s' % (name, poses.strip()))

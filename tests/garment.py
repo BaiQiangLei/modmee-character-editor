@@ -161,7 +161,7 @@ struct Handle {int lo=1,hi=2;bool valid() const{return lo!=0;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
 const WearSet* wd_confirmed_for_save(const WearSet*);
-struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false;}g_cfg;
+struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false,refused_outfit=true;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;Handle h;}g_subj;
@@ -288,6 +288,16 @@ Outfit wd_main_base(uint32_t,const Outfit& cur){return cur;}
 namespace vise {using NativeHandle=Handle;}
 using Request=std::pair<uint64_t,uint64_t>;
 void wd_follow_kept_shirt(int,bool); // wd_press is included after the copy tick here
+// wardrobe_kept.inc (tests/kept_rows.py): a starred row of an earlier session is asked of the game first
+int kept_asked=0;
+bool kept_loaded=true;
+bool wd_kept_wake(size_t at){
+    auto& x=g_wd_extra[at];
+    if(!x.back)return true;
+    ++kept_asked;
+    if(kept_loaded)x.back=false;
+    return kept_loaded;
+}
 enum class Response { OK, Refuse, Fail, Timeout, Delayed };
 Response response=Response::OK;
 int requests=0,collections=0;
@@ -903,6 +913,54 @@ void switch_during_preview(){
            immediate,close,restore,second,kept,guards);
     fflush(stdout);
     assert(!immediate && !close && !restore && !second && !kept && !guards);
+}
+
+// #136: a starred hairstyle that was put back from an earlier session, with the real try-on and the real press. Resting
+// on its row (keys, pad, the first search result) asks the game nothing. A click asks once: it is on, or the note says
+// that the game does not have it and nothing has changed.
+void kept_hair(){
+    const uint32_t h=0x85cf0f27u;
+    const Item own{hairwear::undercut,WD_BASE},pick{h,WD_BASE},other{h,0x2e1280d4u};
+    WdExtra x{h,WD_BASE,31,0,0,"Hairstyle 85CF0F27"};
+    g_wd_extra.push_back(x);
+    const int arg=WD_XARG+int(g_wd_extra.size())-1;
+    CcView view{0,{{A_WD_HAIR_FIT,0},{A_WD_PIECE,arg}}};
+    g_cc.open=true;g_cc.page=P_WD-4;g_subj.on=true;sex=1;
+    const std::string refused="The game has not loaded this piece right now. Nothing changed. Try it again later.";
+    int early=0,untrue=0,states=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool ui:{true,false})for(bool loaded:{false,true}){
+        g_cc_who=g_who_played=g_subj.real_who=who;
+        g_wd_extra.back().back=true;kept_loaded=loaded;kept_asked=0;
+        g_wear={};g_sup={};g_tb={};g_wear.kinds[31]={own};g_cc_note="as before";
+        view.sel=0;su_prev_tick(view);
+        view.sel=1;su_prev_tick(view);
+        if(ui){g_now+=.31;su_prev_tick(view);g_now+=1;su_prev_tick(view);}  // false: clicked at once
+        early+=kept_asked || g_sup.active() || g_cc_note!="as before" || g_wear.kinds.at(31)!=Outfit{own};
+        if(!su_prev_press(view.rows[1]))wd_press(A_WD_PIECE,arg,-1);
+        const bool on=g_wear.kinds.at(31)==Outfit{pick};
+        untrue+=loaded ? !on || g_cc_note==refused : on || g_cc_note!=refused || g_wear.kinds.at(31)!=Outfit{own};
+        assert(kept_asked==1 || early);
+    }
+    // The same piece is worn in another state, and the game refuses this one: it stays as it is.
+    const auto known=g_wd_states;
+    g_wd_states[h]={pick.v,other.v};
+    g_wd_extra.back().back=true;kept_loaded=false;
+    g_wear={};g_sup={};g_wear.kinds[31]={other};g_cc_note.clear();
+    wd_press(A_WD_PIECE,arg,-1);
+    states+=g_wear.kinds.at(31)!=Outfit{other} || g_cc_note!=refused;
+    kept_loaded=true;
+    wd_press(A_WD_PIECE,arg,-1);
+    assert(g_wear.kinds.at(31)==Outfit{pick} && g_cc_note!=refused);
+    // The click on the row that is worn never says that the game does not have it.
+    g_wd_extra.back().back=true;kept_loaded=false;g_cc_note.clear();
+    wd_press(A_WD_PIECE,arg,-1);
+    assert(g_wear.kinds.at(31)==Outfit{pick} && g_cc_note!=refused);
+    printf("Starred row of an earlier session: asked without a click %d, untrue note %d of 8, other state lost %d\n",early,untrue,states);
+    fflush(stdout);
+    assert(!early && !untrue && !states);
+    g_wd_states=known;
+    g_wd_extra.pop_back();
+    kept_loaded=true;g_wear={};g_sup={};
 }
 
 // The copy starts in the other cut. Hover a cap or take its picture while
@@ -4501,7 +4559,7 @@ struct {
     bool same_appearance() const {return true;}
 } g_cc_opening_outfit;
 namespace body_preset {Outfit closing(Outfit v,bool){return v;}}
-""" + section('creator.inc','void wd_close_player(const CcDoll& d)\n{','#include "ui1.inc"') + r"""
+""" + section('creator.inc','bool su_outfit_kind(int k);  // outfitlib.inc','#include "ui1.inc"') + r"""
 void apply_layers(){
     const Item top{0xc2896a70,WD_BASE},shirt{0x1d93b99c,WD_BASE};
     assert(wd_kind_of(top.h)==0 && wd_kind_of(shirt.h)==1);
@@ -5315,6 +5373,7 @@ void shared_slot(){
 }
 int main(int argc,char**){
     assert(!g_stack_clothes && !g_solo_preview);
+    if(argc==3){kept_hair();return 0;}
     g_stack_clothes=true; // Explicit opt-in for the layer replays.
     if(argc==2){shared_slot();return 0;}
     layered_picks();
@@ -5472,3 +5531,4 @@ with TemporaryDirectory() as d:
     subprocess.run(['clang++','-std=c++20','-O2','-I',str(src),'-x','c++','-','-o',str(exe)],input=code.encode(),check=True)
     subprocess.run([str(exe)],check=True)
     subprocess.run([str(exe),'shared-slot'],check=True)
+    subprocess.run([str(exe),'kept','row'],check=True)

@@ -4,7 +4,9 @@ A saved character is written to a stage next to it (character_..._N.txt.K.pendin
 back and renamed over its place. 0.42.0 left the stage behind whenever the write, the read-back or the rename failed (a
 full disk, a scanner holding the new file, the saved file held by another program). After 16 of them that place could
 never be saved again: "Save as new character" (always the first free place) said "Save failed" for good, also once the
-disk had room again, and the leftover files are not shown anywhere.
+disk had room again, and the leftover files are not shown anywhere. A place 0.42.0 had filled up stayed blocked after
+the update (a save the game stops in still leaves its stage): once all 16 names are taken, the stages nobody wrote for
+two minutes go, and a stage that is being written stays.
 
 The production cc_save_to runs here over small stand-ins; a full disk is the process file-size limit."""
 from pathlib import Path
@@ -19,6 +21,7 @@ save = creator[start:creator.index("uint32_t g_character_revision[2]{};", start)
 
 code = r"""
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -125,6 +128,19 @@ int main(int, char** v) {
     full(false);
     check(!beside && text(other) == "another instance" && stages() == 1, "only its own stage goes, never another instance's");
     check(cc_save_to(place(3), true, false) && whole(place(3)) && text(other) == "another instance", "and the next save works beside it");
+
+    fresh();
+    const auto busy = fs::path(place(4)) += ".0.pending";
+    for (int k = 0; k < 16; ++k) {
+        const auto left = fs::path(place(4)) += "." + std::to_string(k) + ".pending";
+        std::ofstream(left) << "# Modmee profile 2\n";
+        if (k) fs::last_write_time(left, fs::file_time_type::clock::now() - std::chrono::hours(1));
+    }
+    check(cc_save_to(place(4), true, false) && whole(place(4)) && stages() == 1 && text(busy) == "# Modmee profile 2\n",
+          "a place 0.42.0 filled with 16 stages saves again, and the stage a save is writing now stays");
+    fresh();
+    for (int k = 0; k < 16; ++k) std::ofstream(fs::path(place(5)) += "." + std::to_string(k) + ".pending") << "now";
+    check(!cc_save_to(place(5), true, false) && stages() == 16, "16 stages written just now: refused, none removed");
 
     fresh();
     const auto profile = dir / "lucia.txt";
