@@ -12,6 +12,12 @@ code = code.replace('namespace zt { constexpr uint32_t CHILD_ITEMS[]={0xffffffff
                     '#include "zrox_tables.hpp"\n#include "people_pieces.inc"')
 code = code.replace('bool enabled=true;', 'bool enabled=true,body_meshes=true;')
 code = code[:code.index('namespace story_body {')] + part('plugin.cpp','template <size_t N>\nbool in(', 'std::string flags_of(') + '#include "story_body.inc"\n' + code[code.index('const wd::Piece* wd_piece_of_item('):]
+# The game can answer our write with fewer pieces than asked for, and with a second call for the same list.
+once = '    int poll(Handle,const Outfit* expected=nullptr){assert(st==1);assert(!expected||*expected==queue);worn=queue;++applies;++g_story_dresses;drop();return 1;}'
+assert code.count(once) == 1
+code = code.replace(once, once.replace('drop();return 1;', 'drop();if(after_put)after_put();return 1;'))
+code = code.replace('struct Put {', 'std::function<void()> after_put;\nstruct Put {', 1)
+code = '#include <functional>\n' + code
 # Replace the garment harness's single-kind stubs with the production slot lookup.
 code = code.replace('std::unordered_set<uint32_t> g_wd_mask_ids;', '')
 slot_stub, = (s for s in code.splitlines() if s.startswith('uint32_t wd_slot(') and '{' in s)
@@ -68,6 +74,82 @@ void extra(Item item,int k,uint64_t model){
     g_wd_extra.push_back({item.h,item.v,k,0,model});
 }
 unsigned looks=0;
+// #112: a closed collar and a necklace share no place, and the game still wears only one of them. It takes the garment
+// off when the necklace comes back (players' logs: the top 2e253f6e with c3a087dc in 0.40.1, the dress 0e758813 with
+// 33b535e4 in 0.41.1). The garment has to come back at once, the other jewellery stays, and a new outfit of the game's
+// is never undone.
+unsigned taken_off(){
+    struct Case { uint32_t who; Item cloth,gem,watch,other; };
+    const Case cases[]={
+        {PERSCHAR_LUCIA,{0x2e253f6e,WD_BASE},{0xc3a087dc,WD_BASE},{0x4a5c93b6,WD_BASE},{0x9e7e7a99,WD_BASE}},
+        {PERSCHAR_LUCIA,{0x0e758813,WD_BASE},{0x33b535e4,WD_BASE},{0x4a5c93b6,WD_BASE},{0x9e7e7a99,WD_BASE}},
+        {PERSCHAR_JASON,{0x29bb85ee,WD_BASE},{0x0eb4140c,WD_BASE},{0xddaa75d6,WD_BASE},{0x15dad4dc,WD_BASE}},
+    };
+    const Item shoes{0x7a11ab1e,WD_BASE};
+    enum {Quiet,Echo,Missed,NewOutfit,TakenOff,WatchToo,Never,Count};
+    unsigned bad=0,done=0;
+    uint32_t place=0x51000000;
+    for(const auto& c:cases){
+        g_who_played=g_cc_who=c.who;sex=c.who==PERSCHAR_JASON?2:1;
+        slot(c.gem.h,++place,22);slot(c.watch.h,0x7fe84e9e,23);slot(c.cloth.h,++place,wd_find(c.cloth.h)->cat);slot(c.other.h,++place,wd_find(c.other.h)->cat);
+        for(Item i:{c.cloth,c.gem,c.watch,c.other})assert(wd_fits(*wd_find(i.h),sex));
+        for(int mode=0;mode<Count;++mode)for(bool late:{false,true}){
+            garment::tick(false);++actor;++g_load_over_gen;g_now+=30;g_gt_game.clear();
+#ifdef GARMENT_CLASHES
+            garment::clashes.clear();
+#endif
+            g_wear={};g_wear.kinds[22]={c.gem};g_wear.kinds[23]={c.watch};
+            const auto refuse=[&]{
+                const bool gem=contains(worn,c.gem.h),watch=contains(worn,c.watch.h);
+                if(gem || (mode==WatchToo && watch))std::erase(worn,c.cloth);
+                if(mode==Never && applies)std::erase(worn,c.cloth);
+            };
+            unsigned puts=0;
+            after_put=[&]{
+                ++puts;
+                const Outfit asked=worn;
+                refuse();
+                if(mode==Echo || mode==WatchToo || (mode==Never && late)){  // the second call, with the very same list
+                    ++g_story_dresses;g_gt_game[c.who]={g_now,asked,true};
+                }
+                if(mode==Missed){++g_story_dresses;}                       // a call the gate did not see
+                if(mode==NewOutfit && puts==1){                            // the game dresses the person anew right then
+                    worn={c.other,shoes};++g_story_dresses;g_gt_game[c.who]={g_now,worn,true};
+                }
+                if(mode==TakenOff && puts==1){                             // the garment is taken off on purpose
+                    worn={shoes,c.watch,c.gem};++g_story_dresses;g_gt_game[c.who]={g_now,worn,true};
+                }
+            };
+            worn={c.cloth,shoes};applies=0;
+            for(int n=0;n<40;++n){g_now+=late?.45:.1;garment::tick(true);}
+            const bool cloth=contains(worn,c.cloth.h),gem=contains(worn,c.gem.h),watch=contains(worn,c.watch.h);
+            bool ok=true;
+            if(mode==Quiet || mode==Echo)ok=cloth && !gem && watch && puts==2;
+            if(mode==WatchToo)ok=cloth && !gem && !watch && puts==3;
+            if(mode==Missed)ok=puts<=2;       // not provable: left as before, and no endless repeats
+            if(mode==NewOutfit)ok=!cloth && contains(worn,c.other.h) && gem && watch;
+            if(mode==TakenOff)ok=!cloth && gem && watch && puts==1;
+            if(mode==Never)ok=puts<=4;
+            ok&=contains(worn,shoes.h);
+            if(!ok)printf("  %08x case %d late=%d: garment %d necklace %d watch %d after %u writes\n",c.cloth.h,mode,late,cloth,gem,watch,puts);
+            bad+=!ok;++done;
+            if(mode!=Quiet || !cloth)continue;
+            // With another top the necklace comes back. With the first one it stays off, without another try.
+            worn={c.other,shoes,c.watch};
+            for(int n=0;n<40;++n){g_now+=.2;garment::tick(true);}
+            const bool back=contains(worn,c.gem.h) && contains(worn,c.other.h);
+            const auto before=puts;
+            worn={c.cloth,shoes,c.watch};
+            for(int n=0;n<40;++n){g_now+=.2;garment::tick(true);}
+            const bool calm=worn==Outfit({c.cloth,shoes,c.watch}) && puts==before;
+            if(!back || !calm)printf("  %08x other top: necklace back %d, first top left alone %d\n",c.cloth.h,back,calm);
+            bad+=!back+!calm;done+=2;
+        }
+    }
+    after_put=nullptr;garment::tick(false);g_wear={};g_gt_game.clear();
+    printf("jewellery that takes a garment off: %u wrong of %u\n",bad,done);
+    return bad;
+}
 int main(){
     // An accepted wrap can use the same physical slot as a named hat.
     const Item wrap{0x0d659f20,WD_BASE},named{0x5f5ca9d3,WD_BASE};
@@ -181,11 +263,12 @@ int main(){
     printf("wrong outfit transitions %u/16, cancelled request recovery %u/4, mask/hat bleed %u/6, lost clothing classifications %u/12, Vicki cache %u/1, Jason/Vicki looks %u/3, guards passed %u/44\n",
            changes,pending,bleed,lost,cache,looks,guards);
     assert(guards==44);
-    return changes+pending+bleed+lost+cache+looks;
+    const unsigned stripped=taken_off();
+    return changes+pending+bleed+lost+cache+looks+stripped;
 }
 """
 with tempfile.TemporaryDirectory() as d:
     exe = Path(d)/'accessories'
     subprocess.run(['clang++','-std=c++20','-O0','-g0','-fsanitize=address,undefined','-I',src,
-                    '-x','c++','-','-o',exe], input=code, text=True, check=True)
+                    '-x','c++','-','-o',exe] + (['-DGARMENT_CLASHES'] if 'std::vector<Clash> clashes;' in (Path(src)/'garment.inc').read_text() else []), input=code, text=True, check=True)
     subprocess.run([exe], check=True)

@@ -4508,9 +4508,11 @@ void apply_layers(){
                       {0xdd56dbfa,WD_BASE},{0xdfab263d,WD_BASE}};
     layer1021::enabled=true;
     forcedOverlap=true;
-    for(int mode=0;mode<3;++mode){
+    // call: what the game asks for 10 to 35 ms after the closing write. 0 nothing, 1 the list it was just given once
+    // more (#112; the players' logs have it after nearly every close), 2 a new outfit of its own.
+    for(int mode=0;mode<3;++mode) for(int call=0;call<3;++call){
         wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
-        gate=keep=g_wear_cross=g_pe.on=g_subj.cross=g_cc.cmp=false;
+        gate=keep=g_wear_cross=g_pe.on=g_subj.cross=g_cc.cmp=false;g_gt_game.clear();
         CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=PERSCHAR_LUCIA;sex=1;
         g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_now+=2;
         response=Response::OK;g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
@@ -4556,9 +4558,26 @@ void apply_layers(){
         player(.3);player(.3);
         assert(wd_exact_same(worn,whole) && g_wd_exact.verify_at);
         worn=partial;
+        if(call){
+            g_now+=.02;
+            Outfit asked=whole;
+            std::reverse(asked.begin(),asked.end());  // the game may read the list back in another order
+            if(call==2)for(auto& x:asked)if(x.h==add.h)x={mode==0?0xc2896a70u:0x1d93b99cu,WD_BASE+1};
+            g_gt_game[d.who]={g_now,asked,true};
+            keep=true;  // the clothes on are the game's from here on (GameLayers::observe)
+            if(call==2){
+                worn=asked;
+                const int puts=applies,calls=layer1021::calls;
+                for(int i=0;i<30;++i)player(.09);
+                assert(!g_wd_exact.who && worn==asked && applies==puts && layer1021::calls==calls);
+                g_wd_exact={};g_wd_keep_kick=0;
+                continue;
+            }
+        }
         player(.51);
         for(int i=0;i<12 && g_wd_exact.verify_at;++i)player(.09);
         assert(!g_wd_exact.verify_at && wd_exact_same(worn,whole));
+        if(call){player(.1);assert(!g_wd_exact.who && wd_exact_same(worn,whole));}  // and then the clothes are the game's
         assert(layer1021::calls==int(prior.size()*4));
         modmee::wardrobe::LayerRepair job;
         auto changed=partial;changed.front().v++;
@@ -4702,7 +4721,7 @@ void separate_layers(){
     };
     struct Case {int a,b;bool listed;};
     // (The catalog has no Hoodies and no women's Vests.)
-    const Case pairs[]={{6,1,true},{6,0,true},{6,2,true},{4,8,true},{4,7,true},{4,9,true},{9,10,true},
+    const Case pairs[]={{6,1,true},{6,0,true},{6,2,true},{6,7,true},{6,8,true},{6,9,true},{4,8,true},{4,7,true},{4,9,true},{9,10,true},
                         {7,12,true},{7,14,true},{8,13,true},{8,14,true},{11,13,true},{12,14,true},{10,11,true},
                         {0,8,false},{1,8,false},{10,12,false},{7,8,false},{8,10,false},{8,11,false},{8,12,false}};
     unsigned cases=0;
@@ -4741,7 +4760,7 @@ void separate_layers(){
     }
     g_shared_place.clear();g_wear={};g_wd_outer={};g_wd_fitting={};
     g_stack_clothes=layered;simulateSlot=slots;g_wd_seen=seen;g_cc_who=who;g_who_played=played;sex=body;
-    printf("PASS %u separate-layer cases: bra under tops, jacket over one-pieces, bodysuit or coverall with bottoms, dress or romper with bikini bottoms or leggings, bikini or leggings under bottoms, shorts over pants; shared places and unlisted pairs still one or the other\n",cases);
+    printf("PASS %u separate-layer cases: bra under tops and one-pieces, jacket over one-pieces, bodysuit or coverall with bottoms, dress or romper with bikini bottoms or leggings, bikini or leggings under bottoms, shorts over pants; shared places and unlisted pairs still one or the other\n",cases);
 }
 """ + section('outfitlib.inc','constexpr int SU_OUTFIT_PAGES[]','\n') + section(
     'outfitlib.inc','bool su_outfit_kind(int k)\n{','// The file checked whole first') + section(
@@ -4779,7 +4798,8 @@ void look_over_one_piece(){
     // picked, 1 None, 2 the same bottom picked.
     struct Case {int one,top,stand,bottom,held;};
     const Case looks[]={{8,0,10,11,0},{8,0,10,14,0},{8,0,10,13,0},{8,0,14,12,0},{8,0,13,11,0},{7,1,10,11,0},
-                        {9,3,10,11,0},{8,0,10,11,1},{8,0,10,11,2},{8,0,10,12,0},{8,0,10,-1,0}};
+                        {9,3,10,11,0},{8,0,10,11,1},{8,0,10,11,2},{8,0,10,12,0},{8,0,10,-1,0},
+                        {8,7,0,12,0}};  // a bodysuit and a skirt: the default top would lie over the bodysuit
     unsigned cases=0,apart=0;
     for(auto [kone,ktop,kstand,kbottom,held]:looks){
         const Item one=piece(kone),top=piece(ktop),stand=piece(kstand),bottom=kbottom<0?Item{}:piece(kbottom);

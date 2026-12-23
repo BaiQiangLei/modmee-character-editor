@@ -11,11 +11,27 @@ bool jewellery(int k){return k>=22 && k<=25;}
 bool same_outfit(const std::vector<Item>& a,const std::vector<Item>& b)
 {
     if(wd_exact_same(a,b))return true;
-    auto only_cloth=[](std::vector<Item> items){
-        std::erase_if(items,[](const Item& i){return !wd_cloth(wd_kind_of(i.h));});
+    auto without_gems=[](std::vector<Item> items){
+        std::erase_if(items,[](const Item& i){return jewellery(wd_kind_of(i.h));});
         return items;
     };
-    return wd_exact_same(only_cloth(a),only_cloth(b));
+    return wd_exact_same(without_gems(a),without_gems(b));
+}
+// Some garments and some jewellery exclude each other in the game although they share no place (a closed collar and a
+// necklace). The game then takes the garment off without a word. Found by thedarkthrust (#112); the logs of two players
+// show it: a top (0.40.1) and a dress (0.41.1) were gone when a necklace came back. Such a pair is remembered until the
+// game is closed: while that garment is worn, that piece of jewellery stays off.
+struct Clash { uint32_t gem,cloth; };
+std::vector<Clash> clashes;
+bool clash(uint32_t gem,const std::vector<Item>& live)
+{
+    return std::any_of(clashes.begin(),clashes.end(),[&](const Clash& c){return c.gem==gem && contains(live,c.cloth);});
+}
+void remember_clash(uint32_t gem,uint32_t cloth)
+{
+    for(const auto& c:clashes)if(c.gem==gem && c.cloth==cloth)return;
+    if(clashes.size()>=256)clashes.erase(clashes.begin());
+    clashes.push_back({gem,cloth});
 }
 WearSet missing(const WearSet& saved,const std::vector<Item>& live,int sex)
 {
@@ -33,7 +49,7 @@ WearSet missing(const WearSet& saved,const std::vector<Item>& live,int sex)
         };
         for(const auto& x:row){
             if(!x.h || contains(live,x.h) || original(x) || wd_kind_of(x.h)!=k)continue;
-            if(std::find(close.omitted.begin(),close.omitted.end(),x)!=close.omitted.end())continue;
+            if(std::find(close.omitted.begin(),close.omitted.end(),x)!=close.omitted.end() || clash(x.h,live))continue;
             const auto* shop=wd_find(x.h);
             const auto* extra=wd_extra(x.h);
             if(shop ? (!wd_fits(*shop,sex) || !wd_usable(*shop)) :
@@ -85,19 +101,63 @@ struct Repair {
     std::pair<uint64_t,uint64_t> request{};
     std::vector<Item> initial,wanted;
     double next=0;
-    bool asking=false,checking=false,settled=false,fitted=false,privateStyle=false,accessories=false,reverting=false;
+    bool asking=false,checking=false,settled=false,fitted=false,privateStyle=false;
     unsigned stock_checks=0;
     bool stock_retried=false;
+    // A jewellery restore: what was worn before it, all it asked for, and how often it was corrected (give_back).
+    std::vector<Item> before,full;
+    double asked_at=0;
+    int corrected=0;
 } state;
 bool pending()
 {
     return state.asking && g_wd_keep.st==1 && g_wd_keep.coll==state.collection && g_wd_keep.req==state.request;
 }
 
-bool sameActor(const Repair& r)
+bool samePerson(const Repair& r)
 {
     return r.who==g_who_played && r.actor==real_player_ptr() && r.load==g_load_over_gen &&
-           r.revision==g_wd_gen && r.epoch==g_outfit_epoch.load() && r.dresses==g_story_dresses.load();
+           r.revision==g_wd_gen && r.epoch==g_outfit_epoch.load();
+}
+bool sameActor(const Repair& r)
+{
+    return samePerson(r) && r.dresses==g_story_dresses.load();
+}
+// The restored jewellery took clothes off: they come back at once, without the piece they do not go with. Necklaces
+// are the first suspects; if the garment stays away, the other pieces of this restore follow. Three writes at most.
+// Only while the person wears nothing but our list: an outfit of the game's own is never undone.
+bool give_back(Repair& r,const std::vector<Item>& now)
+{
+    if(now.empty() || r.corrected>=3)return false;
+    const auto added=[&](const Item& x){return jewellery(wd_kind_of(x.h)) && !contains(r.before,x.h);};
+    if(std::none_of(r.full.begin(),r.full.end(),added) ||
+       std::any_of(now.begin(),now.end(),[&](const Item& x){return !contains(r.full,x.h);}))return false;
+    std::vector<uint32_t> lost,gems;
+    for(const auto& x:r.before){
+        const int k=wd_kind_of(x.h);
+        if(((k>=0 && k<=16) || k==29) && contains(r.full,x.h) && !contains(now,x.h))lost.push_back(x.h);
+    }
+    if(lost.empty())return false;
+    // The game calls a second time for the list it was just given. Any other call since our write is its own wish (it can
+    // come before the write is confirmed, so the count of dresses alone does not tell).
+    const auto it=g_gt_game.find(r.who);
+    const bool noted=it!=g_gt_game.end() && it->second.from_game && it->second.at>=r.asked_at;
+    if(noted ? !wd_exact_same(it->second.pieces,r.wanted) : !sameActor(r))return false;
+    for(const auto& x:r.wanted)if(added(x) && wd_kind_of(x.h)==22)gems.push_back(x.h);
+    if(gems.empty())for(const auto& x:r.wanted)if(added(x))gems.push_back(x.h);
+    for(auto gem:gems)for(auto cloth:lost)remember_clash(gem,cloth);
+    auto want=r.full;
+    std::erase_if(want,[&](const Item& x){return added(x) && clash(x.h,r.full);});
+    ++r.corrected;
+    r.initial=now;r.wanted=std::move(want);
+    r.fitted=false;r.asked_at=g_now;r.dresses=g_story_dresses.load();
+    std::string why;
+    r.asking=g_wd_keep.ask(r.wanted,&why);
+    if(r.asking){r.checking=false;r.next=0;r.collection=g_wd_keep.coll;r.request=g_wd_keep.req;}
+    else r.next=g_now+1;
+    logf("garment: the game took %08x off for the jewellery put back (%zu %s) - the clothes come back, that jewellery stays off with them: %zu pieces, queued=%d %s",
+         lost.front(),gems.size(),gems.size()==1?"piece":"pieces",r.wanted.size(),int(r.asking),why.c_str());
+    return true;
 }
 
 void tick(bool preserve)
@@ -113,7 +173,8 @@ void tick(bool preserve)
        !g_pool_ok || !g_req_ok || g_gt_pend>=0 || g_story_manual || orig_due_for(who)){
         cancel();return;
     }
-    if(r.actor && !sameActor(r)){cancel();return;}
+    // (A dress call after a jewellery restore: what became of the clothes is still read once, give_back)
+    if(r.actor && !sameActor(r) && !(r.checking && !r.before.empty() && samePerson(r))){cancel();return;}
     static story_style::Recovery owners;
     const int body=wd_main_sex(who);
     const bool normal=!g_wear_cross && body==(who==PERSCHAR_JASON ? 2 : 1);
@@ -180,41 +241,9 @@ void tick(bool preserve)
     if(r.checking){
         const bool exact=orig_sorted(current)==orig_sorted(r.wanted);
         logf("garment: readback %08x exact items and states %d count %zu",selected.h,int(exact),current.size());
+        if(!exact && completeRead && !r.before.empty() && give_back(r,current))return;
+        if(!sameActor(r)){cancel();return;}
         r.checking=false;
-        if(r.accessories && !r.reverting){
-            uint32_t stripped=0;
-            for(const auto& item:r.initial){
-                if(wd_cloth(wd_kind_of(item.h)) && !contains(current,item.h)){
-                    stripped=item.h;
-                    break;
-                }
-            }
-            if(stripped){
-                logf("garment: jewellery restore stripped clothing %08x - reverting and omitting conflicting jewellery",stripped);
-                auto& close=g_game_layers.close;
-                close.revision=g_wd_gen;
-                close.outfit=r.initial;
-                for(const auto& x:r.wanted){
-                    if(jewellery(wd_kind_of(x.h)) && !contains(r.initial,x.h)){
-                        if(std::find(close.omitted.begin(),close.omitted.end(),x)==close.omitted.end())
-                            close.omitted.push_back(x);
-                    }
-                }
-                std::string why;
-                auto revert_to=r.initial;
-                r.initial=std::move(current);
-                r.wanted=std::move(revert_to);
-                r.accessories=false;
-                r.reverting=true;
-                r.settled=false;
-                r.asking=g_wd_keep.ask(r.wanted,&why);
-                if(r.asking){r.next=0; r.collection=g_wd_keep.coll; r.request=g_wd_keep.req;}
-                else {r.settled=true; r.next=g_now+2;}
-                logf("garment: revert request for %zu pieces, queued=%d %s",r.wanted.size(),int(r.asking),why.c_str());
-                return;
-            }
-        }
-        r.reverting=false;
         r.settled=true;
         // Four normal two-second observations. Never watch an absent cut,
         // a changed outfit, an unconfirmed write or an automatic fit.
@@ -240,6 +269,7 @@ void tick(bool preserve)
            orig_sorted(coll_items(g_wd_keep.coll))!=orig_sorted(r.wanted) || !sameActor(r)){
             logf("garment: changed or incomplete collection, skipped");
             if(pending())g_wd_keep.drop();
+            if(r.corrected){r.asking=false;r.checking=true;r.next=g_now+.5;return;}  // (give_back: look once more)
             // No write took place. If a preview interrupted the request,
             // its cancellation may bring back exactly the initial list.
             if(gems && !wd_exact_same(current,r.initial))r.initial.clear();
@@ -297,7 +327,8 @@ void tick(bool preserve)
     r.actor=real_player_ptr();r.who=who;r.load=g_load_over_gen;r.revision=g_wd_gen;
     r.epoch=g_outfit_epoch.load();r.dresses=g_story_dresses.load();
     r.initial=std::move(current);r.wanted=std::move(want);r.fitted=fitted;r.privateStyle=recovered;
-    r.accessories=accessories;r.reverting=false;
+    r.before.clear();r.full.clear();r.corrected=0;r.asked_at=g_now;
+    if(accessories){r.before=r.initial;r.full=r.wanted;}
     std::string why;
     r.asking=g_wd_keep.ask(r.wanted,&why);
     if(r.asking){r.next=0; r.collection=g_wd_keep.coll; r.request=g_wd_keep.req;}

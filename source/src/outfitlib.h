@@ -93,8 +93,15 @@ inline uint32_t number(const std::wstring& name)
     return number(plain);
 }
 
+// Where an outfit came from (line "origin <word>"), for loading: what becomes of a kind it has no line for.
+//  Unsaid   files from before this line, and words a later Modmee may write: loaded the way they always were
+//  Worn     saved from what a character had on: a kind with nothing on has a line of its own without pieces
+//  GtaFits  chosen pieces of a GTAFits outfit, often without trousers or shoes: a kind it has no line for stays on
+// Older builds ignore the line.
+enum class Origin : uint8_t { Unsaid, Worn, GtaFits };
 struct Info {
     int sex = 0, pieces = 0, kinds = 0;
+    Origin origin = Origin::Unsaid;
     std::string label;
 };
 inline std::string trimmed(const std::string& s)
@@ -134,6 +141,9 @@ inline bool validate(const std::string& b, Info& out, std::string& why)
         } else if (l.rfind("name ", 0) == 0) {
             if (nameSeen) { why = "two name lines"; return false; }
             nameSeen = true, out.label = trimmed(l.substr(5));
+        } else if (l.rfind("origin ", 0) == 0) {
+            const std::string v = trimmed(l.substr(7));  // an unknown word is no damage
+            out.origin = v == "worn" ? Origin::Worn : v == "gtafits" ? Origin::GtaFits : Origin::Unsaid;
         } else if (l.rfind("wear ", 0) == 0) {
             const char* p = l.c_str() + 5;
             char* e2 = nullptr;

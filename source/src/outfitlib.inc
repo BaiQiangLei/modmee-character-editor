@@ -38,7 +38,7 @@ bool su_outfit_kind(int k)
     return false;
 }
 // The file checked whole first (olib::validate): a damaged one is not read into an outfit at all.
-bool su_outfit_read(int n, WearSet& o, int& sex, std::string& label, uint32_t* fp = nullptr)
+bool su_outfit_read(int n, WearSet& o, int& sex, std::string& label, uint32_t* fp = nullptr, olib::Origin* origin = nullptr)
 {
     std::string bytes, why;
     std::filesystem::file_time_type t{};
@@ -47,6 +47,8 @@ bool su_outfit_read(int n, WearSet& o, int& sex, std::string& label, uint32_t* f
         return false;
     sex = info.sex;
     label = info.label;
+    if (origin)
+        *origin = info.origin;
     for (size_t at = 0; at < bytes.size();) {  // the same line reader as before, a whole line at a time
         size_t e = bytes.find('\n', at);
         if (e == std::string::npos)
@@ -83,9 +85,11 @@ uint32_t su_outfit_listed(int n)
     const olib::Entry* e = n > 0 ? su_outfit_store().find(static_cast<uint32_t>(n)) : nullptr;
     return e && e->ok() ? e->fp : 0;
 }
-std::string su_outfit_bytes(const WearSet& o, int sex, const std::string& label)
+std::string su_outfit_bytes(const WearSet& o, int sex, const std::string& label, olib::Origin origin = olib::Origin::Unsaid)
 {
     std::string data = "modmee outfit\nsex " + std::to_string(sex) + "\nname " + label + "\n";  // as wd_write wrote it with fprintf
+    if (origin != olib::Origin::Unsaid)
+        data += origin == olib::Origin::Worn ? "origin worn\n" : "origin gtafits\n";
     for (const auto& [k, v] : o.kinds) {
         data += "wear " + std::to_string(k);
         for (const auto& x : v) {
@@ -98,12 +102,12 @@ std::string su_outfit_bytes(const WearSet& o, int sex, const std::string& label)
     return data;
 }
 // A new file only: never over an existing one. 0 and a note when it could not be made.
-int su_outfit_write_new(const WearSet& o, int sex, const std::string& label)
+int su_outfit_write_new(const WearSet& o, int sex, const std::string& label, olib::Origin origin = olib::Origin::Unsaid)
 {
     auto& s = su_outfit_store();
     s.scan();  // the numbers on disk now, not those of the last list
     uint32_t n = 0;
-    const olib::Made m = s.create(su_outfit_bytes(o, sex, label), n);
+    const olib::Made m = s.create(su_outfit_bytes(o, sex, label, origin), n);
     su_outfits_scan(true);
     if (m == olib::Made::Ok)
         return static_cast<int>(n);
@@ -115,11 +119,11 @@ int su_outfit_write_new(const WearSet& o, int sex, const std::string& label)
 }
 // ui3 (12-19): Replace (a saved outfit's MORE, pressed twice): only over the file that was listed; its old bytes are kept
 // in modmee_saved\removed first (olib::Store::replaceAt). False and a note when nothing was replaced.
-bool su_outfit_write_over(int n, const WearSet& o, int sex, const std::string& label)
+bool su_outfit_write_over(int n, const WearSet& o, int sex, const std::string& label, olib::Origin origin = olib::Origin::Unsaid)
 {
     const uint32_t fp = su_outfit_listed(n);
     std::filesystem::path kept;
-    const olib::Made m = fp ? su_outfit_store().replaceAt(static_cast<uint32_t>(n), fp, su_outfit_bytes(o, sex, label), kept) : olib::Made::Exists;
+    const olib::Made m = fp ? su_outfit_store().replaceAt(static_cast<uint32_t>(n), fp, su_outfit_bytes(o, sex, label, origin), kept) : olib::Made::Exists;
     su_outfits_scan(true);
     const std::string t = "Outfit " + std::to_string(n);
     g_cc_note = m == olib::Made::Ok       ? t + " replaced with what is worn now: " + label + ". The one before is kept in modmee_saved\\removed."

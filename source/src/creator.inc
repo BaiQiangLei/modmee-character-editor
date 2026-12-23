@@ -10687,6 +10687,42 @@ void su_surprise_tick()
 // ---- Saved outfits: the Clothes and the Jewellery and accessories pages as worn now, one small file each
 // (modmee_saved\outfit_<n>.txt). They go on any body of the same sex: Lucia, Jason, a look of either, a person of the world.
 #include "outfitlib.inc"
+// What a character really had on is complete (#112, thedarkthrust): a kind with nothing on gets an empty row, and loading
+// the outfit takes off what is worn there by then, e.g. the hoodie or the mask of the outfit before. No such row where it
+// is not certain that nothing was worn: not all of the body was read, Naked hides the clothes, or a piece is on that the
+// outfit cannot hold (a person's own dress, a garment without a kind). While one of those is on, a half of the body gets
+// empty rows only when the outfit itself dresses that half: it must never undress what it has nothing for.
+void su_outfit_empty_rows(WearSet& o, const WearSet& w, const std::vector<Item>& shown)
+{
+    if (shown.size() < 8 || shown.size() >= 255 || g_wd_kind_slots.empty() || (!g_pe.on && wd_bare_for(g_cc_who)))
+        return;
+    const auto garment = [](int k) { return wd_top_bottom(k) || wd_full_body(k); };
+    const auto held = [&](Item i) {
+        const wd::Piece* p = wd_piece_of_item(i.h);
+        return std::any_of(o.kinds.begin(), o.kinds.end(), [&](const auto& row) {
+            return wd_item_in(row.second, i.h) || (p && wd_item_in(row.second, p->h));
+        });
+    };
+    const bool unheld = std::any_of(shown.begin(), shown.end(), [&](Item i) {
+        const int k = wd_kind_of(i.h);
+        return (k < 0 ? ol_clothing(i.h) : garment(k)) && !held(i);
+    });
+    const auto dressed = [&](bool legs) {
+        return std::any_of(o.kinds.begin(), o.kinds.end(), [&](const auto& row) {
+            const int k = row.first;
+            return !row.second.empty() && ((wd_full_body(k) && (k != 7 || !legs)) || (wd_top_bottom(k) && (k >= 10) == legs));
+        });
+    };
+    const bool top = !unheld || dressed(false), legs = !unheld || dressed(true);
+    for (int pg : SU_OUTFIT_PAGES)
+        for (int k : WD_PAGES[pg].kinds) {
+            const auto was = w.was.find(k);  // a piece about to be given back counts as worn
+            if (o.has(k) || !wd_can_none(k) || k == 42 || !wd_worn_in(shown, k).empty() || (was != w.was.end() && !was->second.empty()) ||
+                (garment(k) && !(wd_full_body(k) ? top && legs : k < 10 ? top : legs)))
+                continue;
+            o.kinds[k];
+        }
+}
 void su_outfit_new(int over = 0)  // over: ui3's Replace (a saved outfit's MORE, pressed twice) writes over that outfit, else a new one
 {
     // Saving a preset while a fitting is unresolved could persist a rejected pick.
@@ -10702,7 +10738,9 @@ void su_outfit_new(int over = 0)  // over: ui3's Replace (a saved outfit's MORE,
         wd_set_same(g_wd_copy_settled.set,g_wear) && exists(g_doll.h) &&
         wd_exact_same(capture(g_doll.h),g_wd_copy_settled.items);
     const WearSet& w = settled ? gt_main_set(g_cc_who) : wd_cur();
-    const auto& shown = settled ? g_wd_copy_settled.items : g_wd_seen;
+    // Not settled, the list read last is what the set is laid over. A piece of it that a pick displaces is not worn: saved
+    // as well, it took the pick's place when the outfit was loaded.
+    const auto shown = settled ? g_wd_copy_settled.items : g_pe.on ? g_wd_seen : wd_merge(g_wd_seen, w, false);
     WearSet o;
     for (int pg : SU_OUTFIT_PAGES)
         for (int k : WD_PAGES[pg].kinds) {
@@ -10736,12 +10774,13 @@ void su_outfit_new(int over = 0)  // over: ui3's Replace (a saved outfit's MORE,
     }
     if (label.empty())
         label = std::to_string(pieces) + " pieces";
+    su_outfit_empty_rows(o, w, shown);
     if (over > 0) {
-        if (su_outfit_write_over(over, o, wd_clothing_body(), label))
+        if (su_outfit_write_over(over, o, wd_clothing_body(), label, olib::Origin::Worn))
             logf("creator: outfit %d replaced (%d pieces, body %d): %s", over, pieces, wd_clothing_body(), label.c_str());
         return;
     }
-    const int n = su_outfit_write_new(o,wd_clothing_body(),label);
+    const int n = su_outfit_write_new(o,wd_clothing_body(),label,olib::Origin::Worn);
     if (!n) return;
     g_cc_note = "Saved as outfit " + std::to_string(n) + ": " + label + ".";
     logf("creator: outfit %d saved (%d pieces, body %d): %s", n, pieces, wd_clothing_body(), label.c_str());
@@ -10829,7 +10868,8 @@ void su_outfit_load(int n)
     int sex = 0;
     std::string label;
     uint32_t fp=0;
-    if (!su_outfit_read(n, o, sex, label, &fp) || !fp || fp!=su_outfit_listed(n)) {
+    olib::Origin origin{};
+    if (!su_outfit_read(n, o, sex, label, &fp, &origin) || !fp || fp!=su_outfit_listed(n)) {
         su_outfits_scan(true);
         g_cc_note="Outfit changed, missing or unreadable. Reselect it on Outfits.";
         return;
@@ -10843,24 +10883,33 @@ void su_outfit_load(int n)
     g_su_outfit_last={n,fp};
     su_prev_back("outfit");
     WearSet& w = wd_cur();
+    const WearSet before = w;
+    // A GTAFits outfit is often without trousers or shoes: what it has nothing for stays on, so nobody ends up undressed.
+    const bool part = origin == olib::Origin::GtaFits;
+    const auto worn = part ? wd_merge(g_wd_seen, w, false) : std::vector<Item>{};
     for (int pg : SU_OUTFIT_PAGES)
         for (int k : WD_PAGES[pg].kinds) {
             const auto it = o.kinds.find(k);
-            if (it != o.kinds.end() && !it->second.empty())
+            if (it != o.kinds.end())
                 su_put(w, k, it->second);
-            else if (wd_can_none(k))
-                su_put(w, k, {});  // not in the outfit: explicitly clear it (clean override)
-            else
-                w.kinds.erase(k);
+            else if (!part)
+                w.kinds.erase(k);  // not in the outfit: the character's own again
         }
-    std::erase_if(g_wd_copy_skip.skip, [](uint32_t h) { return wd_never_skip(wd_kind_of(h)); });
-    g_wd_copy_next = 0;
+    if (part) {
+        wd_drop_stand_in(w, before, o.kinds);
+        // A bodysuit goes with trousers only when both are picked: those worn now become a pick, where the two fit together.
+        if (o.has(7) && !o.kinds.at(7).empty() &&
+            std::none_of(o.kinds.begin(), o.kinds.end(), [](const auto& row) { return row.first >= 10 && row.first <= 14 && !row.second.empty(); }))
+            for (const Item& i : worn)
+                if (const wd::Piece* p = wd_find(i.h); p && p->cat >= 10 && p->cat <= 14 && wd_separate_layers(7, o.kinds.at(7).front(), p->cat, i))
+                    su_put(w, p->cat, {i});
+    }
+    // Loaded by hand, also when the same outfit is on already: a piece of it that the game left out is tried once more.
+    std::erase_if(g_wd_copy_skip.skip, [&](uint32_t h) {
+        return std::any_of(o.kinds.begin(), o.kinds.end(), [&](const auto& row) { return wd_item_in(row.second, h); });
+    });
     wd_changed("Loaded outfit " + std::to_string(n) + " (clothes and accessories only): " + label + ".");
-    WearSet marked;
-    for (int pg : SU_OUTFIT_PAGES)
-        for (int k : WD_PAGES[pg].kinds)
-            if (w.has(k)) marked.kinds[k] = w.kinds[k];
-    su_mark_outfit(marked);
+    su_mark_outfit(o);
     logf("creator: outfit %d put on (%s)", n, label.c_str());
 }
 // ---- People's outfits (issue #16, 12-11: "Hitman's clothes for Jason ... if already added can't find them anywhere"):
