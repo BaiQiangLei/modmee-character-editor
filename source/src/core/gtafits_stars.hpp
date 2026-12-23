@@ -17,24 +17,23 @@ struct Stars {
         uint32_t id = 0;
         std::string title, file;
     };
-    static constexpr size_t maxEntries = 4096, maxBytes = 64 * 1024;
-    static constexpr size_t maxTitle = 80, maxFile = 200;
+    static constexpr size_t maxEntries = 4096, maxTitle = 80, maxFile = 200;
     static constexpr std::string_view heading = "Modmee GTAFits stars 1\n";
     static constexpr std::string_view footer = "end\n";
+    // Room for every entry at its longest (an id of 10 digits, two tabs, a line end): a full list is never saved short.
+    static constexpr size_t maxBytes = heading.size() + footer.size() + maxEntries * (10 + 1 + maxTitle + 1 + maxFile + 1);
     std::vector<Entry> entries;  // newest starred first
 
+    // Without control characters and at most cap bytes, never cut inside a character: titles keep their Latin accents.
     static std::string clean(std::string_view in, size_t cap) {
         std::string out;
-        for (unsigned char c : in) {
-            if (c < 32 || c == 127) continue;
-            if (out.size() >= cap) break;
-            out += char(c);
+        for (unsigned char c : in)
+            if (c >= 32 && c != 127) out += char(c);
+        if (out.size() > cap) {
+            size_t n = cap;
+            while (n && (static_cast<unsigned char>(out[n]) & 0xC0) == 0x80) --n;
+            out.resize(n);
         }
-        // Do not cut a UTF-8 sequence in half at the cap.
-        while (!out.empty() && (static_cast<unsigned char>(out.back()) & 0xC0) == 0x80)
-            out.pop_back();
-        if (!out.empty() && static_cast<unsigned char>(out.back()) >= 0xC0)
-            out.pop_back();
         return out;
     }
     bool has(uint32_t id) const {

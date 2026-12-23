@@ -1855,7 +1855,7 @@ struct Config {
     bool language_seen = false;    // the ini has the key (without it the older single file still wins)
     int editor_vk = 0x74;               // the key that opens and closes the editor (editor_key=; F5 unless set)
     std::string editor_key = "F5";      // ... and its name for the help line
-    float ui_scale = 1.0f;              // F5 editor menu scale (ui_scale=; 1.0 default, 0.3..2.0)
+    float ui_scale = 1.0f;              // F5 editor menu scale (ui_scale=; 1.0 default, 0.3..2.0; Settings > Menu size; panel.hpp has its limits)
     bool dress_gate = true;       // dressgate.inc: the game's own outfits for the played one get the look and the set first
     bool look_unknown = false;    // lookfilter (wear_ui.inc look_off): 1 = a whole look carries every piece of its person, also those no table knows (as before 12-11)
     std::unordered_set<uint32_t> look_keep, look_drop;  // lookfilter: pieces or places (hex) that always / never go on with a look (look_keep=, look_drop=)
@@ -2335,7 +2335,8 @@ const char* DEFAULT_INI =
     "# virtual-key code such as 0x7A. Keys the editor uses itself or that type in its search box are not taken, nor is\n"
     "# F4, the trainer menu's key (F5 then)\n"
     "editor_key=F5\n"
-    "# F5 editor menu scale (1.0 default; 0.6-0.75 on 4K displays). 0.3 to 2.0\n"
+    "# size of the F5 menu: 1.0 fits the game's window, 0.6 to 0.75 suits 4K displays; from 0.3 to 2.0 (also under\n"
+    "# F5 > Settings > Menu size)\n"
     "ui_scale=1.0\n"
     "# the editor's menu language: en = the built-in English text, or the code of a language pack next to the\n"
     "# plugin (plugins/modmee_language.<code>.tsv). \"file\" is the older plugins/modmee_language.tsv, which is\n"
@@ -2446,8 +2447,8 @@ void load_cfg(bool force)
         }
         else if (k == "dress_gate") c.dress_gate = on;
         else if (k == "ui_scale") {
-            const double x = atof(v.c_str());
-            c.ui_scale = std::isfinite(x) ? std::clamp(static_cast<float>(x), 0.3f, 2.0f) : 1.0f;
+            const double x = atof(v.c_str());  // empty, or no number above 0: the default
+            c.ui_scale = std::isfinite(x) && x > 0 ? std::clamp(static_cast<float>(x), 0.3f, 2.0f) : 1.0f;
         }
         else if (k == "close_hold") c.close_hold = std::clamp(atof(v.c_str()), 0.0, 5.0);
         else if (k == "edit_twin") c.edit_twin = v == "2" ? 2 : (on ? 1 : 0);

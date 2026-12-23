@@ -49,14 +49,24 @@ int main(){
     assert(resolve({"Sports Socks (White)",1},2,2).arg==0&&resolve({"Sports Socks (White)",1},2,2).failed);
     failedFit=0;
     assert(!resolve({"Sports Socks (White)",1},2,2).failed);
+    // A couple page: a piece it tags for this character too is taken in this body's cut, any other of the partner's is not (#93).
+    // Tags and leads count alike: 1 Jason, 2 Lucia. The body number in a piece's `sex` as well; wd_fits() has it the other way round.
     assert(resolve(t,3,1).reason=="Other character");
+    splitPlaces=false;
+    for(int who:{0,2})assert(resolve({t.label,1,who},3,1).reason=="Other character");
+    for(int who:{1,3})assert(resolve({t.label,1,who},3,1).arg==1&&resolve({t.label,1,who},3,1).adapted);
+    for(int who:{0,1})assert(resolve({t.label,2,who},3,2).reason=="Other character");
+    for(int who:{2,3})assert(resolve({t.label,2,who},3,2).arg==0&&resolve({t.label,2,who},3,2).adapted);
+    assert(resolve({t.label,1,0},3,2).arg==0&&!resolve({t.label,1,0},3,2).adapted);  // her own cut needs no other, tagged or not
+    splitPlaces=true;
+    assert(resolve({t.label,1,3},3,1).reason=="Ambiguous variant");
     wd::PIECES[2].var=3;
     assert(resolve(t,1,1).arg==1&&resolve(t,1,1).adapted);
     wd::PIECES[1].var=3;
     assert(resolve(t,1,1).arg==-1);
     assert(resolve(t,2,2).arg==0&&!resolve(t,2,2).adapted);
     t.label="Sports Socks (Black)"; assert(resolve(t,2,2).arg==-1);
-    puts("PASS ambiguous and absent cuts refused, couples stay on their native rig, exact colour and ID required");
+    puts("PASS ambiguous and absent cuts refused, a couple's pieces only for the character they are tagged for, exact colour and ID required");
     puts("PASS accents folded, same-place duplicate cuts, unknown IDs by one exact name, nameless IDs by colour, earlier dropped pieces flagged");
 }
 '''

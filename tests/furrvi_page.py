@@ -14,9 +14,12 @@ code = code[:code.index('// A GTAFits look tried over a one-piece the game put o
 
 code += r"""
 #include "garment_studio/gs_export.hpp"
+#include "outfitlib.h"
+#include "core/gtafits_stars.hpp"
+#include <charconv>
 #include <set>
 // The page as F5 has it: its rows, its search box and the rest of gtafits_ui.inc, without the network and the clipboard.
-struct PageRow {std::string text,value,sub;int kind=0,act=0,arg=0,pic=-1;bool on=false;uint64_t transaction=0;gtafits::Picture outfitPhoto;};
+struct PageRow {std::string text,value,sub;int kind=0,act=0,arg=0,pic=-1;bool on=false,favorite=false;uint64_t transaction=0,favorite_key=0;gtafits::Picture outfitPhoto;};
 struct PageView {int fitsList=0;std::string keys;std::vector<PageRow> rows;};
 struct {bool open=true,cmp=false;int page=0,sel=1,top=0;std::string search;} page_cc;
 #define CcRow PageRow
@@ -39,18 +42,27 @@ uint32_t page_slot(uint32_t h){return h==gone?0:wd_slot(h);}
 std::set<uint32_t> hidden;
 bool page_hidden(uint32_t h){return hidden.count(h)!=0;}
 #define wd_hidden_fit page_hidden
-struct {WearSet set;int sex=0,n=0;std::string label;bool full=false;} kept;
-int su_outfit_write_new(const WearSet& o,int sex,const std::string& label){
+struct {WearSet set;int sex=0,n=0;std::string label;bool full=false;olib::Origin origin=olib::Origin::Unsaid;} kept;
+int su_outfit_write_new(const WearSet& o,int sex,const std::string& label,olib::Origin origin=olib::Origin::Unsaid){
     if(kept.full){g_cc_note="All places are taken.";return 0;}
-    kept.set=o;kept.sex=sex;kept.label=label;return ++kept.n+60;
+    kept.set=o;kept.sex=sex;kept.label=label;kept.origin=origin;return ++kept.n+60;
 }
+// A small file of the page's own goes through Windows' calls (snapshot_files.inc).
+int saves=0;bool disk_full=false,locked=false;
+FILE* _wfopen(const char* p,const wchar_t* mode){return fopen(p,*mode==L'r'?"rb":disk_full?"":"wb");}
+constexpr int MOVEFILE_WRITE_THROUGH=8,MOVEFILE_REPLACE_EXISTING=1;
+bool MoveFileExW(const char* a,const char* b,int flags){++saves;assert(flags==9);return !locked && !std::rename(a,b);}
+bool DeleteFileW(const char* p){return !std::remove(p);}
+""" + section('snapshot_files.inc','bool publish_file(','bool save_snapshot(') + section('creator.inc','std::string cc_flags(int n, int on)\n{','#include "wardrobe_favorites.inc"') + r"""
 namespace gtafits {
-bool start(Job){return true;}
-void cancel(){}
+std::vector<Job> jobs;   // what the page asked of the site
+int cancels=0;
+bool start(Job j){jobs.push_back(std::move(j));return true;}
+void cancel(){++cancels;}
 bool poll(Result&){return false;}
 }
 namespace gf {
-constexpr int Open=18320,Filter=18321,Page=18322,Select=18323,Paste=18324,Refresh=18325,Back=18326,Toggle=18327,Try=18328,Close=18329;
+constexpr int Open=18320,Filter=18321,Page=18322,Select=18323,Paste=18324,Refresh=18325,Back=18326,Toggle=18327,Try=18328,Close=18329,Star=18330,Save=18331;
 """ + section('gtafits_ui.inc', 'void jump(', 'std::string clipboard(') + r"""
 std::string clipboard(){return {};}
 std::vector<std::string> imported;  // what the page handed to the importer (furrvi_workshop.inc; tests/furrvi_import.py has the rest)

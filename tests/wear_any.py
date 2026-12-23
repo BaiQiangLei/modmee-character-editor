@@ -115,6 +115,7 @@ with tempfile.TemporaryDirectory() as d:
 # Compile the real filter controls, config writer and garment eligibility against
 # a tiny catalogue. Exercise the Settings entry as well as the Clothes row.
 filtercode = r'''
+#include <cmath>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -161,7 +162,7 @@ void cc_row(CcView& v,int k,const char* name,int id,int arg,const char* mask) {
     assert(k==7 && id==A_WD_CLOTHES_FILTER && arg==0);
     v.label=name;v.flags=mask;
 }
-struct Config {int stock_cards=2,layered_clothing=0,pad=1;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true;std::string language,pad_open="RB+RIGHT",editor_key="F5";} g_cfg;
+struct Config {int stock_cards=2,layered_clothing=0,pad=1;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true;float ui_scale=1.f;std::string language,pad_open="RB+RIGHT",editor_key="F5";} g_cfg;
 bool g_stack_clothes=false,g_solo_preview=false;
 int g_wd_outer=0,g_wd_yield=0,plans=0;
 double g_wd_copy_next=1;
@@ -182,7 +183,7 @@ void load_cfg(bool){
         bool on=trim(line.substr(at+1))=="1";
         const auto v=trim(line.substr(at+1));
         if(false){}
-''' + '\n'.join(line for line in plugin.splitlines() if any(f'else if (k == "{k}")' in line for k in ('wear_any', 'layered_clothing', 'pad', 'pad_open'))) + r'''
+''' + '\n'.join(line for line in plugin.splitlines() if any(f'else if (k == "{k}")' in line for k in ('wear_any', 'layered_clothing', 'pad', 'pad_open'))) + '\n' + plugin[plugin.index('        else if (k == "ui_scale") {'):plugin.index('        else if (k == "close_hold")')] + r'''
     }
     g_cfg=c;
 ''' + '\n'.join(line for line in plugin.splitlines() if 'g_wd_wear_any = g_cfg.wear_any;' in line or ' = g_cfg.layered_clothing ==' in line) + r'''
@@ -300,6 +301,33 @@ int main(){
     deny=true;su_setting_press(pad,3);
     assert(now()==1 && g_cc_note=="Could not save the controller setting.");
     deny=false;
+    // #93: the size of the editor's pages in Settings
+    su_setting_press(pad,1);  // (the choice refused above is still waiting to be written)
+    file("# keep\r\nother=value\r\n");
+    const int size=[]{auto m=su_settings();for(size_t i=0;i<m.size();++i)if(m[i].rows[0]==SU_MENU_SIZE)return int(i);return -1;}();
+    assert(size>=0 && size<pad+1);
+    auto sizes=[&]{return su_settings()[size];};
+    auto chosen=[&]{return su_setting_now(sizes());};
+    assert(sizes().label=="Menu size" && sizes().chips==(std::vector<std::string>{"60%","75%","100%","125%","140%"}) && chosen()==2 && g_cfg.ui_scale==1.f);
+    const char* wanted[]={"0.60","0.75","1.00","1.25","1.40"};
+    for(int k:{0,1,2,3,4,2}){
+        su_setting_press(size,k);
+        assert(chosen()==k && content()==std::string("# keep\r\nother=value\r\nui_scale=")+wanted[k]+"\n" && g_cc_note=="Menu size "+sizes().chips[k]+".");
+        assert(g_cfg.ui_scale==float(atof(wanted[k])));
+    }
+    su_setting_press(size,-1);assert(chosen()==3);  // the next one
+    su_setting_press(size,4);su_setting_press(size,-1);assert(chosen()==0);  // and round
+    // A size of the player's own from the file stays a choice. Nothing, a word, 0 or less is the default, the rest is held in the range.
+    file("ui_scale=0.9\n");assert(sizes().chips.size()==6 && sizes().chips[5]=="90%" && chosen()==5);
+    su_setting_press(size,2);assert(chosen()==2 && sizes().chips.size()==6);
+    su_setting_press(size,5);assert(chosen()==5 && content()=="ui_scale=0.90\n");
+    for(const char* none:{"","abc","0","-1","nan","inf"}){file(std::string("ui_scale=")+none+"\n");assert(g_cfg.ui_scale==1.f && chosen()==2);}
+    file("ui_scale=0.01\n");assert(g_cfg.ui_scale==.3f);
+    file("ui_scale=50\n");assert(g_cfg.ui_scale==2.f && sizes().chips.back()=="200%");
+    deny=true;su_setting_press(size,0);
+    assert(g_cfg.ui_scale==2.f && g_cc_note=="Could not save the menu size." && content()=="ui_scale=50\n");
+    deny=false;
+    puts("PASS menu size in Settings: every choice, a size of the player's own, no number, out of range, failed write");
     puts("PASS controller shortcut in Settings: every choice, off, a combination of the player's own, pad=0, failed write");
     puts("PASS layered clothing in Settings, Classic and Solo, failed write and reload");
     puts("PASS clothing filter: both controls, both bodies, copied body, separate NPC and hair filters, unavailable pieces, saved preferences and write failure");

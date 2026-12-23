@@ -12,12 +12,14 @@ Use **F5 → Models** for a playable character or a wearable mesh. **Import loca
 
 ## GTAFits
 
-Open **F5 → Clothes → GTAFits** with Jason or Lucia in free roam. **Latest**, **Jason** and **Lucia** each fetch one public listing. Type `blue` in the native search box to match *Blue Hour* or *Boardwalk Blues*. Matches include any creator handle in the title. Search uses partial ASCII case-insensitive text across the whole loaded feed (up to 60 outfits, six per page). The feed is a subset of the site. There is no separate creator index.
+Open **F5 → Clothes → GTAFits** with Jason or Lucia in free roam. **Latest**, **Jason** and **Lucia** each fetch one public listing. **Starred** shows the outfits you marked and needs no connection for its list. Type `blue` in the native search box to match *Blue Hour* or *Boardwalk Blues*. Matches include any creator handle in the title. Search uses partial ASCII case-insensitive text across the whole loaded feed (up to 60 outfits, six per page). The feed is a subset of the site. There is no separate creator index.
 
 - Clear or press Esc to remove the query. Refresh or a new feed resets search and paging. **Back to outfits** restores the query, page and selection.
 - **Paste outfit link** accepts only `https://gtafits.com/outfit/` followed by a numeric ID. It reads the clipboard only on request.
 - Open an outfit to review it. Unavailable pieces, unknown slots and unsupported categories stay off. For a pair of conflicting items select one or neither. Couple outfits start unselected. A named alternate cut must match the same category, name and colour for your lead.
 - **Try on selected** replaces the chosen categories. Incompatible pieces may come off too. **Undo** before closing F5 to revert. Accepted changes can persist in your profile. This action does not write a GTA wardrobe slot.
+- **Star.** Click the star on a picture, press Insert on a selected outfit or use **Star this outfit** in its review. The same step removes the star. The list is kept in `modmee_gtafits_stars.txt` beside the plugin. An outfit starred from a pasted link has no picture in **Starred**.
+- **Save as a Modmee outfit** keeps the selected pieces under **Clothes → Outfits** without putting them on. It holds clothes and accessories only, no hair, makeup or tattoos. When you put such an outfit on, your trousers, shoes and underwear stay on if it has none of its own. An outfit you saved from what your character was wearing is complete: pieces that are not part of it come off.
 
 Opening the browser requests public pages from [GTAFits](https://gtafits.com/) and thumbnails from its CDN over HTTPS. Queries stay local. No account or cookies are used. Text navigation still works when an image fails. If a page changes or is unavailable, retry or return to Clothes.
 
@@ -35,7 +37,7 @@ Open **F5 → Clothes → Custom clothing**. See [the garment guide](GARMENT-STU
 
 ## F5 menu scale
 
-The F5 editor menu scales with `ui_scale` in `modmee.ini` (default `1.0`, clamped to `0.3`–`2.0`). On 4K displays where the menu looks too large, set `0.6`–`0.75`. Fonts, rows and click areas follow the same scale, and the file is read again when saved.
+**F5 → Settings → Menu size** makes the menu smaller or larger: 60, 75, 100, 125 or 140 percent. 100 percent fits the game's window. For another value set `ui_scale` in `modmee.ini` (default `1.0`, from `0.3` to `2.0`). The file is read again when saved. On 4K displays where the menu looks too large, `0.6`–`0.75` suits most. Fonts, rows and click areas follow the same size. The menu grows only as far as its parts have room in the window, and it does not get smaller than half its size at 1080p.
 
 ## Package checks
 

@@ -16,6 +16,7 @@ code=r'''
 #include "core/worker.hpp"
 #include "core/stream.hpp"
 #include "core/material.hpp"
+#include <cmath>
 #include <cstdio>
 #include <mutex>
 #include <cassert>
@@ -125,6 +126,31 @@ void checkPanel(){
     frame.complete(10,true,frame.retry);assert(frame.ready && !frame.failures);
     puts("PASS full view publication, changed bindings, 20,000 events, 200 failed presents and recovery");
 }
+// The size of the editor's own pages: Settings > Menu size, ui_scale in modmee.ini.
+void checkSize(){
+    using modmee::panel::size;
+    int checked=0;
+    for(auto [w,h]:std::vector<std::pair<int,int>>{{900,500},{1024,768},{1280,720},{1280,1024},{1366,768},{1600,900},{1920,1080},{1920,1200},{2560,1080},
+                                                   {2560,1440},{3440,1440},{3840,1080},{3840,2160},{5120,1440},{7680,4320}}){
+        const float window=std::clamp(h/1080.f,.75f,2.5f);  // the only size there was before
+        assert(modmee::panel::window_size(h)==window);
+        assert(size(window,w,h,1.f)==window);              // 100%: to the last bit
+        assert(size(window,w,h,std::nanf(""))==window);
+        float last=0;
+        for(int p=0;p<=300;++p){
+            const float s=size(window,w,h,p/100.f);
+            assert(std::isfinite(s) && s>=last && s>=std::min(window,.5f));
+            assert(p>100 ? s>=window : s<=window);
+            // Larger than the window's own only as far as the top bar beside the name (1350 wide) and a whole card (740 high) fit.
+            assert(s<=window || (s*1350<=w+.01f && s*740<=h+.01f));
+            last=s;++checked;
+        }
+        assert(size(window,w,h,.1f)==size(window,w,h,.3f) && size(window,w,h,9.f)==size(window,w,h,2.f));
+    }
+    // What the choices of Settings mean on the two usual screens.
+    assert(size(1.f,1920,1080,.75f)==.75f && size(1.f,1920,1080,1.4f)==1.4f && size(2.f,3840,2160,.6f)==1.2f && size(2.f,3840,2160,1.4f)==2.8f);
+    printf("PASS menu size: 100%% is the window's own, %d sizes on 15 windows finite, in order and within the screen\n",checked);
+}
 void checkLayout(){
     std::mt19937 random(22);
     modmee::panel::Layout layout;
@@ -206,7 +232,7 @@ void checkShutdown() {
     jobs.stop();
     puts("PASS 100 cancel and join cycles plus exception containment");
 }
-int main(){checkPanel();checkLayout();checkStream();checkMaterial();checkShutdown();}
+int main(){checkPanel();checkSize();checkLayout();checkStream();checkMaterial();checkShutdown();}
 '''
 with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/'runtime'

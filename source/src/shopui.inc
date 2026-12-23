@@ -3146,14 +3146,29 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
         float more_x1 = -1;
         float gx1 = x, gx0 = x;
         std::vector<std::pair<float, float>> spans;
-        for (const Bb& b : bbs) {
-            const float lw = su_width(SF_SUBTAB, b.label), kw = b.key.empty() ? 0.f : su_width(SF_GLYPH, b.key) + 14 * s;
-            const float bw = 44 * s + lw + (kw > 0 ? kw + 10 * s : 0) + 8 * s;
-            gx0 -= bw;
-            spans.push_back({gx0, bw});
-            gx0 -= 6 * s;
+        const auto place = [&] {
+            gx0 = x;
+            spans.clear();
+            for (const Bb& b : bbs) {
+                const float lw = su_width(SF_SUBTAB, b.label), kw = b.key.empty() ? 0.f : su_width(SF_GLYPH, b.key) + 14 * s;
+                const float bw = 44 * s + lw + (kw > 0 ? kw + 10 * s : 0) + (b.label.empty() ? 0 : 8 * s);
+                gx0 -= bw;
+                spans.push_back({gx0, bw});
+                gx0 -= 6 * s;
+            }
+            gx0 += 6 * s;
+        };
+        place();
+        // A menu made larger than the window's own size (#93) leaves the bar less room beside the page: first the small key
+        // names go, then the words of UNDO and REDO, then those of MORE and COMPARE. Their signs stay.
+        for (int step = 0; step < 3 && v.ui3 && s > modmee::panel::window_size(static_cast<int>(H)) * 1.001f && gx0 - 12 * s < PW; ++step) {
+            for (Bb& b : bbs)
+                if (!step)
+                    b.key.clear();
+                else if (!b.hero && b.i != 6 && (step == 1) == (b.i == 2 || b.i == 3))
+                    b.label.clear();
+            place();
         }
-        gx0 += 6 * s;
         d.round(gx0 - 6 * s, by, gx1 - gx0 + 12 * s, bh, 8 * s, su_a(SU_INK, 0.62f));
         for (size_t k = 0; k < bbs.size(); ++k) {
             const Bb& b = bbs[k];

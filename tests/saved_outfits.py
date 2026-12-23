@@ -154,6 +154,29 @@ void leftovers(){
         if(!picked){g_wear.kinds.erase(19);CHECK(contains(shown(),mask19.h),"the mask does not come back with the character's own");}
     }
 }
+// A coverall or a bodysuit worn with shorts, trousers or a skirt, loaded over a dress of the game's: the one-piece dresses
+// the upper half. No shirt of the default outfit stands in for it, which would take its place.
+void one_piece_and_bottom(){
+    unsigned cases=0;
+    for(int suit:{7,9})for(int k:{10,11,12,14}){
+        Item a{},b{};
+        for(size_t i=0;i<pool[suit].size() && !a.h;++i)for(size_t j=0;j<pool[k].size() && !a.h;++j)
+            if(wd_separate_layers(suit,pool[suit][i],k,pool[k][j]))a=pool[suit][i],b=pool[k][j];
+        if(!a.h)continue;
+        for(int over:{8,9,29})for(const char* mark:{"worn","gtafits"}){
+            if(pool[over].empty())continue;
+            fresh();defaults={};defaults.deflt={piece(0,9),piece(10,9)};
+            const int n=put(HEAD+"origin "+mark+"\n"+row(0,{})+row(suit,{a})+row(k,{b}));
+            g_wd_seen.push_back(over==suit?piece(over,pool[over][0]==a?1:0):piece(over));
+            ++g_wd_gen;load(n);
+            const auto now=pages(shown());
+            CHECK(now==(std::map<int,std::vector<Item>>{{suit,{a}},{k,{b}}}),"kinds %d %d over %d (%s): worn%s",suit,k,over,mark,text(now).c_str());
+            ++cases;
+        }
+    }
+    assert(cases>=12);
+    defaults={};
+}
 // A list that is not settled is what the picks are laid over: a piece a pick displaces is not worn and not part of the outfit.
 void displaced(){
     for(auto [kb,kp]:{std::pair{4,4},{1,1},{8,0},{12,10},{0,8},{10,8}}){
@@ -317,7 +340,7 @@ int main(int argc,char** argv){
         const unsigned before=wrong;f();
         if(wrong>before)where+=" "+std::string(name)+" "+std::to_string(wrong-before);
     };
-    group("round trips",round_trips);group("leftovers",leftovers);group("displaced",displaced);group("old files",old_files);
+    group("round trips",round_trips);group("leftovers",leftovers);group("displaced",displaced);group("old files",old_files);group("one-piece and bottom",one_piece_and_bottom);
     group("GTAFits",from_gtafits);group("not certain",not_certain);group("asked again",asked_again);group("replaced",replaced);
     if(wrong){printf("FAIL %u of %u checks:%s\n",wrong,checked,where.c_str());return 1;}
     printf("PASS %u checks on %d saved outfits: worn ones come back whole and alone, files from before and GTAFits pieces undress nobody\n",checked,files);

@@ -21,6 +21,18 @@ inline ImportButton import_button(float scale) {
     return {24*scale,188*scale,164*scale,42*scale};
 }
 
+// The size that fits the game's window: 1 at 1080 lines.
+inline float window_size(int height) { return std::clamp(height/1080.f,.75f,2.5f); }
+// The size of everything the editor draws: what fits the game's window times the player's ui_scale (#93).
+// At 1 it is the window's own to the last bit. Smaller ends where the small words can still be read. Larger ends at the room
+// a 5:4 window always had: narrower than that, the top bar runs into the character's name, and lower the list holds no
+// whole card.
+inline float size(float window,int width,int height,float scale) {
+    if (!(scale==scale)) scale=1.f;  // not a number
+    const float least=std::min(window,.5f), most=std::max(window,std::min(width/1350.f,height/740.f));
+    return std::clamp(window*std::clamp(scale,.3f,2.f),least,most);
+}
+
 struct Range { int first, end; };
 class Layout {
     struct Line { int first, top; };

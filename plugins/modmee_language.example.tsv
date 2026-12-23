@@ -3,6 +3,7 @@
 # A "#name: ..." line below gives the name that row shows; without one it shows the code.
 # Saving as plugins/modmee_language.tsv still works and is listed as "Custom file".
 #name: English (copy)
+100% fits the game's window. Smaller leaves more of the picture free, larger is easier to read.	100% fits the game's window. Smaller leaves more of the picture free, larger is easier to read.
 A-Z	A-Z
 BODY	BODY
 Back of the head	Back of the head
@@ -27,10 +28,15 @@ Chin size	Chin size
 Chin width	Chin width
 Choose	Choose
 Choose a file to apply it to this person.	Choose a file to apply it to this person.
+Choose an outfit to review   Enter select   Insert star	Choose an outfit to review   Enter select   Insert star
 Clothes	Clothes
 Clothes fit	Clothes fit
+Clothes page, Outfits	Clothes page, Outfits
 Confirm	Confirm
 Copy clothes	Copy clothes
+Could not read your starred outfits. modmee_gtafits_stars.txt stays as it is.	Could not read your starred outfits. modmee_gtafits_stars.txt stays as it is.
+Could not save the menu size.	Could not save the menu size.
+Could not save your starred outfits. The list is unchanged.	Could not save your starred outfits. The list is unchanged.
 Create preview pictures	Create preview pictures
 Ctrl+C	Ctrl+C
 Ctrl+V	Ctrl+V
@@ -65,6 +71,7 @@ Head height	Head height
 Head width	Head width
 Height and build	Height and build
 Import copied file	Import copied file
+In Starred	In Starred
 Iris size	Iris size
 Jason	Jason
 Jaw and chin	Jaw and chin
@@ -74,6 +81,7 @@ Jaw size	Jaw size
 Jaw width	Jaw width
 Jewellery and accessories	Jewellery and accessories
 Keep	Keep
+Keeps it in Starred	Keeps it in Starred
 LBRB	LBRB
 LOADING INTO THE EDITOR	LOADING INTO THE EDITOR
 LOOK	LOOK
@@ -81,14 +89,18 @@ Lip fullness	Lip fullness
 Lips	Lips
 Looking for the clothes worn now ...	Looking for the clothes worn now ...
 Lucia	Lucia
+MENU	MENU
 Makeup and nails	Makeup and nails
+Menu size	Menu size
 Motion	Motion
 Mouth width	Mouth width
 Muscle (all parts together)	Muscle (all parts together)
 NOTHING	NOTHING
 Neck sides	Neck sides
+No clothes or accessories are selected, so there is nothing to keep as an outfit.	No clothes or accessories are selected, so there is nothing to keep as an outfit.
 No shared characters in the folder yet.	No shared characters in the folder yet.
 No sliders here for this character.	No sliders here for this character.
+No starred outfits yet. Open another list and click the star on a picture.	No starred outfits yet. Open another list and click the star on a picture.
 Nobody here fits '	Nobody here fits '
 None	None
 Nose	Nose
@@ -112,13 +124,16 @@ READY	READY
 RECENT	RECENT
 Read everyone once	Read everyone once
 Remove	Remove
+Remove the star	Remove the star
 Rename	Rename
 Reset	Reset
 Reset everything to the base look	Reset everything to the base look
 Return to Defaults	Return to Defaults
 Rotate	Rotate
 SAVED CHARACTERS	SAVED CHARACTERS
+STARRED	STARRED
 Save	Save
+Save as a Modmee outfit	Save as a Modmee outfit
 Save current character	Save current character
 Save name	Save name
 Saved characters	Saved characters
@@ -137,6 +152,8 @@ Shared characters	Shared characters
 Show last export	Show last export
 Skin tone	Skin tone
 Skin warmth	Skin warmth
+Star this outfit	Star this outfit
+Starred	Starred
 Stop reading everyone	Stop reading everyone
 Story characters	Story characters
 Surprise me	Surprise me
@@ -157,6 +174,7 @@ The nearest person	The nearest person
 The nearest person to you	The nearest person to you
 The other way round	The other way round
 The whole body	The whole body
+These pieces cannot be combined. Nothing saved.	These pieces cannot be combined. Nothing saved.
 This piece back as made	This piece back as made
 Throat (Adam's apple)	Throat (Adam's apple)
 Tighter or looser around the body.	Tighter or looser around the body.

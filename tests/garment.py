@@ -3346,7 +3346,8 @@ void wd_cross_was_fix(uint32_t){}
 std::string gt_diff(const Outfit&,const Outfit&){return "";}
 bool g_ol_back_real=false,g_ol_backing_real=false,g_gt_on=false;
 double g_ol_put_at=0;
-""" + section('wear_ui.inc','double g_wd_keep_done_at =',None) + r"""
+""" + section('dressgate.inc','bool gt_only_ours(','// the clothes of the game\'s last own outfit') + section(
+    'wear_ui.inc','double g_wd_keep_done_at =',None) + r"""
 
 // A failed capture between request and apply is not a new outfit.
 void close_readback(){
@@ -4981,6 +4982,79 @@ void copy_over_one_piece(){
     g_stack_clothes=layered;simulateSlot=slots;g_ol_clothing=clothing;g_cc_who=who;g_who_played=played;sex=body;
     printf("PASS %u copied outfits over the game's dress, bodysuit or coverall: their own bottom replaces the default one, also as a separate layer; without one it stays, a bottom picked before stays; Everything and dress_v2=1 as before\n",cases);
 }
+// A swimsuit or coverall put on together with a bottom or a jacket, or a dress with leggings or bikini bottoms, while
+// the game shows a dress or uniform that no pick holds. The one-piece put on covers the other half, so nothing of the
+// default outfit belongs there: a default top hid the swimsuit, and GTAFits' Try on refused the whole look.
+void own_one_piece(){
+    const bool layered=g_stack_clothes,slots=simulateSlot,done=g_wd_slots_done,clothing=g_ol_clothing;
+    const auto seen=g_wd_seen;const auto who=g_cc_who,played=g_who_played;const int body=sex;
+    const auto wear=g_wear;const auto dflt=defaults;const auto subj=g_subj;const auto cc=g_cc;const auto items=g_src_items;
+    simulateSlot=g_wd_slots_done=g_ol_clothing=true;g_stack_clothes=false;
+    g_wd_kits.resize(std::size(wd::PIECES));
+    for(size_t i=0;i<g_wd_kits.size();++i)g_wd_kits[i].items={wd::PIECES[i].h};
+    sex=1;g_cc_who=g_who_played=PERSCHAR_LUCIA;
+    g_pe.on=g_cc.cmp=g_wear_cross=g_subj.cross=false;
+    g_subj.on=g_cc.open=true;g_subj.real_who=g_cc_who;g_subj.ptr=123;g_cc.page=P_WD-3;
+    auto piece=[](int k,int nth=0){
+        for(const auto& p:wd::PIECES)
+            if(p.cat==k && p.name && p.sex!=1 && wd_kind_of(p.h)==k && wd_slot(p.h)==p.h && !nth--)return Item{p.h,WD_BASE};
+        printf("FAIL no piece for kind %d\n",k);assert(false);return Item{};
+    };
+    auto pick=[](Item x){wd_press(A_WD_PIECE,int(wd_find(x.h)-wd::PIECES),-1);};
+    const Item deflTop=piece(0,1),deflBottom=piece(10,1),dress=piece(8),trousers=piece(10);
+    // The game's one-piece, the one-piece put on and what goes with it.
+    struct Case {int game,one,with;};
+    const Case looks[]={{8,7,11},{8,9,10},{29,7,12},{29,9,13},{29,7,4},{29,8,13},{29,8,14}};  // (a dress with leggings or bikini bottoms)
+    const char* paths[]={"Try on","Copy clothes","two picks before the body shows the first"};
+    unsigned cases=0;
+    for(int path=0;path<3;++path)for(auto [kgame,kone,kwith]:looks){
+        const Item game=piece(kgame),one=piece(kone),with=piece(kwith);
+        defaults={};defaults.deflt={deflTop,deflBottom};
+        g_wear={};g_wd_outer={};g_wd_fitting={};g_wd_seen={game};
+        if(path==0){
+            gf::ui={};gf::ui.open=true;gf::ui.detail="1";
+            gf::ui.outfit={"1","Look",2,{{gf::fullName(*wd_find(one.h)),one.h},{gf::fullName(*wd_find(with.h)),with.h}}};
+            gf::match();
+            assert(gf::count()==2);
+            gf::apply();
+        }else if(path==1){
+            g_src_items={one,with};
+            const std::vector<Item> theirs=g_src_items;
+            lc_put(0x1234,"Alicia",&theirs);
+        }else{pick(one);pick(with);}
+        const auto out=wd_merge(g_wd_seen,g_wear,false);
+        if(!contains(out,one.h) || !contains(out,with.h) || contains(out,game.h) || contains(out,deflTop.h) || contains(out,deflBottom.h)){
+            printf("FAIL %s, the game's kind %d, put on kinds %d %d:",paths[path],kgame,kone,kwith);
+            for(auto x:out)printf(" kind %d",wd_kind_of(x.h));
+            printf("\n");fflush(stdout);
+            assert(false);
+        }
+        ++cases;
+    }
+    // A dress picked first and then pants: the split still takes the dress off and puts the default top on.
+    defaults={};defaults.deflt={deflTop,deflBottom};
+    g_wear={};g_wd_outer={};g_wd_fitting={};g_wd_seen={dress};
+    pick(dress);pick(trousers);
+    const auto out=wd_merge(g_wd_seen,g_wear,false);
+    assert(contains(out,trousers.h) && contains(out,deflTop.h) && !contains(out,dress.h));
+    ++cases;
+    // Someone who wears a dress and trousers that cannot be worn together here: the trousers stay, and the default top
+    // stands in for the dress that did not.
+    for(const Item game:{piece(8,2),piece(29),piece(0,3)}){
+        g_wear={};g_wd_outer={};g_wd_fitting={};g_wd_seen={game};
+        g_src_items={dress,trousers};
+        const std::vector<Item> theirs=g_src_items;
+        lc_put(0x1234,"Alicia",&theirs);
+        const auto now=wd_merge(g_wd_seen,g_wear,false);
+        assert(contains(now,trousers.h) && !contains(now,dress.h) && (contains(now,deflTop.h) || contains(now,game.h)));
+        ++cases;
+    }
+    assert(cases==25);
+    gf::ui={};g_wear=wear;g_wd_outer={};g_wd_fitting={};defaults=dflt;g_subj=subj;g_cc=cc;g_wd_seen=seen;
+    g_wd_slots_done=done;g_src_items=items;g_stack_clothes=layered;simulateSlot=slots;g_ol_clothing=clothing;
+    g_cc_who=who;g_who_played=played;sex=body;
+    printf("PASS %u one-piece picks over the game's dress or uniform: a swimsuit or coverall with a bottom or a jacket, and a dress with leggings or bikini bottoms, keep the default outfit off; a picked dress swapped for pants still gets the default top\n",cases);
+}
 void shared_slot(){
     simulateSlot=true;
     unsigned cases=0;
@@ -5390,6 +5464,7 @@ int main(int argc,char**){
     look_over_one_piece();
     live_one_piece();
     copy_over_one_piece();
+    own_one_piece();
 }
 """
 with TemporaryDirectory() as d:

@@ -71,7 +71,8 @@ Pick resolve(const Tag& t,int owner,int target) {
         return miss("Outside this wardrobe");
     auto exact=src;
     if(src->sex && src->sex!=target){
-        if(owner==3 || !wd_garment(src->cat))return miss("Other character");
+        // A couple page lists both characters' pieces: only one it tags for this one is taken in this body's cut (#93).
+        if((owner==3 && !(t.who&target)) || !wd_garment(src->cat))return miss("Other character");
         if(idOnly)return miss("No matching cut");
         exact=nullptr;
         for(auto& p:wd::PIECES)
@@ -115,7 +116,7 @@ int whose(size_t i){
     const auto& p=ui.picks[i];
     if(ui.outfit.lead!=3)return 1;
     if(p.arg<0)return 0;
-    if(!wd_fits(wd::PIECES[p.arg],ui.lead))return 1;
+    if(!p.adapted && !wd_fits(wd::PIECES[p.arg],ui.lead))return 1;
     const int who=i<ui.outfit.tags.size()?ui.outfit.tags[i].who:0;
     return who==ui.lead?1:who==3-ui.lead?-1:0;
 }
@@ -138,6 +139,49 @@ void match(){
     }
 }
 void jump(int sel=1){++revision;++g_cc.top;g_cc.sel=sel;}
+// Starred outfits (#93, Yeager28): number, title and picture name of each in modmee_gtafits_stars.txt, beside the wardrobe's
+// favorites. The list opens without the site. A review, and a picture not seen yet, come from it as in the other lists.
+using Stars=modmee::gtafits::Stars;
+constexpr int kStarred=3;  // the list after Latest, Jason and Lucia
+Stars stars;
+bool starsRead=false;
+std::filesystem::path starsPath(){return g_dir/L"modmee_gtafits_stars.txt";}
+bool readStars(const std::filesystem::path& path,Stars& dest){
+    std::ifstream f(path,std::ios::binary|std::ios::ate);
+    if(!f||f.tellg()<0||f.tellg()>std::streamoff(Stars::maxBytes))return false;
+    std::string data(size_t(f.tellg()),'\0');
+    f.seekg(0);
+    return f.read(data.data(),std::streamsize(data.size()))&&dest.read(data);
+}
+// False while the file is damaged or cannot be read. It stays as it is then, and the next use looks at it again.
+bool loadStars(){
+    if(starsRead)return true;
+    std::error_code ec;
+    const auto path=starsPath();
+    const bool there=std::filesystem::exists(path,ec);
+    starsRead=!ec&&(!there||readStars(path,stars));
+    if(!starsRead)logf("gtafits: unreadable stars left untouched");
+    return starsRead;
+}
+// An outfit's number as the star file has it. 0: it cannot have a star.
+uint32_t starId(const std::string& id){
+    uint32_t n=0;
+    const auto r=std::from_chars(id.data(),id.data()+id.size(),n);
+    return digits(id)&&r.ec==std::errc{}&&r.ptr==id.data()+id.size()?n:0;
+}
+// The Starred list from the file, newest first. Pictures already here stay.
+void starredCards(){
+    std::vector<Card> had;had.swap(ui.cards);
+    std::erase_if(had,[](const Card& c){return !c.photo;});
+    for(const auto& e:stars.entries){
+        Card c{std::to_string(e.id),e.title,e.file,{}};
+        for(const auto& old:had)if(old.id==c.id)c.photo=old.photo;
+        ui.cards.push_back(std::move(c));
+    }
+    ui.hits=matches(ui.cards,ui.query);
+    ui.page=std::min(ui.page,ui.hits.empty()?0:int((ui.hits.size()-1)/pageSize));
+    ++revision;
+}
 void studioClose();
 // furrvi_workshop.inc: opens a FurrVI Studio project or a VicePeds character in the importer (none: the player chooses the
 // file there). The answer: what to say about it.
@@ -154,6 +198,9 @@ void close(){
 }
 void photos(){
     ui.photoDue=0;
+    // The site's lists end after 60 outfits, Starred does not: a long one lets go of the pictures of its other pages.
+    if(std::count_if(ui.cards.begin(),ui.cards.end(),[](const Card& c){return !!c.photo;})>60)
+        for(size_t n=0;n<ui.hits.size();++n)if(n/pageSize!=size_t(ui.page))ui.cards[ui.hits[n]].photo.reset();
     Job j;
     for(size_t n=ui.page*pageSize;n<ui.hits.size()&&n<(ui.page+1)*pageSize;++n){
         auto& card=ui.cards[ui.hits[n]];
@@ -163,11 +210,20 @@ void photos(){
 }
 void request(std::string id={}){
     ui.photoDue=0;
+    const bool starred=loadStars();
     if(id.empty()){
-        ui.cards.clear();ui.hits.clear();ui.page=0;
+        if(ui.filter!=kStarred||!starred)ui.cards.clear();
+        ui.hits.clear();ui.page=0;
         g_cc.search.clear();ui.query.clear();
     }
     ui.detail=id;ui.outfit={};ui.picks.clear();ui.error.clear();
+    if(id.empty()&&ui.filter==kStarred){
+        gtafits::cancel();ui.loading=false;
+        if(starred)starredCards();
+        else ui.error="Could not read your starred outfits. modmee_gtafits_stars.txt stays as it is.";
+        jump();photos();
+        return;
+    }
     ui.loading=gtafits::start({ui.filter,id});
     if(!ui.loading)ui.error="Could not start outfit reader.";
     jump();
@@ -206,11 +262,12 @@ std::string clipboard(){
 #include "furrvi_studio.inc"
 bool compatible(){return ui.lead && (ui.outfit.lead==ui.lead||ui.outfit.lead==3);}
 int count(){return int(std::count_if(ui.picks.begin(),ui.picks.end(),[](auto& p){return p.chosen;}));}
-void apply(){
+// The chosen pieces by kind, each checked again. Empty, with a note: something changed since the review.
+std::map<int,std::vector<Item>> chosen(){
     if(!compatible()||ui.lead!=lead()||!indexed()||ui.loading||ui.detail.empty()||ui.detail!=ui.outfit.id||
        ui.picks.size()!=ui.outfit.tags.size()||!count()||g_pe.on||g_wear_cross||g_cc.cmp||!g_cc.open||
        g_cc.page!=P_WD-3||su_tryon_on()||g_wd_bake_saved||!sharing::guard()){
-        g_cc_note="Character or preview changed. Review again.";return;
+        g_cc_note="Character or preview changed. Review again.";return {};
     }
     std::vector<int> args;
     for(size_t i=0;i<ui.picks.size();++i){
@@ -218,14 +275,19 @@ void apply(){
         if(!p.chosen)continue;
         if(p.arg<0||resolve(ui.outfit.tags[i],ui.outfit.lead,ui.lead).arg!=p.arg||
            std::any_of(args.begin(),args.end(),[&](int a){return clash(a,p.arg);})){
-            match();g_cc_note="Wardrobe changed. Review the list again.";return;
+            match();g_cc_note="Wardrobe changed. Review the list again.";return {};
         }
         args.push_back(p.arg);
     }
-    // Same category replacement as saved outfits, leaving other categories alone.
-    // Do not toggle an already worn piece off, even in Layered mode.
     std::map<int,std::vector<Item>> rows;
     for(auto a:args)rows[wd_arg_kind(a)].push_back(wd_arg_item(a));
+    return rows;
+}
+void apply(){
+    const auto rows=chosen();
+    if(rows.empty())return;
+    // Same category replacement as saved outfits, leaving other categories alone.
+    // Do not toggle an already worn piece off, even in Layered mode.
     auto next=g_wear;
     for(const auto& [k,row]:rows)su_put(next,k,row);
     wd_drop_stand_in(next,g_wear,rows);
@@ -239,7 +301,7 @@ void apply(){
     for(const auto& [k,row]:rows)picked.kinds[k]=row;
     const bool same=next.kinds==g_wear.kinds && next.tattoo_off==g_wear.tattoo_off;
     g_wear=std::move(next);
-    wd_changed(same?"Already selected.":"Trying "+std::to_string(args.size())+" pieces. Undo before closing F5 to revert.");
+    wd_changed(same?"Already selected.":"Trying "+std::to_string(count())+" pieces. Undo before closing F5 to revert.");
     su_mark_outfit(picked);
     ++revision;
 }
@@ -261,16 +323,18 @@ bool rows(CcView& v){
     Result r;while(gtafits::poll(r))receive(std::move(r));
     bool detail=!ui.detail.empty();
     v.fitsList=(detail?-1:1)*(1+ui.filter*100+ui.page);
-    v.keys="Choose an outfit to review   Enter select   Undo reverts a try-on";
+    v.keys=detail?"Choose an outfit to review   Enter select   Undo reverts a try-on":"Choose an outfit to review   Enter select   Insert star";
     size_t first=v.rows.size();
     if(!detail){
         cc_row(v,2,"GTAFits   /   Browse outfits");
-        cc_row(v,7,"Show\x1f" "Latest|Jason|Lucia",Filter,0,ui.filter==0?"100":ui.filter==1?"010":"001");
+        cc_row(v,7,"Show\x1f" "Latest|Jason|Lucia|Starred",Filter,0,cc_flags(4,ui.filter));
         cc_row(v,3,g_cc.search,A_SEARCH,0,"Search titles in this feed");
         if(!ui.loading)cc_row(v,0,"Paste outfit link",Paste,0,"gtafits.com");
         cc_row(v,0,"Back to Clothes",Close);
         if(!ui.cards.empty()&&ui.hits.empty())
             cc_row(v,4,"0 matches in this feed. Clear the search or choose another feed.");
+        if(ui.filter==kStarred&&ui.cards.empty()&&ui.error.empty())
+            cc_row(v,4,"No starred outfits yet. Open another list and click the star on a picture.");
         if(!ui.hits.empty()){
             size_t pages=(ui.hits.size()+pageSize-1)/pageSize;
             auto total=std::to_string(ui.hits.size())+(ui.query.empty()?" outfits":ui.hits.size()==1?" match":" matches");
@@ -280,6 +344,8 @@ bool rows(CcView& v){
                 auto& c=ui.cards[i];
                 cc_row(v,0,c.title,Select,int(i),ui.filter==1?"Jason   /   Review":ui.filter==2?"Lucia   /   Review":"Review outfit");
                 v.rows.back().pic=96;v.rows.back().outfitPhoto=c.photo;
+                const auto id=starId(c.id);
+                v.rows.back().favorite_key=id;v.rows.back().favorite=stars.has(id);
             }
             if(ui.page+1<int(pages))cc_row(v,0,"Next page",Page,ui.page+1);
             if(ui.page)cc_row(v,0,"Previous page",Page,ui.page-1);
@@ -314,18 +380,103 @@ bool rows(CcView& v){
             if(compatible()&&count()&&indexed()){
                 cc_row(v,0,"Try on selected",Try,count(),std::to_string(count())+" of "+std::to_string(o.tags.size()));
                 v.rows.back().pic=82;
+                cc_row(v,0,"Save as a Modmee outfit",Save,0,"Clothes page, Outfits");
             }else if(compatible()&&indexed())cc_row(v,4,"No pieces selected.");
+            if(const auto id=starId(o.id)){
+                const bool on=stars.has(id);
+                cc_row(v,0,on?"Remove the star":"Star this outfit",Star,0,on?"In Starred":"Keeps it in Starred");
+                v.rows.back().favorite_key=id;v.rows.back().favorite=on;
+            }
             cc_row(v,0,"Back to outfits",Back);
         }
     }
     if(ui.loading)cc_row(v,4,detail?"Loading outfit...":"Loading GTAFits...");
     if(!ui.error.empty())cc_row(v,4,ui.error);
-    if(!ui.loading&&(!detail||!ui.error.empty()))cc_row(v,0,detail?"Retry":"Refresh outfits",Refresh);
+    if(!ui.loading&&(!ui.error.empty()||(!detail&&ui.filter!=kStarred)))
+        cc_row(v,0,detail||ui.filter==kStarred?"Retry":"Refresh outfits",Refresh);
     for(size_t i=first;i<v.rows.size();++i)v.rows[i].transaction=revision;
     return true;
 }
+// The chosen pieces as a saved outfit, marked as one from GTAFits: loading it leaves on what it has nothing for, so nobody
+// ends up undressed (su_outfit_load). Such a page names pieces, never what is missing. An empty row takes off only what
+// would spoil the look: other tops and jackets where the outfit dresses the upper body, other trousers and skirts where it
+// dresses the legs, and then the accessories of the outfit before. Nothing worn now changes.
+void save(){
+    const auto rows=chosen();
+    if(rows.empty())return;
+    WearSet o;
+    for(const auto& [k,row]:rows)if(su_outfit_kind(k))su_put(o,k,row);
+    std::erase_if(o.kinds,[&](const auto& x){return !rows.count(x.first);});  // only the look's own pieces, no half standing in
+    if(o.kinds.empty()){
+        g_cc_note="No clothes or accessories are selected, so there is nothing to keep as an outfit.";return;
+    }
+    const auto blocked=wd_blocked_layers(o);
+    for(const auto& [k,row]:rows)if(su_outfit_kind(k)&&(!o.has(k)||o.kinds.at(k)!=row||(blocked&wd_bit(k)))){
+        g_cc_note="These pieces cannot be combined. Nothing saved.";return;
+    }
+    const auto has=[&](std::initializer_list<int> kinds){
+        return std::any_of(kinds.begin(),kinds.end(),[&](int k){return o.has(k);});
+    };
+    // A bra or underwear alone is the whole look only where no piece of it is missing here: it may have had more over it.
+    const bool whole=std::none_of(ui.picks.begin(),ui.picks.end(),[](const Pick& p){
+        return p.arg<0&&p.reason!="Other character"&&p.reason!="Outside this wardrobe";});
+    const bool top=has({0,1,2,3,7,8,9,29})||(whole&&has({6})),over=has({4,5});
+    const bool legs=has({8,9,10,11,12,14,29})||(whole&&has({13}));
+    std::vector<int> off;
+    if(top)off={0,1,2,3,4,5};
+    else if(over)off={4,5};
+    if(legs)for(int k:{10,11,12,14})off.push_back(k);
+    if(top||over||legs)for(int k=17;k<=28;++k)off.push_back(k);
+    for(int k:off)if(!o.has(k))o.kinds[k];
+    const auto label=furrvi::shown(ui.outfit.title,40);
+    const int n=su_outfit_write_new(o,wd_clothing_body(),label,olib::Origin::GtaFits);
+    ++revision;  // a double click saves once
+    if(!n)return;
+    g_cc_note="Saved as outfit "+std::to_string(n)+": "+label+". Clothes and accessories only.";
+    logf("gtafits: outfit %s saved as outfit %d (%zu kinds)",ui.outfit.id.c_str(),n,rows.size());
+}
+// A star set or taken back, and on disk at once: the file is replaced only by one that reads back whole.
+void setStar(const std::string& id,const std::string& title,const std::string& file){
+    const auto n=starId(id);
+    if(!n)return;
+    ++revision;  // a double click counts once
+    if(!loadStars()){
+        g_cc_note="Could not read your starred outfits. modmee_gtafits_stars.txt stays as it is.";return;
+    }
+    auto next=stars;
+    if(!next.toggle(n,title,file)){
+        g_cc_note="Starred is full ("+std::to_string(Stars::maxEntries)+" outfits). Remove a star first.";return;
+    }
+    const auto data=next.encode();
+    if(!publish_file(starsPath(),true,[&](FILE* f){return fwrite(data.data(),1,data.size(),f)==data.size();},
+                     [&](const auto& path){Stars check;return readStars(path,check)&&check.encode()==data;})){
+        g_cc_note="Could not save your starred outfits. The list is unchanged.";return;
+    }
+    stars=std::move(next);
+    g_cc_note=(stars.has(n)?"Added to Starred - ":"Removed from Starred - ")+title;
+    if(ui.filter==kStarred&&ui.detail.empty()){starredCards();photos();}  // from a review: when it goes back
+}
+// The star of a picture (a click on it, or Insert on the selected one) and the star row of a review.
+// True: the row belongs to this page, also when nothing is done.
+bool star(const CcRow& r){
+    if(!ui.open||ui.studio||g_cc.page!=P_WD-3)return false;
+    if(!g_cc.open||g_cc.cmp||g_pe.on||g_wear_cross||r.transaction!=revision)return true;
+    const auto card=[](const std::string& id)->const Card*{
+        for(const auto& c:ui.cards)if(c.id==id)return &c;
+        return nullptr;
+    };
+    if(!ui.detail.empty()){
+        if(r.act!=Star||ui.loading||ui.detail!=ui.outfit.id)return true;
+        const auto c=card(ui.outfit.id);
+        setStar(ui.outfit.id,ui.outfit.title,c?c->file:std::string{});
+    }else if(r.act==Select&&r.arg>=0&&size_t(r.arg)<ui.cards.size()&&r.favorite_key&&starId(ui.cards[r.arg].id)==r.favorite_key){
+        const auto c=ui.cards[r.arg];
+        setStar(c.id,c.title,c.file);
+    }
+    return true;
+}
 bool press(const CcRow& r,int chip){
-    if(r.act<Open||r.act>Close)return false;
+    if(r.act<Open||r.act>Save)return false;
     if(!g_cc.open||g_cc.cmp||g_pe.on||g_wear_cross||g_cc.page!=P_WD-3)return true;
     if(r.act==Open){
         if(!ui.open){
@@ -340,7 +491,7 @@ bool press(const CcRow& r,int chip){
     if(ui.studio){studio::press(r,chip);return true;}
     switch(r.act){
     case Filter:
-        ui.filter=chip>=0&&chip<3?chip:(ui.filter+1)%3;
+        ui.filter=chip>=0&&chip<4?chip:(ui.filter+1)%4;
         request();break;
     case Refresh:request(ui.detail);break;
     case Page:
@@ -360,6 +511,7 @@ bool press(const CcRow& r,int chip){
         break;
     case Back:
         gtafits::cancel();ui.loading=false;ui.detail.clear();ui.outfit={};ui.picks.clear();ui.error.clear();
+        if(ui.filter==kStarred&&starsRead)starredCards();
         jump(ui.saved);photos();break;
     case Toggle:
         if(compatible()&&r.arg>=0&&size_t(r.arg)<ui.picks.size()){
@@ -371,6 +523,8 @@ bool press(const CcRow& r,int chip){
         }
         break;
     case Try:apply();break;
+    case Save:save();break;
+    case Star:star(r);break;
     case Close:close();jump(0);break;
     }
     return true;

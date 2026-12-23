@@ -13,6 +13,7 @@ std::string gt_diff(const std::vector<Item>& from, const std::vector<Item>& to);
 void gt_note_pick(WearSet& w, int k, uint32_t who);
 extern bool g_gt_on;
 bool gt_active(uint32_t who);
+bool gt_only_ours(uint32_t who, const std::vector<Item>& own, double at);
 bool shower_active(uint32_t who);
 void su_prev_back(const char* why);  // creator.inc (shop-ui try-on)
 int g_wd_sel[WD_NPAGES] = {31, 36, 38, 0, 17};  // the kind shown on each page
@@ -957,9 +958,10 @@ void iu_select(CcView&);
 bool iu_press(const CcRow&,int);
 // garment_studio.inc (Custom clothing): its rows (true: it fills the page), presses and sliders
 namespace gf {
-constexpr int Open=18320,Filter=18321,Page=18322,Select=18323,Paste=18324,Refresh=18325,Back=18326,Toggle=18327,Try=18328,Close=18329;
+constexpr int Open=18320,Filter=18321,Page=18322,Select=18323,Paste=18324,Refresh=18325,Back=18326,Toggle=18327,Try=18328,Close=18329,Star=18330,Save=18331;
 bool rows(CcView&);
 bool press(const CcRow&,int);
+bool star(const CcRow&);
 void close();
 }
 bool gs_rows(CcView&,int);
@@ -1324,6 +1326,12 @@ bool cr_default_list(int k, std::vector<Item>& out);
 bool wd_split_one_piece(WearSet& w, int k, Item pick)
 {
     if (!wd_top_bottom(k)) return false;
+    // A one-piece of the set that this pick is worn with covers the other half already (a swimsuit with shorts, a
+    // jacket over a dress). A default top there would hide a picked swimsuit, and a default bottom would go over it.
+    if (std::any_of(w.kinds.begin(),w.kinds.end(),[&](const auto& entry) {
+        const auto& [kind,row]=entry;
+        return wd_full_body(kind) && row.size()==1 && wd_separate_layers(k,pick,kind,row.front());
+    })) return false;
     const bool split = std::any_of(w.kinds.begin(),w.kinds.end(),[&](const auto& entry) {
         const auto& [kind,row]=entry;
         return wd_full_body(kind) && !row.empty() && !(row.size()==1 && wd_separate_layers(k,pick,kind,row.front()));
@@ -1362,15 +1370,15 @@ bool wd_split_one_piece(WearSet& w, int k, Item pick)
     return false;
 }
 // That half from the default outfit stands in for one the person or look put on does not have. When theirs (`picks`, by kind)
-// does bring a piece for it, the stand-in is not part of what was put on, also where the two could be worn as separate
-// layers: its kind and notes go back to what they were before. A one-piece of theirs dresses both halves (a bodysuit only
-// the upper one): a default top standing in beside their bodysuit and skirt hid the bodysuit.
+// does bring a piece for it, or a one-piece, and that stayed on, the stand-in is not part of what was put on, also where the
+// two could be worn as separate layers: its kind and notes go back to what they were before.
 template <class Picks>
 void wd_drop_stand_in(WearSet& w, const WearSet& before, const Picks& picks)
 {
     for (int k : {0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14}) {
         const bool theirs = std::any_of(picks.begin(), picks.end(), [&](const auto& p) {
-            return !p.second.empty() && (wd_full_body(p.first) ? p.first != 7 || k < 10 : wd_top_bottom(p.first) && (p.first >= 10) == (k >= 10));
+            return !p.second.empty() && w.has(p.first) && !w.kinds.at(p.first).empty() &&
+                   (wd_full_body(p.first) || (wd_top_bottom(p.first) && (p.first >= 10) == (k >= 10)));
         });
         if (!theirs || picks.count(k) || !w.has(k) || w.kinds.at(k).empty() || (before.has(k) && !before.kinds.at(k).empty())) continue;
         const auto back = [&](auto& to, const auto& from) {
@@ -4162,12 +4170,10 @@ void wd_keep_tick()
     // hands the clothes to the game, and the check of the close (a layer or a tattoo it left out) was dropped with it:
     // in the players' logs it ran after 7 of 71 closes. It may finish while the game's latest outfit is our own list.
     // Any other outfit of the game's ends it at once, as before.
-    const auto game_now=g_gt_game.find(g_who_played);
     const bool close_check=!g_cc.open && !g_subj.on && !g_game_cut && g_wd_exact.verify_at &&
         g_now<g_wd_exact.verify_at+2.0 && g_wd_exact.current(g_who_played) &&
         !g_wd_yield.holds(real_player_ptr(),g_who_played,g_load_over_gen) &&
-        (game_now==g_gt_game.end() || game_now->second.at<g_wd_exact.at ||
-         wd_exact_same(game_now->second.pieces,g_wd_exact.items));
+        gt_only_ours(g_who_played,g_wd_exact.items,g_wd_exact.at);
     // A new complete game outfit cancels a delayed editor request as well.
     const bool preserve=!g_cc.open && !g_subj.on && !game_style_due(g_who_played) && !close_check &&
         (game_layers(g_who_played) || g_wd_yield.holds(real_player_ptr(),g_who_played,g_load_over_gen));

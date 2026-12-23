@@ -96,6 +96,19 @@ int main() {
         assert(capped.size()<=Stars::maxBytes);
         Stars reread;
         assert(reread.read(capped) && !reread.entries.empty());
+        // A title keeps its accents, also as the last letter, and one that is too long is not cut inside a letter.
+        Stars accents;
+        assert(accents.toggle(1,"Caf\xc3\xa9","a.jpg") && accents.entries[0].title=="Caf\xc3\xa9");
+        assert(accents.toggle(2,std::string(79,'a')+"\xc3\xa9","b.jpg") && accents.entries[0].title==std::string(79,'a'));
+        assert(accents.toggle(3,std::string(78,'a')+"\xc3\xa9","c.jpg") && accents.entries[0].title==std::string(78,'a')+"\xc3\xa9");
+        assert(reread.read(accents.encode()) && reread.entries.size()==3 && reread.entries[2].title=="Caf\xc3\xa9");
+        // A full list comes back whole, also with everything in it at its longest.
+        Stars longest;
+        for(uint32_t i=0;i<Stars::maxEntries;++i)
+            longest.entries.push_back({4294967295u-i,std::string(Stars::maxTitle,'t'),std::string(Stars::maxFile,'f')});
+        const std::string whole=longest.encode();
+        assert(whole.size()<=Stars::maxBytes && reread.read(whole) && reread.entries.size()==Stars::maxEntries &&
+               reread.entries.back().id==4294967295u-uint32_t(Stars::maxEntries-1));
         puts("PASS GTAFits stars: toggle order, reload, malformed/truncated rejection, sanitize and caps");
     }
     using Editor=Preview<Row,Part>;

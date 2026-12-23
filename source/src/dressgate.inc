@@ -697,6 +697,12 @@ uint32_t gt_who_of(uintptr_t ped)
 bool g_gt_inside = false;  // the gate's own work is under way on this thread (no second one inside it)
 
 bool gt_active(uint32_t who) { return g_gt_on && who && g_gt_game.count(who) != 0; }
+// The game has asked for no outfit since `at`, or only for our own list again (the check after F5 closes, wd_keep_tick)
+bool gt_only_ours(uint32_t who, const std::vector<Item>& own, double at)
+{
+    const auto it = g_gt_game.find(who);
+    return it == g_gt_game.end() || it->second.at < at || wd_exact_same(it->second.pieces, own);
+}
 // the clothes of the game's last own outfit for a main character (other_look.inc: the way back from a look of the other sex)
 std::vector<Item> gt_game_cloth(uint32_t who)
 {

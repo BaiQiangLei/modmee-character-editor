@@ -2108,9 +2108,12 @@ DWORD WINAPI cc_ui_thread(void*)
         POINT o{0, 0};
         GetClientRect(game, &cr);
         ClientToScreen(game, &o);
-        const float ui_scale = std::isfinite(g_cfg.ui_scale) ? std::clamp(g_cfg.ui_scale, 0.3f, 2.0f) : 1.0f;
-        g_ccw.s = std::clamp(cr.bottom / 1080.f, 0.75f, 2.5f) * ui_scale;
         const int W = cr.right, H = cr.bottom;  // the whole game window: a screen of its own
+        // The player's own size on top (#93, Settings > Menu size): changed while the editor is open, it is drawn again at once.
+        if (const float size = modmee::panel::size(modmee::panel::window_size(H), W, H, g_cfg.ui_scale); size != g_ccw.s) {
+            g_ccw.s = size;
+            g_ccw.dirty = g_cgw.dirty = true;
+        }
         const int x = o.x, y = o.y;
         if (W < 900 || H < 500) {
             g_ccui.panel_ratio.store(0);
@@ -9814,6 +9817,7 @@ std::vector<std::string> su_chips_of(const CcRow& r)
 constexpr int SU_CLOTHES_FILTER = 6;
 constexpr int SU_CLOTHING_LAYERS = 7;
 constexpr int SU_PAD_OPEN = 8;
+constexpr int SU_MENU_SIZE = 9;
 void wd_layer_mode(int mode);
 void wd_clothes_filter_press(int chip);
 struct SuSet {
@@ -9839,6 +9843,20 @@ int su_pad_now()
     g_su_pad_own = g_cfg.pad_open;
     return SU_PAD_OFF + 1;
 }
+// #93: the size of the editor's own pages in percent (modmee.ini ui_scale, 1.0 = 100). A number of the player's own from the
+// file stands beside the offered ones, as above.
+constexpr int SU_SIZES[] = {60, 75, 100, 125, 140};
+constexpr int SU_SIZE_OWN = static_cast<int>(std::size(SU_SIZES));
+int g_su_size_own = 0;
+int su_size_now()
+{
+    const int now = static_cast<int>(std::lround(g_cfg.ui_scale * 100));
+    for (int k = 0; k < SU_SIZE_OWN; ++k)
+        if (SU_SIZES[k] == now)
+            return k;
+    g_su_size_own = now;
+    return SU_SIZE_OWN;
+}
 std::vector<SuSet> su_settings()
 {
     std::vector<SuSet> out;
@@ -9861,6 +9879,14 @@ std::vector<SuSet> su_settings()
     out.push_back({"Pictures", "Local item pictures",
                    "Use Build pictures in the installer with the game closed. Saved images stay on this PC.",
                    1, {3}, {"Off", "On"}});
+    su_size_now();  // (a size of the player's own gets its choice)
+    out.push_back({"Menu", "Menu size",
+                   "100% fits the game's window. Smaller leaves more of the picture free, larger is easier to read.",
+                   2, {SU_MENU_SIZE}, {}});
+    for (int k : SU_SIZES)
+        out.back().chips.push_back(std::to_string(k) + "%");
+    if (g_su_size_own)
+        out.back().chips.push_back(std::to_string(g_su_size_own) + "%");
     su_pad_now();  // (a combination of the player's own gets its choice)
     out.push_back({"Controller", "Open with a controller",
                    "The buttons that open and close the editor: hold the first, then press the second. Off if another mod needs them.",
@@ -9892,6 +9918,7 @@ int su_setting_now(const SuSet& s)
     if (i == SU_CLOTHES_FILTER) return g_wd_wear_any ? 1 : 0;
     if (i == SU_CLOTHING_LAYERS) return g_stack_clothes ? 1 : 0;
     if (i == SU_PAD_OPEN) return su_pad_now();
+    if (i == SU_MENU_SIZE) return su_size_now();
     if (i == 3) return g_cfg.stock_cards ? 1 : 0;
     return (i == 0 ? g_cfg.enabled : i == 1 ? g_cfg.custom_looks : un_manual_on()) ? 1 : 0;
 }
@@ -9955,6 +9982,19 @@ void su_setting_press(int idx, int chip)
         }
         g_cc_note = pick == SU_PAD_OFF ? "Controller shortcut off. " + g_cfg.editor_key + " opens the editor." : s.chips[pick] + " opens and closes the editor.";
         logf("creator: setting '%s' -> %s", s.label.c_str(), want.c_str());
+        return;
+    }
+    if (i == SU_MENU_SIZE) {
+        char want[16];
+        snprintf(want, sizeof want, "%.2f", (pick < SU_SIZE_OWN ? SU_SIZES[pick] : g_su_size_own) / 100.f);
+        ini_set("ui_scale", want);
+        load_cfg(true);
+        if (su_size_now() != pick) {
+            g_cc_note = "Could not save the menu size.";
+            return;
+        }
+        g_cc_note = "Menu size " + s.chips[pick] + ".";
+        logf("creator: setting '%s' -> %s", s.label.c_str(), want);
         return;
     }
     if (i == 4) {  // the editor's own text: a pack next to the plugin, or the built-in English
@@ -15551,7 +15591,10 @@ void cc_tick()
             logf("ui1: top bar RESET (%s)", g_pe.on ? "the person" : main ? "back to the original defaults" : "everything to the base look");
             g_ui3_more = false;  // ui3: done, the More fold closes
         } else if (e.type == editor_input::Favorite) {
-            wd_toggle_favorite(now.rows[e.a]);
+#ifdef MODMEE_LOCAL_GARMENTS
+            if (!gf::star(now.rows[e.a]))
+#endif
+                wd_toggle_favorite(now.rows[e.a]);
         } else if (e.type==editor_input::ExpandStyles) {
             if(row_ok(e.a) && cc_is_wd(g_cc.page) && su_is_card(now.rows[e.a])) {
                 g_grid_style=2;
@@ -15662,7 +15705,10 @@ void cc_tick()
         return;
     }
     if (front && !g_ccm.st && !g_cc.cmp && star && row_ok(g_cc.sel) && now.rows[g_cc.sel].favorite_key) {
-        wd_toggle_favorite(now.rows[g_cc.sel]);
+#ifdef MODMEE_LOCAL_GARMENTS
+        if (!gf::star(now.rows[g_cc.sel]))
+#endif
+            wd_toggle_favorite(now.rows[g_cc.sel]);
         cc_publish();
         return;
     }
