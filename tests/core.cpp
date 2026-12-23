@@ -9,6 +9,7 @@
 #include "core/preview.hpp"
 #include "core/wardrobe.hpp"
 #include "core/favorites.hpp"
+#include "core/gtafits_stars.hpp"
 
 struct Part {
     unsigned h,v;
@@ -55,6 +56,47 @@ int main() {
         assert(restored.toggle(a,save) && fav.read(disk) && !fav.has(a) && fav.has(b));
         assert(restored.toggle(b,save) && fav.read(disk) && fav.items.empty());
         puts("PASS favorite style identity, reload, failed save, truncation and removal");
+    }
+    {
+        using Stars=modmee::gtafits::Stars;
+        Stars s;
+        assert(!s.toggle(0,"x","y"));
+        assert(s.toggle(3000,"Ocean Blue","a.jpg"));
+        assert(s.toggle(3015,"Boardwalk Blues","b.png"));
+        assert(s.entries.size()==2 && s.entries[0].id==3015 && s.entries[1].id==3000);
+        const std::string disk=s.encode();
+        Stars restored;
+        assert(restored.read(disk) && restored.entries.size()==2 &&
+               restored.entries[0].id==3015 && restored.entries[0].title=="Boardwalk Blues" &&
+               restored.entries[0].file=="b.png" && restored.entries[1].id==3000);
+        for(size_t n=0;n<disk.size();++n)
+            assert(!restored.read(disk.substr(0,n)) && restored.entries.size()==2);
+        assert(!restored.read("Modmee GTAFits stars 1\n0\tx\ty\nend\n"));
+        assert(!restored.read("Modmee GTAFits stars 1\n03000\tx\ty\nend\n"));
+        assert(!restored.read("Modmee GTAFits stars 1\n3000\tx\nend\n"));
+        assert(!restored.read("Modmee GTAFits stars 1\n3000\tx\ty\tz\nend\n"));
+        assert(!restored.read("Modmee GTAFits stars 1\n3000\tx\ty\n3000\tx\ty\nend\n"));
+        assert(!restored.read("Modmee GTAFits stars 2\n3000\tx\ty\nend\n"));
+        // Toggle removes and re-adding moves an entry to the front.
+        assert(s.toggle(3000,"Ocean Blue","a.jpg") && !s.has(3000) && s.entries.size()==1);
+        assert(s.toggle(3000,"Ocean Blue","a.jpg") && s.entries[0].id==3000 && s.entries[1].id==3015);
+        // Control characters are stripped and caps enforced.
+        assert(s.toggle(4000,std::string(100,'A')+"\t\n",std::string(300,'f')));
+        assert(s.find(4000) && s.find(4000)->title.size()==Stars::maxTitle &&
+               s.find(4000)->file.size()==Stars::maxFile);
+        // Entry cap refuses new ids but still removes existing ones.
+        Stars full;
+        for(uint32_t i=1;i<=Stars::maxEntries;++i)assert(full.toggle(i,"t","f"));
+        assert(!full.toggle(Stars::maxEntries+1,"t","f"));
+        assert(full.toggle(1,"t","f") && full.entries.size()==Stars::maxEntries-1);
+        // The encoded file never exceeds the byte cap.
+        Stars big;
+        for(uint32_t i=1;i<=500;++i)big.toggle(i,std::string(Stars::maxTitle,'t'),std::string(Stars::maxFile,'f'));
+        const std::string capped=big.encode();
+        assert(capped.size()<=Stars::maxBytes);
+        Stars reread;
+        assert(reread.read(capped) && !reread.entries.empty());
+        puts("PASS GTAFits stars: toggle order, reload, malformed/truncated rejection, sanitize and caps");
     }
     using Editor=Preview<Row,Part>;
     Editor session;

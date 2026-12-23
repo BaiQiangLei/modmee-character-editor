@@ -33,6 +33,10 @@ Open **F5 → Clothes → Custom clothing**. See [the garment guide](GARMENT-STU
 * **Character → Any person → NPC variants → Choose nearby adult** freezes up to eight eligible adults from the closest twelve candidates inside 4 m. The Camera label suggests an angle within about 20 degrees of the final camera direction. Walls and nearer people can obscure it. Select a numbered person, then confirm the private preview. The list shows distance and outfit ID. Rescan if the person changed, moved away or became unreadable. Capture nearest adult remains available. See [NPC variants](NPC-VARIANTS.md) for saving, sharing and preview limitations.
 * **Saved characters → Save local diagnostic report** writes modmee_diagnostics.txt beside the plugin. The latest 32 distinct consecutive wardrobe events identify lead, actor handle, load, wardrobe revision and dress sequence. Item and variant IDs are hexadecimal. Selected and requested pairs can differ from observed ones. A variant means the same item was seen in a different state. Cleared entries and empty kinds represent explicit removals. Pending and incomplete records do not infer absence. At most 256 pair fields appear per record. The trace cannot restore anything. The existing checked wardrobe code retains control of recovery.
 
+## F5 menu scale
+
+The F5 editor menu scales with `ui_scale` in `modmee.ini` (default `1.0`, clamped to `0.3`–`2.0`). On 4K displays where the menu looks too large, set `0.6`–`0.75`. Fonts, rows and click areas follow the same scale, and the file is read again when saved.
+
 ## Package checks
 
 The Universal and LMB packagers check the x64 loader, core and character module before packaging and again inside the ZIP. They reject unexpected dependencies, missing exports and swapped or truncated modules. These checks run at build time. Players need no extra tools.
