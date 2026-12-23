@@ -49,6 +49,8 @@ SOFTWARE.
 
 ## Kerosene
 
+Korean item names and color variants in the Korean menu pack use the matching entries from [Kerosene’s Korean locale](https://github.com/ACDevkit/Kerosene/blob/dc151df/data/locales/ko-KR.ini).
+
 ```
 MIT License
 

@@ -48,7 +48,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert hashlib.sha256(content).hexdigest() == checksum
         assert name.split("/",1)[1] not in listed and content != b"private"
         listed[name.split("/",1)[1]] = name
-    assert len(listed)==23
+    assert len(listed)==24
+    assert "plugins/modmee_language.ko-KR.tsv" in listed
     assert "plugins/modmee_core/modmee_garment.exe" in listed and "plugins/modmee_core/additem-hosts.txt" in listed
     assert set(u.EDITOR)=={p.name for p in (root/"plugins").iterdir() if p.is_file()}
     assert {p for p in listed if p.startswith("licenses/")} == {

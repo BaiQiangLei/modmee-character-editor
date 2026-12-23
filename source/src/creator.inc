@@ -1160,7 +1160,8 @@ struct UiLanguage {
     void add(std::string line) {
         if (line.rfind("\xEF\xBB\xBF",0)==0) line.erase(0,3);
         while (!line.empty() && (line.back()=='\n' || line.back()=='\r')) line.pop_back();
-        if (line.empty() || line[0]=='#' || labels.size()>=4096) return;
+        // Menu labels plus the wardrobe catalog can exceed 4096 entries. Keep the 1 MiB file limit.
+        if (line.empty() || line[0]=='#' || labels.size()>=8192) return;
         size_t tab=line.find('\t');
         if (!tab || tab==std::string::npos || tab+1>=line.size() || line.size()>2048) return;
         for (size_t i=0;i<line.size();++i)
@@ -12919,11 +12920,17 @@ void cc_publish()
     v.note = cc_file_blocked ? (g_cc.page==P_SAVED && !g_cc_note.empty() ?
         g_cc_note : "Your saved settings cannot be read right now. Trying again. The file is not changed.") : g_cc_note;
     tb_fill(v);  // ui2: the pictures' keys and states, the bake's curtain
-    for (auto& r : v.rows)  // a reset waiting for its second press says so
+    for (auto& r : v.rows) {
+        // Some list rows are built-in controls. Leave custom names and catalog entries alone.
+        r.localizeListLabel = r.kind == 6 && (r.act == A_OWN || r.act == A_NEAREST || r.act == A_NPC_NEAR ||
+                                             r.act == A_RANDOM_PERSON || r.act == A_SURPRISE_ALL ||
+                                             r.act == A_WD_OWN || r.act == A_WD_NONE ||
+                                             r.act == A_WD_DEFAULT || (r.act == A_BP_PICK && body_preset::storyKey(r.arg)));
         if (r.kind == 0 && su_conf_pending(r))
             r.value = "press again";
         else if (r.kind == 6 && su_row_deletable(r) && su_conf_pending(r))  // and a saved character or outfit about to be removed
             r.value = "press again to remove";
+    }
     if (v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) && v.rows[v.sel].act == A_WD_PIECE && v.rows[v.sel].value != "trying on" &&
         wd_arg_ok(v.rows[v.sel].arg) && (wd_stack(wd_arg_kind(v.rows[v.sel].arg)) || wd_additive(wd_arg_kind(v.rows[v.sel].arg))))
         v.enter = v.rows[v.sel].on ? "Take off" : (wd_additive(wd_arg_kind(v.rows[v.sel].arg))?"Wear":"Add");
