@@ -82,13 +82,14 @@ bool abi_ok() {
 struct Material {
     uintptr_t sh=0, par=0, desc=0, words=0, entry=0;
     uint32_t id=0;
+    uintptr_t stamp=0;  // where the game notes the frame in which it last drew with this material (iris_drawn.inc)
     bool aliases(const Material& b) const {
         return sh==b.sh || par==b.par || desc==b.desc || words==b.words;
     }
 };
-bool inspect(uintptr_t row, Material& out) {
-    auto mesh=ptr(row), sg=ptr(row+8);
-    if (!mesh || !sg || !ptr(mesh+16) || sg==ptr(mesh+16) || at<uint16_t>(sg+24)!=1) return false;
+// The material of a group of one, whoever it belongs to.
+bool material_of(uintptr_t sg, Material& out) {
+    if (!sg || at<uint16_t>(sg+24)!=1) return false;
     auto sh=ptr(ptr(sg+16)), par=ptr(sh+16), desc=ptr(sh+48), eff=ptr(ptr(sh)), defs=ptr(eff+80);
     unsigned vars=at<uint8_t>(eff+4), group=at<uint8_t>(eff);
     if (!sh || !par || !desc || !eff || !defs || vars>128 || group>16 || at<uint8_t>(eff+1)!=7) return false;
@@ -102,8 +103,13 @@ bool inspect(uintptr_t row, Material& out) {
     uint32_t id=0;
     if (matches!=1 || !words || !map || !(tagged&TAG) || !rd(map+4,index) || index==0xff ||
         !rd(words+4*index,id)) return false;
-    out={sh,par,desc,words,tagged & ~TAG,id};
+    out={sh,par,desc,words,tagged & ~TAG,id,desc+16*group+8};
     return true;
+}
+// The actor's own copy of it: never the group that belongs to the model itself.
+bool inspect(uintptr_t row, Material& out) {
+    auto mesh=ptr(row), sg=ptr(row+8);
+    return mesh && sg && ptr(mesh+16) && sg!=ptr(mesh+16) && material_of(sg,out);
 }
 struct Eye {
     uintptr_t ped=0, dh=0;
@@ -230,6 +236,7 @@ bool assign(const Material& m,uintptr_t from,uintptr_t to) {
     }
     return ptr(m.par+32)==(TAG|to);
 }
+#include "iris_drawn.inc"
 uint64_t key_for(const Source& src,uint32_t rgb) {
     // One copied item can be remapped to different diffuse textures.
     const uint32_t salt=(src.item==LUCIA_EYE || src.item==JASON_EYE)?0u:uint32_t(src.map^(src.map>>32));
@@ -244,8 +251,11 @@ struct Lease {
     int rgb=-1;
     bool set=false, save_when_ready=false;
     double start=0,check=0,missing_until=0;
+    Shown shown;          // does the game draw with it?
 };
 Lease copy,player;
+Colour colour_of(const Lease& s) { return {&s==&copy?"F5":"player",s.rgb,s.src.map,s.stock,s.entry}; }
+struct { bool on=false; uint32_t who=0; int rgb=-1; } g_applied;  // an Apply in F5 is saved, the log says "verified" once it is drawn
 struct PreviewEvent {
     uintptr_t ped=0;
     vise::NativeHandle handle{};
@@ -276,6 +286,7 @@ void reset(Lease& s) {
         logf("IRIS: material %s return, owned %d restored %d stock readback %d descriptor %x",
              &s==&copy?"F5":"player",int(owned),restored,int(back),now.m[0].id);
     }
+    give_back(s.entry);
     release(s);
 }
 // Only wait for an initial draw. No pool mount, bind or setter is retried.
@@ -327,6 +338,13 @@ void watch_look(Again& a,uintptr_t p) {
     a.drawn=d;
     a.ask.look(g_now,true);
 }
+// An Apply is saved at once. "verified" only stands in the log when the game was seen drawing the colour on the preview.
+void end_apply() {
+    if (g_applied.on && copy.shown.is!=Shown::ours)
+        logf("IRIS: apply for %08x (#%06X) is saved, player after F5 closes; %s",g_applied.who,g_applied.rgb,
+             copy.shown.is==Shown::other?"the game does NOT draw the preview's eyes with it":"whether the game draws it on the preview is not known");
+    g_applied={};
+}
 // Somebody chose a colour in F5: what the one before still waited for is over.
 void chosen() { retry={}; visit_ask={}; again_copy={}; }
 void close_copy() {
@@ -342,6 +360,7 @@ void close_copy() {
     }
     g_held_f5={};
     chosen();
+    end_apply();
     visit_waits=false;
     reset(copy);
     visit={};
@@ -598,7 +617,7 @@ void step_lease(Lease& s,uintptr_t p) {
              preview?"F5":"player",s.src.item,s.rgb,int(all(live,s.entry)),int(settled));
         s.eye=live;
         again_of(s).ask.look(g_now,false);  // (another look: a loss on it begins with the short pause)
-        if (all(live,s.entry)) return;
+        if (all(live,s.entry)) { goes_on(s.shown,live,colour_of(s)); return; }
         s.set=false; s.start=g_now;
     }
     if (s.set) {
@@ -606,6 +625,13 @@ void step_lease(Lease& s,uintptr_t p) {
         if (!all(live,s.entry)) {
             logf("IRIS: material replaced by engine (%s)",preview?"F5":"player");
             lose("the game put its own eyes back");say("The game refreshed this look.");
+            return;
+        }
+        const auto was=s.shown.is;
+        if (look_at_screen(s.shown,live,colour_of(s))) s.check=g_now+0.1;
+        if (s.shown.is==Shown::other && was!=Shown::other) {
+            if (preview) say(hex6(uint32_t(s.rgb))+" is on, but the game does not draw these eyes with it. That is known and not solved yet.");
+            else leave_note(s.src.who,true,hex6(uint32_t(s.rgb))+" is on the character, but the game does not draw these eyes with it. That is known and not solved yet.");
         }
         return;
     }
@@ -626,6 +652,7 @@ void step_lease(Lease& s,uintptr_t p) {
              &s==&copy?"F5":"player",s.rgb,int(ok),live.m[0].id,live.m[1].id,live.m[2].id,
              now.m[0].id,now.m[1].id,now.m[2].id,unsigned(t.refs),unsigned(tex::read(s.key).refs));
         if (!ok) { lose("it did not bind");say("Colour did not bind. Check the log.");return; }
+        goes_on(s.shown,now,colour_of(s));
         say(hex6(uint32_t(s.rgb))+(&s==&copy?(saved_rgb(s.src.who)==s.rgb?" on the preview and saved.":" on the preview. Apply to keep it."):" on the player."));
     } else if (g_now-s.start>5) {
         logf("IRIS: material timeout %s",tex::text(t).c_str());
@@ -742,8 +769,14 @@ void editor(uint32_t who) {
             if (!saved_store()) { saved_load(); say("Could not save modmee_iris.tsv."); return; }
         }
         g_ask={who,copy.rgb,true};
-        logf("IRIS: verified apply for %08x (#%06X), player after F5 closes",who,copy.rgb);
+        g_applied={true,who,copy.rgb};
         say("Saved "+hex6(uint32_t(copy.rgb))+". Close F5 to apply.");
+    }
+    if (g_applied.on && copy.set && copy.rgb==g_applied.rgb) {
+        const auto& seen=copy.shown;
+        if (seen.is==Shown::ours) logf("IRIS: verified apply for %08x (#%06X), player after F5 closes",g_applied.who,g_applied.rgb);
+        else if (seen.is==Shown::other) say("Saved "+hex6(uint32_t(copy.rgb))+", but the game does not draw these eyes with it. That is known and not solved yet.");
+        if (seen.is!=Shown::open || !seen.frame || seen.waited) end_apply();
     }
 }
 void tick() {

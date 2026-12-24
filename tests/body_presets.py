@@ -29,7 +29,7 @@ def fn(text, start):
 fixture = (root/'tests/story_visibility.cpp').read_text().split('int main()')[0]
 fixture = fixture.replace('bool wd_piece_of_item(uint32_t) { return false; }','const Item* wd_piece_of_item(uint32_t) { return nullptr; }')
 fixture = fixture.replace('struct WdExact {};','struct WdExact {uint32_t who=0,gen=0,load=0;double at=0;uintptr_t actor=0;List items,before;};')
-fixture = fixture.replace('body_meshes=true;', 'save_worker=false,body_meshes=true,look_stays=true,skin_owner=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,copy_height=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false,refused_outfit=true;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
+fixture = fixture.replace('body_meshes=true;', 'save_worker=false,saves_beside=false,street_looks=true,clear_words=true,body_keeps_face=true,body_meshes=true,look_stays=true,skin_owner=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,copy_height=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false,refused_outfit=true;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
 fixture = fixture.replace('List items; uint64_t model=0;', 'List items,settled,own,own_cloth; uint64_t model=0,cloth_model=0; bool loaded=true,kill=false;struct {uintptr_t actor; unsigned load; List source;} played;')
 fixture = fixture.replace('uint32_t real_who=0;', '''uint32_t real_who=0,who=0;
     void changed(){assert(false);} bool tick=true,cross=false,look_in=true; double since=1;''')
@@ -144,7 +144,7 @@ std::map<uint64_t,CmVals> g_cm_v;
 void hc_write(FILE*){} void cm_write(FILE*){} void wd_write_both(FILE*,const WearSet&){} const WearSet& su_wear_for_file(){return g_wear;}
 constexpr uint32_t WD_BASE=0x44e21c90;
 bool wd_item_in(const List&,unsigned);
-""" + fn(catalog,'bool wd_read_line(') + r"""
+""" + fn(catalog,'bool wd_toe_polish(') + fn(catalog,'bool wd_read_line(') + r"""
 bool cm_read_line(const char*){return false;} bool hc_read_line(const char*){return false;}
 struct Controls{std::set<unsigned> manual;};
 Controls* f5_controls(uint64_t){return nullptr;}
@@ -201,6 +201,8 @@ struct CcView{uint64_t view_session=0;std::vector<CcRow> rows;std::string keys; 
 using CcEv = editor_input::Event;
 constexpr int P_PEOPLE=-2;
 void cc_slot_wardrobe(int);
+void street_write(FILE*){}  // somebody who is not on the list: tests/street_look.py
+bool street_load(const std::vector<std::string>&,const std::string&){return g_cfg.street_looks;}
 std::filesystem::path cc_slot_file(int){return "slot.txt";}
 """ + fn(plugin,'std::string trim(std::string s)') + fn(editor,'std::string cc_lower(') + \
     part(editor,'enum CcAct {','struct CcState {') + fn(editor,'void cc_row(CcView& v, int kind,') + \
@@ -389,6 +391,7 @@ constexpr int WD_XARG=1<<20;
 const WdExtra* wd_extra(uint32_t){return nullptr;}
 int wd_clothing_body(){return sex;}
 int wd_garment_arg(int arg,int){return arg;}  // the saved cut fits this body
+int wd_own_cut(int arg,int){return arg;}      // and so do the saved accessories (tests/own_cut.py)
 int wd_arg_kind(int a){return wd::PIECES[a].cat;}
 Item wd_arg_item(int a){return {wd::PIECES[a].h,WD_BASE};}
 void wd_note_was(WearSet&,int){}  // no game outfit has been read in this fixture
@@ -673,6 +676,9 @@ int main(){
         CcEv late{4,loadingRow};late.tab=v.tab;late.preset_who=who;late.act=A_BP_APPLY;late.arg=3;
         late.transaction=v.rows.at(loadingRow).transaction;
         assert(late.matches_row(v));
+        g_cc_note.clear();bp::press(A_BP_APPLY,3); // too early (#140): nothing is kept, the preview goes on, F5 says why
+        assert(!bp::saved.body && bp::preview.body==ids[3] && !bp::session.verified() && g_cc_undo.empty());
+        assert(g_cc_note.starts_with("Still loading ") && g_cc_note.find("Apply body")!=std::string::npos);
         waiting=false;step(5);
         assert(bp::session.verified() && bp::active.id.body==ids[3] && bp::closing(worn).empty());
         v={};bp::rows(v);assert(v.preset_who==who);
@@ -743,9 +749,22 @@ int main(){
         bp::Shape baseValues{{0x722b3991u,.1f},{0x334633c1u,.2f},{999,.3f}};
         auto shaped=*bp::shape(&baseValues,who);
         assert(shaped[0].second==.65f && shaped[1]==baseValues[1] && shaped[2]==baseValues[2]);
+        // #140: person 2's body came from Copy: Body, its shape among the sliders (the neck too, as 0.42.4 wrote it); one slider
+        // is the player's own. Another body chosen here takes that shape off, in the same Undo step.
+        const auto plainOver=g_cc_over;
+        auto ownOver=plainOver;ownOver[0x5ebebbe7u]=.25f;
+        auto copiedOver=ownOver;copiedOver[0x722b3991u]=.65f;copiedOver[0x334633c1u]=.99f;
+        g_cc_over=copiedOver;
         apply(3);assert(without(worn)==without(first)&&g_cc_undo.size()==2);
+        assert(g_cc_over==ownOver);
         const auto second=worn;
-        cc_undo(false);step(6);assert(first==worn);cc_undo(true);step(6);assert(second==worn);
+        cc_undo(false);step(6);assert(first==worn && g_cc_over==copiedOver);cc_undo(true);step(6);assert(second==worn && g_cc_over==ownOver);
+        g_cc_over=copiedOver;pick(-1);bp::press(A_BP_APPLY,-1);step(6);
+        assert(bp::saved.body!=ids[3] && g_cc_over==ownOver); // Restore original body: nothing of the copied one is left either
+        cc_undo(false);step(6);assert(second==worn && g_cc_over==copiedOver);
+        g_cfg.body_keeps_face=false;pick(-1);bp::press(A_BP_APPLY,-1);step(6);
+        assert(bp::saved.body!=ids[3] && g_cc_over==copiedOver); // body_keeps_face=0: it stays, as in 0.42.4
+        g_cfg.body_keeps_face=true;cc_undo(false);step(6);assert(second==worn);g_cc_over=plainOver;
         cc_save_to("slot.txt",true); cc_save_to("live.txt",false);assert(std::filesystem::exists("slot.txt") && std::filesystem::exists("live.txt"));
         can_move=false;
         g_cc_skin=51;
@@ -805,6 +824,16 @@ int main(){
         const auto count=g_cc_undo.size();cc_slot_load(1);
         assert(count==g_cc_undo.size() && g_cc_note.find("unavailable")!=std::string::npos);
         file(3,parts(3));
+        {   // The nearest person who is not on the list is saved as "look ?": their record answers for the body below it.
+            const uint64_t nobody=0x5a5a5a5a5a5a5a00ull+(j?8:0)+mode; const std::string body=std::string("bodypreset ")+(j?"072b3ff4":"d058819f");
+            auto place=[&](uint64_t m,const char* look){char b[200];
+                snprintf(b,sizeof b,"%s %016llx 0 %016llx\nlook %s\n",body.c_str(),(unsigned long long)m,(unsigned long long)ids[3],look);
+                modmee::Document d;assert(d.parse(b,WD_N));return bp::slot_ok(d);};
+            assert(place(ids[0],"test0") && !place(ids[0],"?") && !place(nobody,"?"));
+            PersonRead r;r.model=nobody;r.stature=1.77f;r.items=parts(0);person_save(r);
+            assert(place(nobody,"?") && !place(nobody,"test0"));
+            g_cfg.street_looks=false;assert(!place(nobody,"?") && place(ids[0],"test0"));g_cfg.street_looks=true;
+        }
         apply(-1);assert(inspect(worn).u.h==(j?0xb9bab173u:0x492eee75u)&&without(worn)==without(start));
         cc_slot_load(1);step(6);assert(worn==second && bp::saved.body==ids[3]);
         bp::leave();g_subj.on=g_cc.open=false;worn=start;

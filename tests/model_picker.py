@@ -37,6 +37,10 @@ namespace panel {void hide(){}}
 void logf(const char*,...){}
 uint64_t ms=10000;
 uint64_t GetTickCount64(){return ms;}
+#define g_now (ms/1000.)
+struct {bool pages_beside=false;}g_cfg;
+FILE* _wfopen(const char* p,const wchar_t*){return fopen(p,"rb");}
+''' + (src.parents[1]/'tests/lists_beside.h').read_text() + r'''
 struct Row{int act,arg;std::string text,value;int transaction=0,pic=-1;};
 struct CcView{std::vector<Row> rows;};
 void cc_row(CcView& v,int,const std::string& t,int act=0,int arg=0,const std::string& value={},bool=false){

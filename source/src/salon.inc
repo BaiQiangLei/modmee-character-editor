@@ -41,6 +41,11 @@ bool salon_whole(uint32_t who)
 {
     return g_full_model && g_cfg.custom_looks && full_pick(who, who == PERSCHAR_JASON ? g_ol.model : g_cfg.src_model);
 }
+// The pieces of the whole look a lead wears (nullptr: their own body).
+const std::vector<Item>* salon_look(uint32_t who)
+{
+    return !salon_whole(who) ? nullptr : who == PERSCHAR_JASON ? &g_ol.items : &g_src_items;
+}
 // Over a whole look every kind. On the own body the game's choices go on by themselves, except where a pick holds the kind.
 bool salon_counts(uint32_t who, int k) { return salon_whole(who) || g_wear.has(k) || g_wear.was.count(k); }
 bool salon_ready(uint32_t who)
@@ -230,7 +235,7 @@ void salon_keep()
     if (g_cc.open || g_subj.on || g_pe.on || g_bs_on || g_wear_cross) return;  // never into an open editor
     const SalonChange c = std::move(s.bought);
     s.bought = {};
-    const std::vector<Item>* own = !salon_whole(who) ? nullptr : who == PERSCHAR_JASON ? &g_ol.items : &g_src_items;
+    const std::vector<Item>* own = salon_look(who);
     const bool waiting = g_gt_pend >= 0 && g_story_pending.set == g_wd_gen;  // the outfit on its way has the choice in it
     int kept = 0;
     for (const auto& [k, x] : c.kinds) {

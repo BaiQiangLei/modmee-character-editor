@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 import re
 import subprocess
 
+import _in_time
+
 root = Path(__file__).resolve().parents[1]
 src = root / "source" / "src"
 creator, plugin = (src / "creator.inc").read_text(), (src / "plugin.cpp").read_text()
@@ -23,13 +25,16 @@ def cut(a, b, text=creator, end=False):
 
 loop = cut('    tk_lap("body and fit");\n', "    static CcKey kup")
 pieces = cut("bool g_pg_dirty = false;", "void pg_load()") + cut("struct PgWrite {" if new else "void pg_save()", "g_pg_dirty = false;\n}\n", end=True)
-code = r"""
+# the disk and what a character's file needs of the editor (tests/closing_files.py runs on it too)
+stand_in = r"""
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -53,8 +58,9 @@ std::thread::id script = std::this_thread::get_id();
 std::atomic<int> waited_us{0};     // what the script thread waited for it
 std::atomic<bool> stopped{false};  // the disk does not answer (only asked of another thread)
 std::atomic<bool> refused{false}, full{false};
-std::atomic<int> writes{0};
+std::atomic<int> writes{0}, slow_ms{0};  // slow_ms: every answer takes that long, whoever asks
 void disk(int us) {
+    if (slow_ms) { std::this_thread::sleep_for(std::chrono::milliseconds(slow_ms)); return; }
     if (std::this_thread::get_id() == script) { waited_us += us; return; }
     while (stopped) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
@@ -77,7 +83,7 @@ bool MoveFileExW(const char* a, const char* b, int flags) {
 FILE* open_held(const fs::path& p) { return _wfopen(p.c_str(), L"rb"); }
 template <class... T> void logf(const char*, T...) {}
 void tk_lap(const char*) {}
-struct { bool save_worker = true; } g_cfg;
+struct { bool save_worker = true, saves_beside = false; } g_cfg;
 """ + ("modmee::FileLane g_disk;\n" if new else "") + r"""
 fs::path g_dir;
 double g_now = 100;
@@ -92,6 +98,7 @@ bool cc_ui3_on() { return true; }
 std::string cc_look_name() { return "cs_mandy"; }
 std::string cc_head_name() { return ""; }
 namespace body_preset { void write(FILE*) {} }
+void street_write(FILE*) {}  // tests/street_look.py
 uint64_t g_full_model = 0;
 void cpy_write(FILE*) {}
 std::string g_walk_pick = "walkstyle 0", g_cc_note;
@@ -128,7 +135,9 @@ void cc_apply_profile(const modmee::Document& d, std::string*) {
 std::unordered_map<uint32_t, uint8_t> g_pg_place{{0x11, 1}, {0x12, 2}}, g_pg_cls{{0x21, 2}};
 """ + cut("enum class CcPlaced" if new else "bool cc_save_to(const std::filesystem::path& file", "namespace saved_part") + \
     cut("bool cc_load_from(", '#include "profile_mirror.inc"') + cut("void cc_who_sync()\n{", "// ----") + pieces + \
-    ("" if new else "void cc_save_take() {}\nvoid cc_save_settle() {}\n") + r"""
+    ("" if new else "void cc_save_take() {}\nvoid cc_save_settle() {}\n")
+code = stand_in + r"""
+void records_take() {}  // the record of the one in the world: tests/closing_files.py
 int worst = 0;
 void tick(double dt = 0.02) {
     g_now += dt;
@@ -252,13 +261,19 @@ int main(int, char** v) {
     return failed != 0;
 }
 """
-with TemporaryDirectory() as tmp:
-    t = Path(tmp)
-    (t / "saved").mkdir()
-    (t / "beside.cpp").write_text(code)
-    subprocess.run(["clang++", "-std=c++20", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Wno-format-security", "-pthread",
-                    "-I", str(src), str(t / "beside.cpp"), "-o", str(t / "beside")], check=True)
-    subprocess.run([str(t / "beside"), str(t / "saved")], check=True, timeout=100)
-assert re.search(r'if \(g_cc_dirty\)\s*cc_save\(\);\s*cc_save_settle\(\);', cut("void cc_shutdown()", "cc_ui_stop();")), "the last save is not waited for at the end"
-assert "g_disk.stop();" in cut("void core_shutdown()", 'logf("core unloaded");', plugin), "the file lane outlives the DLL"
-print("PASS the character's file and the piece list are written beside the game, and no edit is lost")
+
+
+def run(text, name, *args, limit=100):
+    with TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        (t / f"{name}.cpp").write_text(text)
+        subprocess.run(["clang++", "-std=c++20", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Wno-format-security", "-pthread",
+                        "-I", str(src), "-I", str(Path(__file__).resolve().parent), str(t / f"{name}.cpp"), "-o", str(t / name)], check=True)
+        _in_time.run(t / name, t, *args, limit=limit)
+
+
+if __name__ == "__main__":
+    run(code, "beside")
+    assert re.search(r'if \(g_cc_dirty\)\s*cc_save\(\);\s*cc_save_settle\(\);', cut("void cc_shutdown()", "cc_ui_stop();")), "the last save is not waited for at the end"
+    assert "g_disk.stop();" in cut("void core_shutdown()", 'logf("core unloaded");', plugin), "the file lane outlives the DLL"
+    print("PASS the character's file and the piece list are written beside the game, and no edit is lost")

@@ -71,7 +71,8 @@ bool wd_library_tick(int budget, WdSlice slice = {})
                 // Use only slots classified by the wardrobe. Respect the existing
                 // appearance-page tie breaker for makeup, nails and tattoos.
                 const auto mapped = g_wd_slot_kind.find(e.slot);
-                if (mapped == g_wd_slot_kind.end()) {
+                // (nobody's eyebrows: they have no name, and no owner who was checked as an adult)
+                if (mapped == g_wd_slot_kind.end() || e.slot == WD_BROWS) {
                     ++r.unmapped;
                     return;
                 }

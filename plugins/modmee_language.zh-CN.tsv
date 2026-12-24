@@ -367,6 +367,7 @@ Click to try on. Click again to keep. One item per category.	点击试穿。再�
 Close	关闭
 Close F5 and stay still through both views. F5 returns to Lucia.	关闭 F5 并在两个视角期间保持不动。F5 会回到 Lucia。
 Close F5 to put it on	关闭 F5 即可穿上
+Close F5 to see the walk	请关闭 F5 查看走路姿势
 Close again within 5s to discard this unreadable preview.	5 秒内再次关闭可丢弃这个无法读取的预览。
 Close again within 5s to leave with a memory copy only.	5 秒内再次关闭将只保留内存副本。
 Close colour estimate	关闭颜色估算
@@ -702,6 +703,7 @@ Imported models need VISE 0.5.2 or newer with hooks.	导入的模型需要带 ho
 Imported original and edits. Enter loads a partial private preview.	已导入原始形象和修改。按 Enter 加载部分私有预览。
 Imported outfit changed	导入的服装已更改
 In the editor now - a person of the world	当前在编辑器中 - 世界中的人
+In the game	游戏中佩戴的
 Including your AutoFit converter's data	包括你的 AutoFit 转换器的数据
 Incomplete outfit. Previous outfit restored.	服装不完整。已恢复之前的服装。
 Incomplete saved character. Current character unchanged.	已保存角色不完整。当前角色未改变。
@@ -723,6 +725,7 @@ Jason   /   Review	Jason   /   查看
 Jason is on the screen.	Jason 正在画面中。
 Jason needs the updated slot module. Refresh this slot with the game closed.	Jason 需要更新过的存档位模块。请在游戏关闭时刷新此存档位。
 Jason or a man's look	Jason 或男性外观
+Jason's own	Jason 自己的
 Jason, the one you play.	Jason，你正在操控的角色。
 Jason: what you choose here is his. You stay Lucia.	Jason：你在这里的选择属于他。你仍然是 Lucia。
 Jaw	下颌
@@ -798,7 +801,12 @@ Look	外观
 Look again	重新查找
 Look applied, but saving failed. The previous file is unchanged.	外观已应用，但保存失败。之前的文件未改变。
 Look put on	已套用外观
+Looking at that folder...	正在检查该文件夹...
+Looking at the folders...	正在检查文件夹...
 Looking for the clothes worn now ...	正在查找当前穿着的衣服 ...
+Looking for the game folder...	正在查找游戏文件夹...
+Looking for your Documents folder...	正在查找你的“文档”文件夹...
+Looking for your folders and drives...	正在查找你的文件夹和驱动器...
 Love handles	腰间赘肉
 Love handles fat	腰间赘肉脂肪
 Love handles fat: less	腰间赘肉脂肪：更少
@@ -822,6 +830,7 @@ Lucia	Lucia
 Lucia   /   Review	Lucia   /   查看
 Lucia is on the screen.	Lucia 正在画面中。
 Lucia or a woman's look	Lucia 或女性外观
+Lucia's own	Lucia 自己的
 Lucia's own hair	Lucia 自己的头发
 Lucia's own look.	Lucia 自己的外观。
 Lucia, the one you play.	Lucia，你正在操控的角色。
@@ -861,6 +870,7 @@ Measuring the body sliders	正在测量身体滑块
 Measuring the body sliders - stand still.	正在测量身体滑块 - 请站着别动。
 Memory only until exit	仅保留在内存中，退出后消失
 Men	男性
+Men's cut	男式版型
 Meshes and type	网格和类型
 Middle Eastern	中东裔
 Middle of the back	背部中间
@@ -875,6 +885,7 @@ Modmee folder and AutoFit data	Modmee 文件夹和 AutoFit 数据
 Modmee garment colours 1	Modmee 服装颜色 1
 Modmee presets are shareable files in modmee_saved. Use them on characters with the same body type.	Modmee 预设是 modmee_saved 中可共享的文件。请在体型相同的角色上使用。
 Modmee shared RGB 1	Modmee 共享 RGB 1
+Modmee's folder is still being read. Try again in a moment.	仍在读取 Modmee 的文件夹。请稍后再试。
 Modmee: a shared character being put on	Modmee：正在套用共享角色
 More	更多
 More hides the controls that move nothing visible again.	「更多」会再次隐藏没有可见效果的控制项。
@@ -1166,8 +1177,13 @@ Read from the file's materials and textures, gathered into regions.	从文件的
 Read them with my vicerpf.exe	用我的 vicerpf.exe 读取
 Reading	读取中
 Reading everyone takes some minutes; you can keep playing. Nothing is put on anyone. After that every look goes on in about a second.	读取所有人需要几分钟；你可以继续游戏。不会给任何人换装。之后每个外观约一秒即可完成穿戴。
+Reading the folder...	正在读取文件夹...
+Reading the folder... This drive takes its time. You can choose another place or go back.	正在读取文件夹... 此驱动器响应较慢。你可以选择其他位置或返回。
 Reading the game's wardrobe...	正在读取游戏衣柜...
 Reading the wardrobe. Try importing again in a moment.	正在读取衣柜。请稍后再试导入。
+Reading your imported characters...	正在读取你导入的角色...
+Reading your saved characters...	正在读取你保存的角色...
+Reading your saved looks...	正在读取你保存的外观...
 Reads plugins/modmee_language.*.tsv again, for a pack added or edited while the game runs.	重新读取 plugins/modmee_language.*.tsv，用于游戏运行期间添加或编辑的语言包。
 Ready	就绪
 Record changed while loading. Previous choice kept.	加载期间记录已更改。已保留之前的选择。
@@ -1452,6 +1468,8 @@ The head, hair, skin and clothes of the person you pick go onto	你选择的人�
 The iris wheel needs its own track	虹膜色轮需要单独的轨道
 The item is still being put on. Try Custom again.	单品仍在穿上中。请再试一次「自定义」。
 The material changed. Reselect the piece.	材质已更改。请重新选择单品。
+The model in F5 stays still. Close F5 to see the walk.	F5 中的模型不会动。请关闭 F5 查看走路姿势。
+The model stays still here	模型在这里不会动
 The nearest person	最近的人
 The nearest person to you	离你最近的人
 The nearest person's walk	最近之人的走路姿势
@@ -1656,6 +1674,7 @@ Whole collarbone	整个锁骨
 Whole look	完整外观
 With Vodka it is the folder Vodka runs the game from: the one with packs.rpf and game_scarlett_master.exe.	使用 Vodka 时，是 Vodka 运行游戏的文件夹：包含 packs.rpf 和 game_scarlett_master.exe 的那个。
 Women	女性
+Women's cut	女式版型
 Working on the look...	正在处理外观...
 Wrist	手腕
 Wrist, left	手腕，左

@@ -34,7 +34,7 @@ std::vector<std::vector<uint32_t>> g_wd_kind_slots(std::size(wd::CATS));
 int wd_kind_by_page(uint32_t){return -1;}
 """ + section(wear,"const wd::Piece* wd_find(","// the name of each catalog") + section(
     wear,"uint32_t wd_slot(","// the catalog piece a worn"
-) + section(wear,"void wd_more_places(","void wd_places_build(") + section(
+) + section(wear,"void wd_more_places(","void wd_places_build(").replace("g_cfg.brow_place","true") + section(
     wear,"std::unordered_set<uint32_t> g_wd_mask_ids;", "// A hair style"
 ) + r"""
 void slots(){

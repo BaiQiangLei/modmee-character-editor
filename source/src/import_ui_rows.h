@@ -22,6 +22,7 @@ struct IuView {
     int st = IU_IDLE;
     std::string folder = "Documents\\Modmee\\Import";
     std::string folder_bad;  // the folder is a link / cannot be read
+    bool reading = false;    // the folder is being read for the first time (pages_beside)
     std::vector<IuFile> files;
     std::string file;   // the picked file (UTF-8)
     std::string body;   // "Jason" / "Lucia" / "Jason, then Lucia"
@@ -67,7 +68,9 @@ void iu_rows_build(const IuView& s, Row row)
         row(0, "Open the folder", A_IU_OPEN, 0, s.folder);
         for (size_t i = 0; i < s.files.size(); ++i)
             row(6, s.files[i].name, A_IU_FILE, static_cast<int>(i), s.files[i].what);
-        if (s.files.empty())
+        if (s.reading)
+            row(4, "Reading the folder...", 0, 0, std::string());
+        else if (s.files.empty())
             row(4, "No model files in the folder yet.", 0, 0, std::string());
         row(0, "Back", A_IU_BACK, 0, std::string());
         return;

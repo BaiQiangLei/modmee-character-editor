@@ -26,6 +26,7 @@ code = r'''
 #include "zrox_tables.hpp"
 #include "core/favorites.hpp"
 extern bool g_wd_wear_any;  // wear.inc (wear_any)
+struct { bool ui3=false, brow_place=true; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
 ''' + part('plugin.cpp', 'struct Item {', 'bool g_pool_ok') + part(
     'plugin.cpp', 'template <size_t N>\nbool in(', 'bool is_known_identity('
 ) + '#include "face_copy.inc"\n' + part('wear.inc', '#include "wardrobe.inc"', 'double wd_ms()') + part(
@@ -126,7 +127,6 @@ void choose(int act,int arg,int chip=-1){
     }
 }
 bool g_npc_browse=false;
-struct { bool ui3=false; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
 struct CcRow {
     int arg=-1, pic=0;
     std::string count;
@@ -148,6 +148,8 @@ bool contains(const std::vector<Item>& items,uint32_t h){return wd_item_in(items
 bool hc_kind_on(int){return false;}
 bool cr_default_on(const WearSet&,int){return false;}
 std::string cr_default_word(){return "Default";}
+constexpr int CR_GAME=1000;
+bool cr_game_list(int,std::vector<Item>&){return false;}
 constexpr int SU_GRID_COLS=3;
 int g_su_col0=0;
 void su_wd_cards(View&,int,const std::vector<uint16_t>&,const std::vector<uint32_t>&,size_t,const std::vector<Item>*){}
@@ -161,7 +163,7 @@ bool g_wd_favorites_only=false;
 ''' + part('wardrobe_favorites.inc','uint64_t wd_favorite_key(', 'void wd_toggle_favorite(') + r'''
 std::vector<uint32_t> search(int page,int k,int sex,const std::string& text,View& v){
     const auto kinds=wd_page_kinds(page,sex);
-    const std::string kn=WD_SHORT[k];
+    const std::string kn=WD_SHORT[k], who="Lucia";
     g_cc.search=text;
     const WearSet w;
     const bool decided=false, none=false, wheel=hc_wheel_only(k);

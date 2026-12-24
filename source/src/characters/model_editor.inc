@@ -166,7 +166,7 @@ void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
 void hide(){
     if(!session)return;
     cc_cam_close();g_import_panel=false;
-    std::lock_guard<std::mutex> lock(g_ccui.mx);
+    std::scoped_lock lock(g_ccui.vx,g_ccui.mx);
     if(g_ccui.view.import_id==session){
         g_ccui.ev.clear();publish_panel(g_ccui.view,CcView{});
     }
@@ -361,7 +361,7 @@ void update(){
     else if(front&&g_ccam.held)cc_cam_tick(real_player_ptr());
     else if(!front&&g_ccam.held)cc_cam_close();
     v=build();
-    std::lock_guard<std::mutex> lock(g_ccui.mx);
+    std::scoped_lock lock(g_ccui.vx,g_ccui.mx);
     publish_panel(g_ccui.view,std::move(v));
 }
 }

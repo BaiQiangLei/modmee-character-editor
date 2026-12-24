@@ -126,13 +126,13 @@ class LmbConfigTests
             Check(t.IsLmb && t.Root==f.Vise && t.LmbRoot==f.Home,"root");
             using(var form=new Window(payload,f.Home))
                 Check(form.Controls.OfType<Label>().Any(l=>l.Text.Contains(Spin) && l.Text.Contains(Sync)),"notice");
-            string backup=f.Tx.Install(direct);
+            string backup=f.Tx.Install();
             Check(File.ReadAllText(f.Config)==(toml?original.Replace("[overrides] # locks\n","[overrides] # locks\nLARP_RECOMP_SYNC = \"0\"\n")
                 .Replace("\"1\" ; keep","\"0\" ; keep"):original.Replace(" = 1  #"," = 0  #").Replace("SYNC=on","SYNC=0")),"preserved comments and keys");
             Check(File.ReadAllText(Path.Combine(backup,"0.bak"))==original,"original backup");
             Check(File.ReadAllText(Path.Combine(f.Vise,"plugins/vise-mnk.asi"))=="keep","input");
             Check(File.ReadAllText(Path.Combine(f.Home,toml?"env.ini":"lmb.toml"))=="inactive","inactive settings");
-            Check(f.Tx.Install(false)==null && f.Tx.Last()==backup,"repeat");
+            Check(f.Tx.Install()==null && f.Tx.Last()==backup,"repeat");
             MockLaunch(f,toml?"toml":"desktop",true);
             if (!toml) MockLaunch(f,"scripts",true);
             f.Tx.Undo(backup);
@@ -142,21 +142,19 @@ class LmbConfigTests
         {
             var f=new Fixture("new-"+v,v,true);
             var before=f.Snapshot();
-            string first=f.Tx.Install(false);
+            string first=f.Tx.Install();
             MockLaunch(f,v.Contains("0.7")?"toml":"desktop",false);
             string clean=File.ReadAllText(f.Config);
             File.WriteAllText(f.Config,clean.Replace("0","1"));
             using(var form=new Window(payload,f.Home))
                 Check(form.Controls.OfType<Button>().Any(b=>b.Text=="Install Modmee" && b.Enabled),"repair button");
-            string repair=f.Tx.Install(false);
+            string repair=f.Tx.Install();
             Check(File.ReadAllLines(Path.Combine(repair,"installed.txt")).Length==1 && File.ReadAllText(f.Config)==clean,"config-only repair");
             f.Tx.Undo(repair);
             Check(File.ReadAllText(f.Config)==clean.Replace("0","1"),"repair rollback");
             Check(f.Tx.Last()==first,"prior backup selected");
             File.WriteAllText(f.Config,clean);
-            string upgrade=f.Tx.Install(true);
-            Check(upgrade!=null && File.ReadAllText(f.Config)==clean,"runtime upgrade");
-            f.Tx.Undo(upgrade);
+            Check(f.Tx.Install()==null && f.Tx.Last()==first && File.ReadAllText(f.Config)==clean,"nothing left to do");
             File.Move(Path.Combine(first,"installed.txt"),Path.Combine(first,"pending.txt"));
             Check(f.Tx.Interrupted(),"pending");
             f.Tx.Undo(first);
@@ -164,7 +162,7 @@ class LmbConfigTests
         }
         var later=new Fixture("launcher-save","0.7.0-hotfix2",true);
         File.WriteAllText(later.Config,"[overrides]");
-        var last=later.Tx.Install(false);
+        var last=later.Tx.Install();
         File.AppendAllText(later.Config,"LARP_OTHER = \"1\"\n");
         string edit=Files.Hash(later.Config);
         later.Tx.Undo(last);
@@ -175,19 +173,19 @@ class LmbConfigTests
         foreach(string p in new[]{"launcher.cmd","bin/launcher.ps1","bin/launch.ps1"})
             File.WriteAllText(Path.Combine(script.Home,p),"marker");
         File.WriteAllText(script.Config,"LARP_RECOMP=all,off,locks\n"+Spin+"=\n");
-        script.Tx.Install(true);
+        script.Tx.Install();
         MockLaunch(script,"scripts",true);
         var quoted=new Fixture("quoted","0.7.0-experimental",false);
         File.WriteAllText(quoted.Config,"[Overrides]\n\"LARP_TTAS_SPINFIX\" = '1'\nLARP_RECOMP=\"all,off,lookup\"");
-        quoted.Tx.Install(false);
+        quoted.Tx.Install();
         MockLaunch(quoted,"toml",false);
         var held=new Fixture("held","v0.6.3",true);
         using(File.Open(Path.Combine(held.Home,".launcher-start.lock"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            Refuse(()=>held.Tx.Install(false),"launcher in progress");
+            Refuse(()=>held.Tx.Install(),"launcher in progress");
         Check(!File.Exists(held.Config),"held launch lock");
         var forged=new Fixture("journal","v0.6.3",false);
         File.WriteAllText(forged.Config,"# retained");
-        string journal=Path.Combine(forged.Tx.Install(false),"installed.txt");
+        string journal=Path.Combine(forged.Tx.Install(),"installed.txt");
         string manifest=File.ReadAllText(journal);
         File.WriteAllText(journal,manifest.Replace("lmb/env.ini","lmb/other.ini"));
         Refuse(()=>forged.Tx.Undo(forged.Tx.Last()),"arbitrary target");
@@ -196,49 +194,49 @@ class LmbConfigTests
         Check(File.Exists(Path.Combine(forged.Vise,"plugins/modmee.asi")),"reject before restore");
         var incomplete=new Fixture("no proxy","v0.6.3",true);
         File.Move(Path.Combine(incomplete.Bin,"xinput1_4.dll"),Path.Combine(incomplete.Bin,"disabled"));
-        Refuse(()=>incomplete.Tx.Install(true),"missing proxy");
+        Refuse(()=>incomplete.Tx.Install(),"missing proxy");
         var basic=new Fixture("already","v0.6.3",false);
         File.WriteAllText(basic.Config,Spin+"=0\nLARP_RECOMP=all\n"+Sync+"=0");
-        var saved=basic.Tx.Install(false);
+        var saved=basic.Tx.Install();
         Check(!File.ReadAllText(Path.Combine(saved,"installed.txt")).Contains("lmb/"),"compatible override retained");
         MockLaunch(basic,"desktop",true);
         basic.Tx.Undo(saved);
         var append=new Fixture("append","0.7.0-hotfix2",true);
         File.WriteAllText(append.Config,"[meta]\nschema_version = 1\n[ui]\nname = 'a;#b'");
-        append.Tx.Install(false);
+        append.Tx.Install();
         Check(File.ReadAllText(append.Config).EndsWith("\n[overrides]\n"+Spin+" = \"0\"\n"),"append new section");
         MockLaunch(append,"toml",false);
         var bad=new Fixture("failure","v0.6.3",false);
         File.WriteAllText(bad.Config,"# retained");
         File.WriteAllText(Path.Combine(bad.Vise,"plugins/modmee_core"),"block");
         var baseline=bad.Snapshot();
-        Refuse(()=>bad.Tx.Install(false),"blocked editor");
+        Refuse(()=>bad.Tx.Install(),"blocked editor");
         Check(bad.Snapshot().SequenceEqual(baseline) && bad.Tx.Last()==null,"config rollback after editor failure");
         var ambiguous=new Fixture("ambiguous","0.7.0-experimental",true);
         foreach(string contents in new[]{"[overrides]\n[Overrides]", "[overrides]\n"+Spin+"=1\nlarp_ttas_spinfix=0",
             "[meta]\nschema_version = 2","[overrides]\nmalformed","[overrides]\nLARP_RECOMP_SYNC=\"maybe\""})
         {
             File.WriteAllText(ambiguous.Config,contents);
-            Refuse(()=>ambiguous.Tx.Install(true),"unsafe configuration");
+            Refuse(()=>ambiguous.Tx.Install(),"unsafe configuration");
             Check(File.ReadAllText(ambiguous.Config)==contents && ambiguous.Tx.Last()==null,"unchanged on conflict");
         }
         var migration=new Fixture("migration","0.7.0-hotfix2",false);
         File.WriteAllText(Path.Combine(migration.Home,"options.ini"),"legacy");
-        Refuse(()=>migration.Tx.Install(false),"skip migration");
+        Refuse(()=>migration.Tx.Install(),"skip migration");
         Check(!File.Exists(migration.Config),"no shadow configuration");
         var dual=new Fixture("dual","v0.6.3",false);
         File.WriteAllText(Path.Combine(dual.Bin,"vise_core.dll"),"second");
-        Refuse(()=>dual.Tx.Install(false),"ambiguous roots");
+        Refuse(()=>dual.Tx.Install(),"ambiguous roots");
         var mixed=new Fixture("mixed","0.7.0-hotfix1",false);
         File.WriteAllText(Path.Combine(mixed.Home,"launcher.cmd"),"legacy");
-        Refuse(()=>mixed.Tx.Install(false),"mixed version");
+        Refuse(()=>mixed.Tx.Install(),"mixed version");
         foreach(string flavor in new[]{"other","unknown","no-launcher"})
         {
             var f=new Fixture(flavor,flavor=="unknown"?"v0.8.0":"v0.6.3",true);
             if (flavor=="other") File.WriteAllText(Path.Combine(f.Home,"vodka.exe"),"marker");
             if (flavor=="no-launcher") File.Move(Path.Combine(f.Home,"larp-launcher.exe"),Path.Combine(f.Home,"removed"));
             File.WriteAllText(f.Config,Spin+"=1");
-            f.Tx.Install(false);
+            f.Tx.Install();
             Check(File.ReadAllText(f.Config)==Spin+"=1","untouched "+flavor);
         }
         Check(parent==Environment.GetEnvironmentVariable(Spin),"parent untouched");

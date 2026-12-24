@@ -58,7 +58,7 @@ const ProfileMirror& cc_mirror(uint32_t who) {
     const unsigned i=who==PERSCHAR_JASON ? 1u : 0u;
     auto& mirror=mirrors[i];
     if (cc_saving_of(who)) {  // its file is being written beside the game: read when it is in place, the revision goes up then
-        if (mirror.serial && mirror.load==g_load_over_gen) return mirror;
+        if (mirror.serial && (g_cfg.saves_beside || mirror.load==g_load_over_gen)) return mirror;
         cc_save_settle();
     }
     mirror.refresh(i ? PERSCHAR_JASON : PERSCHAR_LUCIA,g_character_revision[i],g_load_over_gen,g_now);

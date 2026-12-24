@@ -76,6 +76,7 @@ code += part("creator.inc", "std::string cc_flags(int n, int on)\n{")
 code += part("shopui.inc", "struct SuCol {", "constexpr SuCol SU_WHITE")
 code += part("shopui.inc", "SuCol su_hsv(")
 code += part("shopui.inc", "bool su_var_cols(")
+code += "struct {bool pages_beside=false;} g_cfg;\ndouble g_now=100;\nFILE* _wfopen(const char* p,const wchar_t*){return fopen(p,\"rb\");}\n" + (Path(__file__).with_name("lists_beside.h")).read_text()
 code += r'''
 #include "clothcolour.inc"
 int main(int argc,char** argv) {

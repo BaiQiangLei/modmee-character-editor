@@ -350,7 +350,11 @@ bool fc_observe()
     g_fc.session.observe(seen && g_fc.session.current(fc_owner()));
     return g_fc.session.verified();
 }
-void fc_keep(uint64_t ticket=0)
+// ticket: the Keep row was drawn for this preview. copied (0.42.5, #140): a head copied with one press (copy modes' Head) is
+// chosen already - nobody has to look at a preview first, and the game has not put the head on yet in the press that asks for
+// it. Up to 0.42.4 such a copy was refused here and stayed a preview: closing F5, another page or another click took the head
+// off again. fc_begin made every check, and each laying-on makes them again (fc_checked, wd_merge). head_copy_stays=0: a preview.
+void fc_keep(uint64_t ticket=0, bool copied=false)
 {
     if (!fc_pending())
         return;
@@ -358,7 +362,7 @@ void fc_keep(uint64_t ticket=0)
         fc_cancel("kept on another character", false);
         return;
     }
-    if (!fc_observe() || (ticket && ticket!=g_fc.session.apply_id())) {
+    if (!(copied && g_cfg.head_copy_stays) && (!fc_observe() || (ticket && ticket!=g_fc.session.apply_id()))) {
         g_cc_note = "Waiting for the selected face. Keep when it is ready.";
         return;
     }

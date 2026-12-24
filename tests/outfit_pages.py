@@ -45,7 +45,9 @@ double g_now = 100;
 uint32_t g_cc_who = PERSCHAR_LUCIA;
 struct { bool on = false; int sex = 0; } g_pe;
 bool g_npc_browse = false;
-struct { bool ui3 = false; } g_cfg;
+struct { bool ui3 = false, pages_beside = false; } g_cfg;
+FILE* _wfopen(const char* p, const wchar_t*) { return fopen(p, "rb"); }
+''' + (root / 'tests/lists_beside.h').read_text() + r'''
 struct PTag { int sex = 0; };
 std::vector<std::pair<std::string, std::string>> g_people;
 const PTag* cc_tag(const std::string&) { return nullptr; }
@@ -63,6 +65,7 @@ double g_ui3_arm_t = -1e9;
     fn(editor, 'void cc_row(CcView& v, int kind, std::string text, int act = A_NONE') + \
     fn(wear, 'int wd_body_sex()') + fn(wear, 'int wd_clothing_body()') + \
     part(outfits, 'constexpr int A_OUTFIT_PAGE', 'olib::Store& su_outfit_store()') + fn(outfits, 'olib::Store& su_outfit_store()') + \
+    fn(outfits, 'void su_outfits_listed()') + part(outfits, 'modmee::LastAnswer<std::unique_ptr<olib::Store>>', 'void su_outfits_scan(') + \
     fn(outfits, 'void su_outfits_scan(') + fn(outfits, 'uint32_t su_outfit_listed(int n)') + \
     fn(outfits, 'void su_outfit_rows(') + fn(outfits, 'void su_outfit_page(int page)') + r'''
 static int fail = 0;

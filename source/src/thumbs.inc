@@ -1574,11 +1574,12 @@ void tb_kind_items(int k, int sex, double band, std::vector<TbItem>& out, size_t
         TbItem it{arg, key, k, wd_arg_label(arg), band + (nd == 2 ? 10e6 : 0) + static_cast<double>(out.size()), nd == 2};
         out.push_back(std::move(it));
     };
+    const int body = wd_clothing_body();
     for (uint16_t i : wd_kind_list(k)) {
         if (out.size() >= cap)
             return;
         const wd::Piece& p = wd::PIECES[i];
-        if ((k == 19 || wd_fits(p, sex)) && wd_usable(p))
+        if ((k == 19 || wd_fits(p, sex)) && wd_usable(p) && wd_own_row(i, k, body, sex))
             add(static_cast<int>(i), p.h);
     }
     if (static_cast<size_t>(k) < g_wd_extra_kind.size())

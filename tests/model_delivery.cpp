@@ -182,7 +182,7 @@ int main(int argc, char** argv)
     const auto original = file("original.glb");
     const auto want = src::Gltf({}, Job{}).decode(original);
     assert(want.pictures.size() == 2);
-    for (const char* name : {"good-deflate.zip", "good-stored.zip", "good-folder.zip", "good-two-buffers.zip"}) {
+    for (const char* name : {"good-deflate.zip", "good-stored.zip", "good-folder.zip", "good-two-buffers.zip", "node-chain.zip", "node-circle.zip"}) {
         const auto glb = mb::gltfzip::pack(file(name));
         mb::checkContainer(glb, false);
         same(src::Gltf({}, Job{}).decode(glb), want);
@@ -193,7 +193,7 @@ int main(int argc, char** argv)
         for (const auto& view : doc["bufferViews"].items())
             assert(view["buffer"].index() == 0 && view["byteOffset"].index() % 4 == 0);
     }
-    puts("PASS glTF archives (deflated, stored, in a folder with ./ and %20, two buffers) pack to a GLB that decodes like the original");
+    puts("PASS glTF archives (deflated, stored, in a folder with ./ and %20, two buffers, below 20000 nodes, nodes in a circle) pack to a GLB that decodes like the original");
     const std::pair<const char*, const char*> refusals[] = {
         {"escape.zip", "External content is disabled."},
         {"escape-encoded.zip", "External content is disabled."},
@@ -228,6 +228,7 @@ int main(int argc, char** argv)
         {"split.zip", "Split archives are not supported."},
         {"declared-huge.zip", "over the 96 MiB limit"},
         {"big.zip", "over the 96 MiB limit"},
+        {"deep-text.zip", "nested too deeply"},
     };
     for (const auto& [name, message] : refusals)
         says(refusal([&] { mb::gltfzip::pack(file(name)); }), message);

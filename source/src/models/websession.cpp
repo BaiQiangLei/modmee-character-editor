@@ -115,6 +115,45 @@ bool navigationAllowed(const std::wstring& uri, const std::wstring& origin)
     return false;
 }
 
+// The host name of an address as the browser reports it (lower case, foreign letters as xn--): what
+// stands before the first / ? or #, after a name and password if there are any. A port that is not the
+// usual one stays, so a page on it is not taken for the site. "" when there is none.
+static std::wstring hostName(const std::wstring& uri)
+{
+    size_t at = uri.find(L"://");
+    if (at == std::wstring::npos)
+        return {};
+    std::wstring h = uri.substr(at + 3);
+    if (at = h.find_first_of(L"/?#\\"); at != std::wstring::npos)
+        h.erase(at);
+    if (at = h.rfind(L'@'); at != std::wstring::npos)
+        h.erase(0, at + 1);
+    for (auto& c : h) {
+        if (c <= 0x20 || c >= 0x7f)
+            return {};
+        if (c >= L'A' && c <= L'Z')
+            c += L'a' - L'A';
+    }
+    return h;
+}
+
+std::wstring windowTitle(const std::wstring& uri, const std::wstring& origin)
+{
+    if (uri.empty() || uri == L"about:blank")
+        return L"Sign in to Sketchfab - Modmee";  // no page yet
+    const std::wstring host = hostName(uri), site = hostName(origin);
+    // Itself or a name below it: www.sketchfab.com, never sketchfab.com.example.org or notsketchfab.com.
+    auto of = [&](const std::wstring& s) {
+        return host == s || (host.size() > s.size() + 1 && host[host.size() - s.size() - 1] == L'.' &&
+                             host.compare(host.size() - s.size(), s.size(), s) == 0);
+    };
+    // The end of a host name says whose it is: a long one is cut at its beginning.
+    const std::wstring shown = host.empty() ? L"(no site name)" : host.size() > 60 ? L"..." + host.substr(host.size() - 57) : host;
+    if (!site.empty() && of(site))
+        return shown + L" - Sign in to Sketchfab - Modmee";
+    return shown + L" - this is not Sketchfab's own page - Modmee";  // (Google, Epic Games, a company's own sign-in, or a look-alike)
+}
+
 }  // namespace mgs::models::web
 
 #ifdef _WIN32
@@ -374,14 +413,17 @@ struct Browser {
                                             a->get_IsSuccess(&ok);
                                             navOk = ok != FALSE;
                                             ++navs;
+                                            name();
                                             return S_OK;
                                         })
                                         .Get(),
                                     &t);
         wv->add_SourceChanged(Callback<ICoreWebView2SourceChangedEventHandler>(
                                   [this, live](ICoreWebView2*, ICoreWebView2SourceChangedEventArgs*) -> HRESULT {
-                                      if (*live)
+                                      if (*live) {
                                           ++changes;
+                                          name();
+                                      }
                                       return S_OK;
                                   })
                                   .Get(),
@@ -403,6 +445,12 @@ struct Browser {
         if (FAILED(wv->Navigate(url.c_str())))
             return false;
         return pump([&] { return navs > before || closed; }, deadline) && !closed && navOk;
+    }
+    // The title follows the page that is really open, not the one a link promised.
+    void name()
+    {
+        if (o.named && hwnd)
+            SetWindowTextW(hwnd, windowTitle(source(), o.origin).c_str());
     }
     std::wstring source()
     {

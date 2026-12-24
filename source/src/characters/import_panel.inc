@@ -54,7 +54,7 @@ void show(const std::string& message,bool busy=true){
     v.busy=busy?1+int((now/120)%8):0;
     v.desc.clear();
     v.keys=busy?"Esc to cancel   /   "+std::to_string((now-started)/1000)+" s":"Returning to Character";
-    std::lock_guard<std::mutex> lk(g_ccui.mx);
+    std::scoped_lock lk(g_ccui.vx,g_ccui.mx);
     if(g_ccui.view.import_id!=id)g_ccui.ev.clear();
     const bool opening=v.open && !g_ccui.view.open;
     publish_panel(g_ccui.view,std::move(v));
@@ -69,7 +69,7 @@ bool resumeView(){
 void hide(){
     if((tracking||carry)&&!g_cc.open)cc_cam_close();
     tracking=carry=hosted=false;original={};
-    std::lock_guard<std::mutex> lk(g_ccui.mx);
+    std::scoped_lock lk(g_ccui.vx,g_ccui.mx);
     if(id && g_ccui.view.import_id==id){
         g_ccui.ev.clear();
         publish_panel(g_ccui.view,CcView{});

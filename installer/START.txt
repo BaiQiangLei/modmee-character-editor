@@ -1,4 +1,4 @@
-Modmee Character Editor 0.42.4
+Modmee Character Editor 0.42.5
 Windows x64   |   Universal installer   |   GPL-3.0
 
 New in F5 > Clothes
@@ -23,9 +23,10 @@ Villain (GPL-3.0-or-later), see Licenses/NOTICE-villain-wear.md.
 2. Run Install Modmee.exe. It is unsigned, works offline and requires no
    Python. Check the destination. If your runner is elsewhere, drop its
    folder into the window or click Browse. Select one result if prompted.
-3. Leave the VISE checkbox clear to keep your runtime. Check it to
-   update an older supported VISE installation to 0.8.0. Review the exact
-   files and confirm. Keep this folder if you might want to undo changes.
+3. Setup keeps the VISE you have. The newest one is at
+   https://github.com/letilav0/VISE/releases
+   Review the exact files and confirm. Keep this folder if you might want
+   to undo changes.
 4. Optional. Use Build pictures before launching. Select the game data
    folder containing packs.rpf and AppxManifest.xml. Confirm to download
    verified tools for local generation. Allow 20 GiB on the system drive
@@ -35,6 +36,66 @@ Villain (GPL-3.0-or-later), see Licenses/NOTICE-villain-wear.md.
    vise.log. If installed, the VISE menu normally uses Insert on new
    installs and F4 on upgrades. Close it before using F5 in free roam.
 
+Not in this version
+
+Microsoft Defender can delete a download that has one of two files in it:
+our modmee_online.exe, or vise-luau.asi, which belongs to VISE. So both are
+left out for now.
+
+* modmee_online.exe is not part of 0.42.5, and setup takes the one of
+  0.42.4 out of your game. So F5 > Models has no search, sign-in or
+  downloads in this version. Search and downloads come back inside the
+  editor with the next version. Until then you can still import files from
+  your own disk there, with Import local file.
+* Setup no longer brings VISE 0.8.0 for an older VISE. It leaves the VISE in
+  your game as it is.
+
+The tools for importing a whole character are a download of their own.
+Defender also deleted their character.bin, on 1 of 24 fresh Windows
+machines, where we handed it over alone. "Import as character" in F5 needs
+the optional Python setup and this second download, everything else in F5
+works without it. This page says where the tools are:
+https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.5
+Characters that you already imported stay as they are.
+
+If setup does not start or stops
+
+* "This application could not be started" can appear when you open
+  Install Modmee.exe within seconds after unpacking. Choose No, wait a
+  minute and open it again. On our PC it always started the second time.
+* Setup names a file that is missing or blocked. Most often a virus
+  scanner took it. Please leave your scanner on and do not force it.
+  Tell us what the scanner calls the file, its history shows the name:
+  https://github.com/Modmee/modmee-character-editor/issues/116
+  Setup goes on without modmee_garment.exe, and says what does not work
+  then. For every other file it stops.
+* "The files that belong to setup are not here" means that the ZIP was
+  only opened. Right-click it, choose Extract All and start setup there.
+
+If a virus scanner names a file
+
+Look at where that file is. Microsoft Defender shows it under "Affected
+items" in its protection history.
+
+* In Modmee-backups: it is a copy of an old modmee_garment.exe or
+  modmee_online.exe that an earlier setup kept. Modmee does not use it.
+  Let the scanner remove it, or install this version: its setup deletes
+  these copies.
+* In the ZIP or the folder of an older version: delete that ZIP or folder.
+* In the folder of this version, or in plugins\modmee_core after you
+  installed it: leave your scanner on and do not force it. Write us the
+  path and the name that the scanner shows:
+  https://github.com/Modmee/modmee-character-editor/issues/116
+  You can play and use the rest of Modmee without modmee_garment.exe. You
+  cannot import clothes or models then. To add a missing file later, run
+  setup from a complete ZIP of this version.
+* character.bin in plugins\modmee_core: an older version put it there, and
+  this version neither brings nor needs it. Setup leaves it for the character
+  tools of that older version. If a scanner names it, let the scanner remove
+  it and take the character tools of 0.42.5. Each imported character has a
+  copy of it, plugins\modmee_character_N.asi. Without that copy the
+  character does not load.
+
 LMB before launch
 
 Select the folder with larp-launcher.exe. Use the active VISE location
@@ -43,9 +104,9 @@ are bin with xinput1_4.dll, or bin\vise with bin\mods\vise_loader.dll.
 Setup checks bin\larp.exe and bin\version.json. A folder name alone does
 not identify LMB. Check the destination and settings in the confirmation.
 
-On install, repair or optional VISE upgrade, setup turns off the LMB lock
-optimization for this runner. The change affects every launch from this
-folder until reverted. Queue and frame heap optimizations also turn off.
+On install or repair, setup turns off the LMB lock optimization for this
+runner. The change affects every launch from this folder until reverted.
+Queue and frame heap optimizations also turn off.
 Performance may change. No global environment changes or launcher patches.
 
   0.6.0 or 0.6.3 desktop and stock launcher.cmd scripts
@@ -97,7 +158,7 @@ and press Enter to load on the indicated lead or preview the NPC privately.
 For a nearby adult, use NPC variants > Use in NPC editor before editing.
 Share the saved .mmchar to keep both the snapshot and supported edits.
 The older .mmnpc export keeps only the original. Recovery copies restore
-separately. See CHARACTER-SHARING.md inside Modmee-source.zip.
+separately. See CHARACTER-SHARING.md beside this file.
 Partial previews can differ. Gameplay checks are pending.
 
 Jason can keep his own torso and legs with a compatible Everything
@@ -107,9 +168,8 @@ survive a stale barber mirror preview. These changes have offline
 coverage only. Police radio descriptions remain unverified.
 
 Tested against the VISE 0.8.0 SDK. The editor still supports ABI 1.1.
-Imported characters need ABI 1.6 with both hook functions. Leave the
-VISE checkbox clear for this experiment. To roll back, close the game
-and launcher, then use Undo last install in this installer.
+Imported characters need ABI 1.6 with both hook functions. To roll back,
+close the game and launcher, then use Undo last install in this installer.
 
 Included from 0.38.5
 
@@ -204,9 +264,10 @@ Imported models have a separate Clothing fit option under Game wardrobe.
 Custom models
 
 Older VISE builds such as 0.3.1 can support the editor but lack the hooks
-needed for custom characters. See tools\README.md for optional import
-dependencies and instructions. Close the game before using --refresh-slot N
-to upgrade an existing numbered plugin. Your installed model stays intact.
+needed for custom characters. Importing one needs the character tools, see
+"Not in this version" above. Their guide has the optional setup and all
+commands. Close the game before using --refresh-slot N to upgrade an
+existing numbered plugin. Your installed model stays intact.
 In free roam as Lucia or Jason open F5 > Character > Custom characters, select one,
 then choose Play as [name]. The panel shows progress, then opens on Body.
 Use Face, Body, regional tabs, Proportions and Fit on compatible meshes.
@@ -230,10 +291,20 @@ under Modmee-backups in that VISE folder. Files with later changes are
 preserved. Undo covers installer changes only. It does not restore saves,
 user settings or models installed separately.
 
+Two files do not come back. Setup keeps no copy of modmee_garment.exe and
+modmee_online.exe from the versions up to 0.42.4, because some virus
+scanners block older ones, and deletes the copies that older setups left in
+Modmee-backups. It says both. After Undo, F5 of the older version says that
+a file is missing. To go back to an older version, install it from its own
+ZIP.
+
 For a manual editor-only install, copy payload\editor\plugins into the
 folder containing vise_core.dll. On LMB check bin or bin\vise.
-Keep the launcher's own loader and input configuration. Never copy the
-runtime payload by hand. A manual copy has no installer backup or LMB adjustment.
+Delete a modmee_online.exe of an older version in plugins\modmee_core.
+If your virus scanner took modmee_garment.exe away, Modmee runs without
+it, and F5 names the missing file when you need it. Keep the launcher's
+own loader and input configuration. A manual copy has no installer backup
+or LMB adjustment.
 
 This build has passed offline tests. Gameplay across runners remains
 unverified. For a menu failure, report your runner and VISE versions,
@@ -242,8 +313,10 @@ plugins\modmee.log. Mention if either file is missing.
 
 Source
 
-Modmee-source.zip contains the editor, installer, importer, build scripts
-and tests. See REBUILD.md there and REVISION.txt here. License texts
-are under Licenses and payload\runtime\licenses.
-https://github.com/Modmee/modmee-character-editor
+The editor, installer, importer, build scripts and tests of this version
+are on its release page and here:
+https://github.com/Modmee/modmee-character-editor/tree/v0.42.5
+REBUILD.md says how to build them, REVISION.txt names the source this
+package was made from. License texts are under Licenses.
+The editor is built with the SDK of VISE 0.8.0 by letilav0 (MIT):
 https://github.com/letilav0/VISE/tree/v0.8.0

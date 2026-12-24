@@ -160,6 +160,9 @@ constexpr uint32_t JASON_EYE = 0xaa, BASE_EYE = 0xbb;
 const char* renderer_why = ""; uint8_t renderer_seen[4]{};
 struct Source { uint32_t who = 0, item = 0, variant = 0; uint64_t map = 0; bool operator==(const Source&) const = default; };
 struct Material { uintptr_t entry = 0; uint32_t id = 0; };
+struct Shown { enum { open, ours, both, other } is = open; uint32_t frame = 0; bool waited = false; };  // (eye_drawn.py has the real one)
+struct Colour { const char* who; int rgb; uint64_t map; uintptr_t stock, entry; };
+void give_back(uintptr_t) {}
 struct Eye { uintptr_t ped = 0, dh = 1; uint32_t item = 0, tag = 1; Material m[3]{}; };
 std::map<uintptr_t, uintptr_t> on;      // actor -> the texture on its eyes
 constexpr uintptr_t STOCK = 0x500;

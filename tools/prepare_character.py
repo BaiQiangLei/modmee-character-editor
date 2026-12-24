@@ -4,28 +4,7 @@ import json
 from pathlib import Path
 import struct
 
-
-def check(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-def read(path):
-    size = path.stat().st_size
-    check(28 <= size <= 256 << 20, "Expected a GLB up to 256 MiB")
-    data = path.read_bytes()
-    magic, version, length, count, tag = struct.unpack_from("<4sIII4s", data)
-    check((magic, version, length, tag) == (b"glTF", 2, size, b"JSON")
-          and count <= 16 << 20 and count + 28 <= size, "Invalid GLB header")
-    doc = json.loads(data[20:20+count])
-    if count % 4 and data[24+count:28+count] != b"BIN\0":
-        count += -count % 4  # Some exporters pad the description without counting it.
-    length, tag = struct.unpack_from("<I4s", data, 20+count)
-    check(tag == b"BIN\0" and 0 <= size-count-28-length <= 3, "Invalid binary chunk")
-    check(len(doc["buffers"]) == 1 and "uri" not in doc["buffers"][0]
-          and 0 <= length-doc["buffers"][0]["byteLength"] <= 3
-          and all("uri" not in x for x in doc.get("images", [])), "Use embedded resources")
-    return doc, bytearray(data[28+count:28+count+length])
+from material_colours import check, read, write
 
 
 def transform(node):
@@ -149,18 +128,6 @@ def prepare(doc, data):
     doc.pop("animations", None)
     doc["buffers"][0]["byteLength"] = len(data)
     return report
-
-
-def write(dest, doc, data):
-    meta = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
-    meta += b" " * (-len(meta) % 4)
-    size = 28+len(meta)+len(data)
-    check(len(meta) <= 16 << 20 and size <= 256 << 20, "Prepared model too large")
-    with dest.open("xb") as output:
-        output.write(struct.pack("<4sIII4s", b"glTF", 2, size, len(meta), b"JSON"))
-        output.write(meta)
-        output.write(struct.pack("<I4s", len(data), b"BIN\0"))
-        output.write(data)
 
 
 def convert(source, dest):

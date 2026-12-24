@@ -20,6 +20,7 @@ def cut(a, b):
 
 
 code = r"""
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdio>
@@ -75,21 +76,21 @@ bool MoveFileExW(const char* a,const char* b,int){
 }
 void logf(const char*,...){}
 const char* DEFAULT_INI="enabled=0\n";
-struct{bool ini_once=true;}g_cfg;
+struct{bool ini_once=true,settings_beside=false;}g_cfg;  // (settings_beside=1: tests/settings_lane.py)
 """ + ("modmee::FileLane g_disk;\n" if new else "") + cut("std::string trim(std::string s)", "// editor_key=") + r"""
 std::string text;  // what the mod read last
 int reads=0;
-""" + ("bool ini_waits(size_t n, char* line, size_t room);\n" if new else "") + cut("FILE* open_held(", "bool ini_waits(" if new else "void load_cfg(bool force)") + \
+""" + ("bool ini_waits(size_t n, char* line, size_t room);\n" if new else "") + ('#include "settings_beside.inc"\n' if new else "") + cut("FILE* open_held(", "bool ini_waits(" if new else "void load_cfg(bool force)") + \
     cut("void load_cfg(bool force)\n{", "    Config c;\n") + r"""
-    ++reads;text.clear();
+    ++reads;::text.clear();
     char line[8192];
 """ + (r"""
-    size_t waiting=0;
-    while(fgets(line,sizeof line,f)||ini_waits(waiting++,line,sizeof line))text+=line;
+    size_t at=0,waiting=0;
+    while(ini_line(text,at,line,sizeof line)||ini_waits(waiting++,line,sizeof line))::text+=line;
 """ if new else r"""
-    while(fgets(line,sizeof line,f))text+=line;
-""") + r"""
+    while(fgets(line,sizeof line,f))::text+=line;
     fclose(f);
+""") + r"""
 }
 """ + cut("std::map<std::string, std::string> g_ini_wait;", "// ------------------------------------------------------------------------------------------------\n// \"Become someone\"") + r"""
 void tick(double dt=.02){
@@ -161,7 +162,7 @@ int main(int,char** v){
 }
 """
 if new:
-    assert "while (fgets(line, sizeof line, f) || ini_waits(waiting++, line, sizeof line)) {" in plugin, "load_cfg does not read what waits"
+    assert "while (ini_line(text, at, line, sizeof line) || ini_waits(waiting++, line, sizeof line)) {" in plugin, "load_cfg does not read what waits"
     assert "ini_settle();" in cut("void core_shutdown()", 'logf("core unloaded");'), "settings that wait are lost at the end"
 with TemporaryDirectory() as tmp:
     t = Path(tmp)

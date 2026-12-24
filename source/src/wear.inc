@@ -57,6 +57,12 @@ const wd::Piece* wd_find(uint32_t h)
     const auto it = std::lower_bound(idx.begin(), idx.end(), std::make_pair(h, uint16_t(0)));
     return it != idx.end() && it->first == h ? &wd::PIECES[it->second] : nullptr;
 }
+// The game's toenail polishes. Up to 0.42.4 the catalog filed these five as eyebrows (#134, #9).
+bool wd_toe_polish(uint32_t h)
+{
+    return h == 0x87DC3486u || h == 0xC5853363u || h == 0x3FB391E1u || h == 0xFE41A91Eu || h == 0x299E5342u;
+}
+constexpr uint32_t WD_BROWS = 0x7C50AD43u;  // the place "brows"
 // the name of each catalog piece, made once (a piece without a name: its kind and its number in that kind)
 const std::string& wd_label(const wd::Piece& p)
 {
@@ -80,6 +86,7 @@ const std::string& wd_label(const wd::Piece& p)
         const char* v = p.var && p.var < std::size(wd::STR) ? wd::STR[p.var] : "";
         label = n && *n ? n : std::string(wd::CATS[k].name) + " " + std::to_string(ordinal[i]);
         if (v && *v) label += std::string(" - ") + v;
+        if (wd_toe_polish(p.h)) label += " (toenails)";  // four of the five share their name with a fingernail polish
     }
     return label;
 }
@@ -336,6 +343,7 @@ void wd_more_places()
     add(0x9EE0C21Au, 27);  // duffels
     add(0xF8BB65BEu, 28);  // body armour
     add(0xCB9390D3u, 30);  // beltattachments, kept separate from bags
+    if (g_cfg.brow_place) add(WD_BROWS, 35);  // the shops sell no eyebrows: no catalog piece can teach it
     // Additional named tattoo slots, verified by hashing their native names.
     for (uint32_t slot : {
              0xABB2213Bu, 0xFD51EE81u, 0x69057228u, 0x9AB1C4DEu, 0xF3A56B84u,  // arms
@@ -1016,24 +1024,30 @@ bool wd_garment(int k) { return (k >= 0 && k <= 16) || (k >= 26 && k <= 29); }
 // for the other body goes on as it is when this body has no cut of its own; the game's content tag for it is switched on
 // when it is put in an outfit (plugin.cpp ct_allow). 0: refused as before ("No matching fit").
 bool g_wd_wear_any = true;
+// modmee.ini own_cut (default 1): masks, glasses, hats and jewellery follow the same rule. They stand at the height of the
+// head, the neck or the wrist of the body they were made for: the women's cut of the Surgical Mask hangs under Jason's
+// chin, and the face under it stays cut away. 0: as in 0.42.4, the cut that was clicked.
+bool g_wd_own_cut = true;
+bool wd_fitted(int k) { return (k >= 17 && k <= 25) || k == 40; }
 // The same garment can have separate catalogue entries for the two rigs.
 // Only an unambiguous name, colour and category match is interchangeable.
 int wd_garment_arg(int arg, int body)
 {
     if (!wd_arg_ok(arg)) return -1;
-    if (!wd_garment(wd_arg_kind(arg))) return arg;
+    const bool fitted = g_wd_own_cut && wd_fitted(wd_arg_kind(arg));
+    if (!wd_garment(wd_arg_kind(arg)) && (!fitted || wd_arg_extra(arg) || wd_fits(wd::PIECES[arg], body))) return arg;
     if (wd_arg_extra(arg)) {
         const auto& x = g_wd_extra[arg - WD_XARG];
         return (g_wd_wear_any || wd_fits_sex(x.sex, body)) && wd_extra_usable(x.h) ? arg : -1;
     }
     const auto& p = wd::PIECES[arg];
     if (wd_fits(p, body)) return wd_usable(p) ? arg : -1;
-    const int as_is = g_wd_wear_any && wd_usable(p) ? arg : -1;  // wear_any: no cut for this body - the piece itself
+    const int as_is = fitted || (g_wd_wear_any && wd_usable(p)) ? arg : -1;  // wear_any: no cut for this body - the piece itself
     if (!p.name) return as_is;
     static const auto matches = [] {
         std::map<uint64_t, int> index;
         for (const auto& q : wd::PIECES) {
-            if (!wd_garment(q.cat) || !q.name) continue;
+            if ((!wd_garment(q.cat) && !wd_fitted(q.cat)) || !q.name) continue;
             for (int sex : {1, 2}) if (wd_fits(q, sex)) {
                 const auto key = (uint64_t(sex) << 48) | (uint64_t(q.cat) << 32) | (uint64_t(q.name) << 16) | q.var;
                 if (!index.emplace(key, int(&q - wd::PIECES)).second) index[key] = -1;
@@ -1044,6 +1058,31 @@ int wd_garment_arg(int arg, int body)
     const auto key = (uint64_t(body) << 48) | (uint64_t(p.cat) << 32) | (uint64_t(p.name) << 16) | p.var;
     const auto it = matches.find(key);
     return it != matches.end() && it->second >= 0 && wd_usable(wd::PIECES[it->second]) ? it->second : as_is;
+}
+// An accessory's own cut for this body, or the piece itself (own_cut)
+int wd_own_cut(int arg, int body) { return g_wd_own_cut && wd_arg_ok(arg) && wd_fitted(wd_arg_kind(arg)) ? wd_garment_arg(arg, body) : arg; }
+// Has catalogue row i of kind k its place in a list for `sex` (0: everybody's)? Not when this body's own cut is there too.
+bool wd_own_row(int i, int k, int body, int sex)
+{
+    const int own = wd_own_cut(i, body);
+    return own == i || (k != 19 && !wd_fits(wd::PIECES[own], sex));
+}
+// A list of catalogue rows for this body. Its own cut stands for both, and it comes first among the colours of a card:
+// a click on the card takes the first one. The other cut keeps its row while it is worn, and where the own one is not
+// in the list (only the other one has a star, or its number was searched for).
+void wd_own_first(std::vector<uint16_t>& rows, int k, int body, const std::vector<Item>& worn)
+{
+    if (!g_wd_own_cut || !body || !wd_fitted(k)) return;
+    const auto all = rows;
+    std::erase_if(rows, [&](uint16_t i) {
+        const int own = wd_own_cut(i, body);
+        return own != int(i) && std::find(all.begin(), all.end(), own) != all.end() && !wd_item_in(worn, wd::PIECES[i].h);
+    });
+    for (auto a = rows.begin(); a != rows.end();) {
+        const auto b = std::find_if(a, rows.end(), [&](uint16_t i) { return wd::PIECES[i].name != wd::PIECES[*a].name; });
+        std::stable_partition(a, b, [&](uint16_t i) { return wd_fits(wd::PIECES[i], body); });
+        a = b;
+    }
 }
 // Only fill unoccupied, compatible clothing slots. Never replace a new
 // choice, restore a deliberate None or infer fit for unknown body parts.
@@ -1133,6 +1172,29 @@ bool wd_read_line(const char* line, WearSet& w)
             if (!wd_item_in(rows[38],x.h) && rows[38].size()<(base ? 128u : 64u)) rows[38].push_back(x);
         }
         return true;
+    }
+    // Up to 0.42.4 a toenail polish was picked as eyebrows (35), and a character whose own eyebrows were known lost them for
+    // it. It moves to the nails (37), beside the ones picked there. Without another pick of eyebrows the ones worn before
+    // (wearwas 35) come back.
+    if (k == 35 && std::any_of(v.begin(), v.end(), [](Item x) { return wd_toe_polish(x.h); })) {
+        if ((!was && !base) || w.has(37)) {
+            auto& nails = (was ? w.was : base ? w.base : w.kinds)[37];
+            for (const auto& x : v)
+                if (wd_toe_polish(x.h) && nails.size() < (base ? 128u : 64u) && std::none_of(nails.begin(), nails.end(), [](Item i) { return wd_toe_polish(i.h); }))
+                    nails.push_back(x);
+        }
+        std::erase_if(v, [](Item x) { return wd_toe_polish(x.h); });
+        if (v.empty()) return true;
+    }
+    // that pick moved, and nothing was known to give back: eyebrows that have a kind now are not taken for a leftover of it
+    if (k == 35 && was && v.empty() && !w.has(35) && w.has(37) &&
+        std::any_of(w.kinds.at(37).begin(), w.kinds.at(37).end(), [](Item x) { return wd_toe_polish(x.h); })) return true;
+    if (k == 37) {  // the row of the nails comes after the one of the eyebrows
+        auto& rows = was ? w.was : base ? w.base : w.kinds;
+        if (const auto it = rows.find(37); it != rows.end())
+            for (const auto& x : it->second)
+                if (wd_toe_polish(x.h) && v.size() < (base ? 128u : 64u) && std::none_of(v.begin(), v.end(), [](Item i) { return wd_toe_polish(i.h); }))
+                    v.push_back(x);
     }
     if (was)
         w.was[static_cast<int>(k)] = std::move(v);

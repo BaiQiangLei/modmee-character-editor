@@ -97,7 +97,21 @@ struct WatchNote {
     }
 };
 WatchNote g_wn_played, g_wn_copy;
-void wn_say(const char* whose, vise::NativeHandle body, const WatchNote::Say& s)
+// Every watch in the catalogue is cut for a man's arm (43) or for a woman's (42), and only seven names exist in both cuts.
+// F5 offers all of them to both bodies unless its filter is set to "Fits body". How one of the other cut sits on the arm is
+// not known: so the line names the cut.
+const char* wn_cut(uint32_t piece, int body)  // body: 1 a woman's, 2 a man's, 0 not known
+{
+    const wd::Piece* p = wd_piece_of_item(piece);
+    if (!p)
+        return "not in the catalogue";
+    if (!p->sex)
+        return "one cut for everybody";
+    if (!body)
+        return p->sex == 1 ? "a man's cut" : "a woman's cut";
+    return wd_fits_sex(p->sex, body) ? "cut for this body" : p->sex == 1 ? "a MAN'S cut on a woman's body" : "a WOMAN'S cut on a man's body";
+}
+void wn_say(const char* whose, vise::NativeHandle body, int sex, const WatchNote::Say& s)
 {
     static int lines = 0;
     if (lines >= 60) {  // per start of the game
@@ -132,7 +146,7 @@ void wn_say(const char* whose, vise::NativeHandle body, const WatchNote::Say& s)
         if (!with.empty())
             with = "; all that is worn:" + with;
     }
-    logf("watch note (#128): %s %08x (%s) %s; marks %06x, F5 %s%s", whose, s.watch.piece, wd_names({s.watch.piece}).c_str(), how, s.watch.marks,
+    logf("watch note (#128): %s %08x (%s) %s; %s; marks %06x, F5 %s%s", whose, s.watch.piece, wd_names({s.watch.piece}).c_str(), how, wn_cut(s.watch.piece, sex), s.watch.marks,
          g_cc.open ? "open" : "closed", with.c_str());
 }
 void wn_tick()
@@ -151,11 +165,11 @@ void wn_tick()
         const vise::NativeHandle h = say.empty() ? vise::NativeHandle{} : real_player_ped();
         for (const auto& s : say)
             wn_say(g_who_played == PERSCHAR_JASON ? "Jason's watch" : g_who_played == PERSCHAR_LUCIA ? "Lucia's watch" : "the watch of the played one",
-                   h.valid() && exists(h) ? h : vise::NativeHandle{}, s);
+                   h.valid() && exists(h) ? h : vise::NativeHandle{}, wd_main_sex(g_who_played), s);
     }
     // F5's copy: only its memory is read here, everything else about it belongs to the script that made it
     const uintptr_t copy = g_cc.open ? cc_doll_ptr() : 0;
     if (copy && copy != me && WatchNote::read(copy, worn))
         for (const auto& s : g_wn_copy.tick(now, copy, worn))
-            wn_say("the watch of F5's copy", vise::NativeHandle{}, s);
+            wn_say("the watch of F5's copy", vise::NativeHandle{}, wd_clothing_body(), s);
 }

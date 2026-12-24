@@ -1,14 +1,14 @@
-# Modmee 0.42.4 editor guide
+# Modmee 0.42.5 editor guide
 
 **Thank you to [worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) and the WorldSmith contributors.** Their camera and distance targeting, tracking of displaced clothing, multilingual search, numeric entry and step controls, regional shape weighting and checks for module dependencies and exports inspired all six changes. Modmee implements these methods with its own editor, actor checks and packaging tools. No WorldSmith artwork or binaries are included.
 
-Open **F5 → Settings → Credits** to see the credit in the editor. The [full notice](https://github.com/Modmee/modmee-character-editor/blob/v0.42.4/NOTICE-worldsmith.md) is also in `Licenses/NOTICE-worldsmith.md` in the Universal ZIP. Modmee retains the research credits for **KLVS and Z-ROX**. The importers for characters and clothes build on **[VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots** (MIT, `Licenses/NOTICE-vicepeds.md`).
+Open **F5 → Settings → Credits** to see the credit in the editor. The [full notice](https://github.com/Modmee/modmee-character-editor/blob/v0.42.5/NOTICE-worldsmith.md) is also in `Licenses/NOTICE-worldsmith.md` in the Universal ZIP. Modmee retains the research credits for **KLVS and Z-ROX**. The importers for characters and clothes build on **[VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots** (MIT, `Licenses/NOTICE-vicepeds.md`).
 
 **LMB performance warning.** Installing or repairing on supported LMB setups disables the bundled lock, job queue and frame heap optimizations for **every launch from the selected folder** until reverted. Setup may also disable conflicting recomp sync. FPS may drop. This release has no FPS fix or live performance results.
 
 ## Models
 
-Use **F5 → Models** for a playable character or a wearable mesh. **Import local file** and public Sketchfab search work without an account. Review credits, permissions and capacity on the result. A slot is replaced only when you choose **Replace** at 8 of 8. Sketchfab sign-in and direct downloads are experimental. VRoid Hub sign-in is unavailable in this build. See [the Models guide and the character rig checklist](GARMENT-STUDIO.md#browse-models). The original Clothes route still works.
+Use **F5 → Models** for a playable character or a wearable mesh. **Import local file** works without an account. Review credits, permissions and capacity on the result. A slot is replaced only when you choose **Replace** at 8 of 8. The search, sign-in and downloads at Sketchfab are not part of 0.42.5. Search and downloads come back inside the editor with the next version. VRoid Hub sign-in is unavailable in this build. See [the Models guide and the character rig checklist](GARMENT-STUDIO.md#browse-models). The original Clothes route still works.
 
 ## GTAFits
 
@@ -41,7 +41,7 @@ Open **F5 → Clothes → Custom clothing**. See [the garment guide](GARMENT-STU
 
 ## Package checks
 
-The Universal and LMB packagers check the x64 loader, core and character module before packaging and again inside the ZIP. They reject unexpected dependencies, missing exports and swapped or truncated modules. These checks run at build time. Players need no extra tools.
+The Universal and LMB packagers check the x64 loader, core and converter before packaging and again inside the ZIP, and `tools/package_characters.py` does the same for the character module. They reject unexpected dependencies, missing exports and swapped or truncated modules. These checks run at build time. Players need no extra tools.
 
 ## Verification
 

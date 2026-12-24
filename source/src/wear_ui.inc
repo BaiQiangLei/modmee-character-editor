@@ -516,12 +516,11 @@ struct FcVerdict {
     bool ok = false;
 };
 std::vector<FcVerdict> g_fc_verdicts;  // (a handful at most: one per face copied or read this session)
-bool fc_checked(const facecopy::Face& f, std::string* why = nullptr)
+bool fc_checked_on(const facecopy::Face& f, int body, std::string* why = nullptr)  // body: whose it goes on (1 her, 2 him)
 {
     if (!f.on())
         return false;
     // Recheck the destination before consulting the cached donor verdict.
-    const int body = wd_body_sex();
     if (!body || wd_sex_of_model(f.model) != body) {
         if (why) *why = "the head and body rigs do not match";
         return false;
@@ -558,6 +557,7 @@ bool fc_checked(const facecopy::Face& f, std::string* why = nullptr)
         *why = reason;
     return ok;
 }
+bool fc_checked(const facecopy::Face& f, std::string* why = nullptr) { return fc_checked_on(f, wd_body_sex(), why); }  // (on the edited body)
 void fc_checked_forget(uint64_t model)  // a record read anew (Read everyone, a new copy): checked again on next use
 {
     std::erase_if(g_fc_verdicts, [&](const FcVerdict& v) { return v.model == model; });
@@ -901,6 +901,8 @@ void hc_wheel_default(int t, int k)
 bool cr_default_on(const WearSet& w, int k);  // cat_reset.inc (ui2: a category's Default card)
 std::string cr_default_word();
 void cr_default(int k);
+constexpr int CR_GAME = 1000;  // A_WD_DEFAULT's argument for the card "In the game": the kind + this
+bool cr_game_list(int k, std::vector<Item>& out);
 modmee::ink::Browser g_ink_groups;
 struct InkLocation { modmee::ink::Area group; std::string terms; };
 const InkLocation& su_ink_location(uint32_t h,int index);
@@ -980,6 +982,7 @@ bool star(const CcRow&);
 void close();
 }
 bool gs_rows(CcView&,int);
+void gs_aim(CcView&);
 bool gs_models_open();
 void gs_models_page(CcView&);
 bool gs_models_back();
@@ -1096,7 +1099,7 @@ void wd_build(CcView& v, int page)
             return;
         }
         if(page==3) cc_row(v,0,"GTAFits",gf::Open,0,"Browse outfits");
-        if(page==3 && furrvi::files(g_dir).there) cc_row(v,0,furrvi::files(g_dir).studio?"FurrVI Studio":"VicePeds characters",gf::Open,1,furrvi::files(g_dir).studio?"Saved looks and projects":"Import them");
+        if(page==3 && furrvi_seen().there) cc_row(v,0,furrvi_seen().studio?"FurrVI Studio":"VicePeds characters",gf::Open,1,furrvi_seen().studio?"Saved looks and projects":"Import them");
         iu_rows(v,page);
         ai_rows(v,page,kinds);
     }
@@ -1167,9 +1170,11 @@ void wd_build(CcView& v, int page)
         if ((k != 19 && !wd_fits(p, sex)) || !wd_usable(p) || !listed(i) ||
             (!q.shop(i) && (k!=38 || !q.matches(p.h,wd_label_lower(i)+" "+su_ink_location(p.h,i).terms))))
             continue;
-        ++n;
         rows.push_back(i);
     }
+    const int cut_body = wd_clothing_body();
+    wd_own_first(rows, k, cut_body, decided ? w.kinds.at(k) : g_wd_seen);
+    n = rows.size();
     if (static_cast<size_t>(k) < g_wd_extra_kind.size())
         for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)]) {
             const WdExtra& x = g_wd_extra[xi];
@@ -1218,6 +1223,13 @@ void wd_build(CcView& v, int page)
             CcRow& r = v.rows.back();
             r.pic = col == 0 ? 50 : 52, r.gx = col++, r.tag = 2, r.wk = k, r.var = cr_default_word();
         }
+        if (std::vector<Item> game; cr_game_list(k, game)) {  // #100: over a look, what the game itself has on them
+            const bool on = cr_default_on(w, k + CR_GAME);
+            cc_row(v, 6, "In the game", A_WD_DEFAULT, k + CR_GAME, on ? "on now" : "", on);
+            CcRow& r = v.rows.back();
+            r.pic = col == 0 ? 50 : 52, r.gx = col, r.key = game.front().h, r.wk = k, r.var = who + "'s own";
+            col = (col + 1) % SU_GRID_COLS;
+        }
         if (lucia_hair) {
             const bool on = decided ? wd_item_in(w.kinds.at(k), lucia_hair->h) : contains(g_wd_seen, lucia_hair->h);
             cc_row(v, 6, lucia_hair->label, A_WD_PIECE, WD_XARG + static_cast<int>(lucia_hair - g_wd_extra.data()), on ? "on now" : "", on);
@@ -1245,6 +1257,13 @@ void wd_build(CcView& v, int page)
                 row.garment_pick = fit >= 0 && row.key != 0;
             }
         }
+        if (g_wd_own_cut && wd_fitted(k))  // no cut of its own for this body: said before it hangs in the wrong place
+            for (size_t i = first; i < v.rows.size(); ++i) {
+                auto& row = v.rows[i];
+                if (row.act != A_WD_PIECE || wd_arg_extra(row.arg) || wd_fits(wd::PIECES[row.arg], cut_body)) continue;
+                row.sub = wd_own_cut(row.arg, cut_body) != row.arg ? "Matching fit" :
+                          cut_body == 2 ? "Women's cut" : "Men's cut";
+            }
         arrange_cards(v.rows,grid_start,v.card_style);
         g_su_col0 = 0;
     }
@@ -1257,7 +1276,8 @@ void wd_build(CcView& v, int page)
             size_t m = 0;
             for (uint16_t i : wd_kind_list(kinds[c])) {
                 const wd::Piece& p = wd::PIECES[i];
-                if ((kinds[c] == 19 || wd_fits(p, sex)) && wd_usable(p) && q.shop(i) && listed(i))
+                if ((kinds[c] == 19 || wd_fits(p, sex)) && wd_usable(p) && q.shop(i) && listed(i) &&
+                    (favorites || wd_own_row(i, kinds[c], cut_body, sex)))
                     ++m;
             }
             if (static_cast<size_t>(kinds[c]) < g_wd_extra_kind.size())
@@ -1480,6 +1500,13 @@ void wd_press(int act, int arg, int chip)
                 g_cc_note = "No matching fit for this body. Outfit unchanged.";
                 return;
             }
+        }
+        // own_cut: a mask or glasses in this body's cut. A worn piece of the other cut is still the one that is meant.
+        if (const int own = wd_own_cut(arg, wd_clothing_body()); own != arg &&
+            !wd_item_in(w.has(wd_arg_kind(arg)) ? w.kinds.at(wd_arg_kind(arg)) : g_wd_seen, wd_arg_item(arg).h)) {
+            logf("wardrobe: %s %08x is the other body's cut - this body's own %08x goes on (own_cut=1)", wd_arg_label(arg).c_str(),
+                 wd_arg_item(arg).h, wd_arg_item(own).h);
+            arg = own;
         }
         const Item p = wd_arg_item(arg);  // a catalog piece in its base variant, or a person's own piece (wear.inc) in theirs
         const int k = wd_arg_kind(arg);
@@ -2403,6 +2430,7 @@ struct WdFitting {
     bool delayed = false;
     std::vector<uint32_t> keep;
     modmee::wardrobe::LayerRepair repair;
+    bool whole = false;  // `before` is from before a whole outfit, not from before one piece
 
     bool owner() const {
         // A selection only belongs to this preview and load.
@@ -2452,15 +2480,18 @@ void wd_track_pick(int kind, const WearSet& before)
     auto& fit = g_wd_fitting;
     auto live = capture(g_subj.h);
     WdSettled prior;
-    if (fit.owner() && wd_set_same(fit.selected,before) && fit.missing(live))
+    bool whole = kind < 0;
+    if (fit.owner() && wd_set_same(fit.selected,before) && fit.missing(live)) {
         prior = std::move(fit.before); // another click overtook the first request
-    else if (g_wd_copy_settled.who == g_cc_who && wd_set_same(g_wd_copy_settled.set,before) &&
+        whole |= fit.whole;
+    } else if (g_wd_copy_settled.who == g_cc_who && wd_set_same(g_wd_copy_settled.set,before) &&
              !g_wd_copy_settled.items.empty())
         prior = g_wd_copy_settled;
     else
         prior = {g_cc_who, std::move(live), before, g_now};
     const auto previous=g_wd_outer.selected(prior.set)?g_wd_outer:fit.previousOuter;
     fit = {g_subj.ptr,g_cc_who,g_load_over_gen,g_wd_gen,std::move(prior),g_wear};
+    fit.whole = whole;
     if(previous.selected(fit.before.set))fit.previousOuter=previous;
     if(kind==38)for(auto x:g_wear.kinds.at(38)){
         if(before.has(38) && wd_item_in(before.kinds.at(38),x.h))continue;
@@ -2537,6 +2568,8 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
     }
     if (absent) {
         g_wd_copy_settled = std::move(f.before);
+        // A look chosen again before this click goes on counting. The click on a whole outfit was the choice itself.
+        const bool outfit = !f.whole && pick_stays(g_outfit_pick), style = !f.whole && pick_stays(g_style_pick);
         g_wear = g_wd_copy_settled.set;
         if(f.previousOuter.selected(g_wear)){
             g_wd_outer=f.previousOuter;
@@ -2544,6 +2577,8 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
             g_wd_outer.until=g_now+5.;
         }
         g_wd_cancel_gen = ++g_wd_gen;
+        if (outfit) g_outfit_pick.revision = g_wd_gen;
+        if (style) g_style_pick.revision = g_wd_gen;
         g_wd_delivery.reset();
         g_wd_copy_next = 0;
         g_cc_note = wd_kind_of(absent)==38 ?
@@ -2847,7 +2882,7 @@ void wd_hair_fit_press(int chip)
         restoring = true;
     }
     on = next;
-    ++g_wd_gen;
+    wd_revision_on();
     g_wd_changed_in_subj = true;
     if (restoring)
         g_wd_cancel_gen = g_wd_gen;

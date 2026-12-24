@@ -93,6 +93,7 @@ void logf(const char*,...){}
 constexpr int MOVEFILE_REPLACE_EXISTING=1, MOVEFILE_WRITE_THROUGH=8, ERROR_FILE_NOT_FOUND=2;
 enum Fault { OK, OPEN, WRITE, CLOSE, REPLACE, REMOVE } fault=OK;
 std::filesystem::path npc_file(uint64_t){return "npc.txt";}
+void tk_lap(const char*){}
 FILE* _wfopen(const char* p,const wchar_t* mode){
     if(*mode==L'r') return fopen(p,"rb");
     return fault==OPEN ? nullptr : fopen(p,"wb");
@@ -115,7 +116,7 @@ constexpr int WD_N=43;
 #define ferror(f) (fault==WRITE || std::ferror(f))
 #define fclose(f) checked_close(f)
 bool g_npc_loaded=true, g_su_reselect=false, g_npc_browse=false;
-struct { bool ui3=false, rows_once=true, panel_dirty=true; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
+struct { bool ui3=false, rows_once=true, panel_dirty=true, panel_handover=true; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
 void npc_load_all(){assert(false);}
 std::vector<std::pair<std::string,std::string>> g_people;
 std::vector<uint64_t> cc_people_hashes(){return {};}
@@ -200,6 +201,7 @@ namespace gf { bool browsing=false; void close(){browsing=false;} }
 struct { int st=0; } g_ccm;
 void cc_meas_end(const char*) { assert(false); } // NPC editing cannot run a lead slider scan.
 namespace finder_ui {struct Dialog{} box;int quietRow=-1;}
+namespace copy_warm { void opened() {} }  // the line about an opening in the log: copy_warm.py
 ''' + extract('void cc_toggle()', 'void cc_reset_all()') + r'''
 void save(int session){
     struct {int type,a;} e{28,session};
@@ -308,7 +310,7 @@ void switches(){
 ''' + extract('enum CcAct {','struct CcState {') + r'''
 using ULONGLONG=uint64_t;
 struct Grab {uint32_t ver=0;};
-struct {std::mutex mx; std::vector<CcEv> ev; CcView view; Grab grab;} g_ccui;
+struct {std::mutex mx, vx; bool owed=false; std::vector<CcEv> ev; CcView view; Grab grab;} g_ccui;
 struct {Grab p; bool dirty;} g_cgw;
 ''' + extract('struct CcWin {', 'std::vector<std::string> cc_chips(') + r'''
 bool cc_face_wait(){return false;}

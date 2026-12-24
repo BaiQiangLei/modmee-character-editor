@@ -12,6 +12,7 @@ std::filesystem::path cc_char_file_of(unsigned who){return who==10?"L.txt":"J.tx
 FILE* _wfopen(const char* name,const wchar_t*){return fopen(name,"rb");}
 bool cc_saving_of(uint32_t){return false;}  // (tests/save_beside.py has the file written beside the game)
 void cc_save_settle(const std::filesystem::path* =nullptr){}
+struct {bool shape=true, saves_beside=false;} g_cfg;
 #include "profile_mirror.inc"
 namespace vise {struct NativeHandle {uint64_t lo,hi;bool valid()const{return lo!=0;}};}
 using Handle=vise::NativeHandle;
@@ -23,7 +24,6 @@ int g_gt_pend=-1;
 uint64_t g_lucia_model=101,CC_DOLL_JASON=200;
 uintptr_t g_doll_leaving=0,g_tw_ptr=0;
 std::unordered_set<uintptr_t> g_editor_peds;
-struct {bool shape=true;} g_cfg;
 struct {bool on=false;} g_pe;
 struct {bool open=false;} g_cc;
 struct RawPool {uintptr_t storage=1,slots=uintptr_t(state);unsigned capacity=3,stride=1,mask=1;};

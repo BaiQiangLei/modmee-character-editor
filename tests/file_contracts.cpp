@@ -28,6 +28,7 @@ std::filesystem::path cc_char_file_of(uint32_t who) {
 }
 bool cc_saving_of(uint32_t) { return false; }  // (tests/save_beside.py has the file written beside the game)
 void cc_save_settle(const std::filesystem::path* = nullptr) {}
+struct { bool saves_beside = false; } g_cfg;  // (tests/closing_files.py)
 #include "profile_mirror.inc"
 #include "core/settle.hpp"
 void settled_controls(){

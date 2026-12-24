@@ -4,7 +4,7 @@ namespace finder_ui {
 using namespace ::finder;
 int stride=1;
 struct Dialog {
-    bool active=false,numeric=false;
+    bool active=false,numeric=false,late=false;  // late: the saved characters are still being read
     int page=0,selected=0,slot=0;
     uint32_t load=0,lead=0;
     uint64_t view=0,lo=0,hi=0;
@@ -123,6 +123,10 @@ std::vector<Destination> destinations(const CcView& now){
 }
 void draw(CcView& v){
     if(!box.active)return;
+    if(box.late){  // (pages_beside: the saved characters were still being read when the search was opened)
+        cc_slots_page();
+        if(!page_reading(g_cc_slots_look,g_cc_who)){box.late=false;box.index=destinations(v);box.refresh();}
+    }
     v.rows.clear();v.kinds.clear();v.kind_changed.clear();v.kind_count.clear();v.worn.clear();
     v.kind=-1;v.enter.clear();v.desc.clear();v.hidden.clear();
     v.can_save=v.can_reset=v.can_cmp=v.can_surprise=v.can_undo=v.can_redo=false;
@@ -150,7 +154,7 @@ void draw(CcView& v){
 void jump(const CcView& now){
     if(box.hits.empty())return;
     auto d=box.index[box.hits[box.selected]];
-    if(d.action==A_SLOT)cc_slots_scan();
+    if(d.action==A_SLOT)cc_slots_page();
     auto current=destinations(now);
     if(std::find(current.begin(),current.end(),d)==current.end()){
         box.error="Destination changed. Choose again.";
@@ -215,7 +219,7 @@ bool route(const CcView& now,const std::vector<CcEv>& events,bool front,Keys key
         box.language=g_ui_language.code;
         if(find){
             if(g_people.empty())people_load();
-            if(!g_pe.on&&!g_npc_browse)cc_slots_scan();
+            if(!g_pe.on&&!g_npc_browse){cc_slots_page();box.late=page_reading(g_cc_slots_look,g_cc_who);}
             box.index=destinations(now);box.refresh();
         }else{
             box.row=*row;box.range=limit;box.slot=g_cc.sel;

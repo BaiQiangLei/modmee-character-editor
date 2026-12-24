@@ -45,6 +45,10 @@ struct Choice {
     uint64_t model=4;
     bool native=false;
     bool valid(const Row& row) const {return contains(row,donor.h);}
+    facecopy::Face face;  // (their copied head: tests/other_head.py)
+    Row headed(const Row& row,bool) const {return row;}
+    Row beneath(const Row& row) const {return row;}
+    bool head_on(const Row&) const {return false;}
 """ + reads + r"""
 } choice;
 """ + code[fake.end():]

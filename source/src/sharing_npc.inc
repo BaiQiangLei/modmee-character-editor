@@ -215,7 +215,7 @@ std::string apply(const Draft& draft)
         else ++it;
     }
     std::erase_if(s.wear.tattoo_off,unavailable);
-    ++g_wd_gen;
+    wd_revision_on();
     s.changed();
     return "Partial NPC preview: "+draft.name+". "+std::to_string(missing)+
         " missing items/controls. Height, colours and hidden details unverified. World unchanged.";

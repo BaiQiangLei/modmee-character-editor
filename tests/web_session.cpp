@@ -268,6 +268,8 @@ int wmain(int argc, wchar_t** argv)
     check(!web::navigationAllowed(L"http://127.0.0.1:9/x", L"https://sketchfab.com"), "window: loopback refused in the real build");
     check(web::navigationAllowed(L"http://127.0.0.1:5555/login", L"http://127.0.0.1:5555"), "window: the test site allowed in tests");
     check(!web::navigationAllowed(L"http://127.0.0.1:5556/login", L"http://127.0.0.1:5555"), "window: another local port refused");
+    check(web::windowTitle(L"https://accounts.google.com/o/x", L"https://sketchfab.com") == L"accounts.google.com - this is not Sketchfab's own page - Modmee", "title: a sign-in service by its address");
+    check(web::windowTitle(L"https://sketchfab.com.example.org/login", L"https://sketchfab.com") == L"sketchfab.com.example.org - this is not Sketchfab's own page - Modmee", "title: a look-alike is not Sketchfab");
     check(web::jsonQuote("a\"b\\c\n\x01") == "\"a\\\"b\\\\c\\n\\u0001\"", "json quoting");
 
     // ---- the real WebView2 window, hidden, against the local site ----

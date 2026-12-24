@@ -88,6 +88,9 @@ reader = "return true;\n"
 if new:
     line = next(l for l in plugin.splitlines() if 'k == "lookup_front"' in l).strip().removeprefix("else ")
     reader = part(plugin, "    char line[8192];\n", '        if (k == "enabled")') + "        " + line + "\n    }\n    fclose(f);\n    return c.lookup_front;\n"
+# (0.42.5: the settings are read from the file's text; before that from the file itself)
+beside = src / "settings_beside.inc"
+ini_line = part(beside.read_text(), "bool ini_line(", "\n}\n", True) if beside.exists() else ""
 pool = part(live, "// ---- engine: one pool file of ours", "}  // namespace pool\n", True)
 probe = part(live, "// What stands where a layout check stopped", "// Streaming and full-resolution")
 
@@ -232,6 +235,7 @@ std::string narrow(const std::filesystem::path& p) { return p.string(); }
 }
 """ + part(plugin, "std::string trim(std::string s)", "\n}\n", True) + part(plugin, "#define MM_NAME", "\n", True) + part(plugin, "const char* DEFAULT_INI =", ";\n", True) + r"""
 bool ini_waits(size_t, char*, size_t) { return false; }  // (0.42.3: settings chosen in the menu that are not in the file yet)
+""" + ini_line + r"""
 std::filesystem::path INI;  // the editor's settings: in the plugins folder, two above the character's own
 void settings(const char* text)  // (none: no such file)
 {
@@ -245,6 +249,9 @@ bool editor_reads()
     const SteadyKey STEADY_KEYS[] = {{"-", &C::lookup_front}};
     FILE* f = fopen(INI.c_str(), "rb");
     if (!f) return true;
+    std::string text;
+    for (int c; (c = fgetc(f)) != EOF;) text += char(c);
+    rewind(f);
 """ + reader + r"""}
 namespace figure {
 std::filesystem::path path32; unsigned index32 = 0;

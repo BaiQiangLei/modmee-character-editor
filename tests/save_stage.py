@@ -51,6 +51,7 @@ void fc_cancel(const char*) {}
 std::string cc_look_name() { return "cs_mandy"; }
 std::string cc_head_name() { return ""; }
 namespace body_preset { void write(FILE*) {} }
+void street_write(FILE*) {}  // tests/street_look.py
 uint64_t g_full_model = 0;
 void cpy_write(FILE*) {}
 std::string g_walk_pick = "walkstyle 0";

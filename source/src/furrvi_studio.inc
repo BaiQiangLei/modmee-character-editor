@@ -72,12 +72,16 @@ void filter()
     }
     ++revision;
 }
+void save_places()
+{
+    st.places = studioPlaces();
+    st.place = size_t(std::find(st.places.begin(), st.places.end(), "Documents") - st.places.begin()) % std::max<size_t>(1, st.places.size());
+}
 // What Modmee can save as a file: the edited character's garments first.
 void owned()
 {
     st.own.clear();
-    st.places = studioPlaces();
-    st.place = size_t(std::find(st.places.begin(), st.places.end(), "Documents") - st.places.begin()) % std::max<size_t>(1, st.places.size());
+    save_places();
     const int first = lead() == 1 ? 1 : 2;
     for (const int sex : {first, 3 - first})
         for (const auto& e : mgs::lib::list(g_dir, sex))
@@ -92,6 +96,7 @@ void read()
     st.opened = true;
     ui.detail.clear();
     const auto& from = furrvi::files(g_dir, true);
+    g_furrvi_at = -1e9;  // (the rows are to say the same)
     for (const auto& p : mgs::studio::list(from.workshop, false)) st.found.push_back({p, false, {}});
     for (const auto& p : mgs::studio::list(from.characters, true)) st.found.push_back({p, false, {}});
     st.work = again ? work : !from.saved && !st.found.empty();
@@ -321,11 +326,11 @@ void keep()
 // ---- the Workshop's projects and VicePeds characters
 void sections(CcView& v)
 {
-    if (furrvi::files(g_dir).studio) cc_row(v, 7, "Show\x1f" "Saved looks|Projects|Export", Filter, 1, st.out ? "001" : st.work ? "010" : "100");
+    if (furrvi_seen().studio) cc_row(v, 7, "Show\x1f" "Saved looks|Projects|Export", Filter, 1, st.out ? "001" : st.work ? "010" : "100");
 }
 void projects(CcView& v)
 {
-    const auto& from = furrvi::files(g_dir);
+    const auto& from = furrvi_seen();
     v.fitsList = 52000 + st.workPage;
     v.keys = "Choose what to import   Enter select";
     cc_row(v, 2, from.studio ? "FurrVI Studio   /   Projects" : "VicePeds   /   Characters");
@@ -378,7 +383,8 @@ void exports(CcView& v)
         cc_row(v, 4, "Saving " + name + "... " + std::to_string(percent) + " %");
         cc_row(v, 0, "Stop", Paste, 3);
     }
-    if (st.places.empty()) cc_row(v, 4, "Windows does not say where your Documents folder is, so there is no place to save to.");
+    if (st.places.empty()) save_places();  // (0.42.5: Windows is asked beside the game, the answer can come after the page)
+    if (st.places.empty()) cc_row(v, 4, studioLooking() ? "Looking for your Documents folder..." : "Windows does not say where your Documents folder is, so there is no place to save to.");
     else {
         std::string names, flags;
         for (size_t i = 0; i < st.places.size(); ++i) names += (i ? "|" : "") + st.places[i], flags += i == st.place ? '1' : '0';
@@ -503,7 +509,7 @@ void press(const CcRow& r, int chip)
     switch (r.act) {
     case Filter:
         if (r.arg == 1) {
-            const int part = !furrvi::files(g_dir).studio ? 1 : chip >= 0 && chip < 3 ? chip : (st.out ? 0 : st.work ? 2 : 1);
+            const int part = !furrvi_seen().studio ? 1 : chip >= 0 && chip < 3 ? chip : (st.out ? 0 : st.work ? 2 : 1);
             st.work = part == 1;
             st.out = part == 2;
             st.workPage = 0;

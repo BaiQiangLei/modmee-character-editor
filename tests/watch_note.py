@@ -99,6 +99,14 @@ bool same_h(vise::NativeHandle a,vise::NativeHandle b){return a.v==b.v;}
 bool coll_valid(uint32_t c){return c!=0;}
 std::vector<Item> capture(vise::NativeHandle h){++asked;return h.v==7 && played?played->items:std::vector<Item>{};}
 uintptr_t cc_doll_ptr(){return copy_there?copy.at():0;}
+// The catalogue: the Orca is a man's watch, the digital one a woman's, the band is for everybody. Who has which body.
+namespace wd{struct Piece{uint32_t h;uint8_t sex;};}
+const wd::Piece PIECES[]={{ORCA,1},{DIGITAL,2},{BAND,0}};
+const wd::Piece* wd_piece_of_item(uint32_t h){for(auto& p:PIECES)if(p.h==h)return &p;return nullptr;}
+bool wd_fits_sex(uint8_t piece_sex,int sex){return !piece_sex||!sex||piece_sex+sex==3;}
+int bodies[2]={2,1};  // Jason's, Lucia's
+int wd_main_sex(uint32_t who){return who==PERSCHAR_JASON?bodies[0]:who==PERSCHAR_LUCIA?bodies[1]:0;}
+int wd_clothing_body(){return bodies[0];}
 std::string wd_names(const std::vector<uint32_t>& v){return v.size()==1 && v[0]==ORCA?"Crowex Octane 'Orca' - Steel & Black":"another watch";}
 std::vector<std::string> lines;
 void logf(const char* f,...){static char b[4096];va_list a;va_start(a,f);vsnprintf(b,sizeof b,f,a);va_end(a);lines.push_back(b);}
@@ -177,6 +185,25 @@ int main(){
     expect("... and only the one that goes is off",lines.size()==4 && says("the watch of the played one 0aad7ffb") && says("is off again"));
     g_now=0;jason.off(DIGITAL);run(1);
     expect("a clock that starts again does not stop it",lines.size()==5);
+
+    // the cut: every watch is made for a man's arm or for a woman's; how one of the other cut looks is not known
+    g_who_played=PERSCHAR_JASON;g_now=2000;lines.clear();
+    jason.put(ORCA,WATCH,3);run(1);
+    expect("a man's watch on Jason",lines.size()==1 && says("Jason's watch 4fe62ba4") && says("; cut for this body; marks"));
+    jason.off(ORCA);run(1);jason.put(DIGITAL,WATCH,3);run(1);
+    expect("a woman's watch on Jason: said",lines.size()==3 && says("Jason's watch 8459f6c8") && says("; a WOMAN'S cut on a man's body; marks"));
+    jason.off(DIGITAL);run(1);bodies[0]=1;jason.put(ORCA,WATCH,3);run(1);
+    expect("Jason in a woman's look with a man's watch: said",lines.size()==5 && says("; a MAN'S cut on a woman's body; marks"));
+    jason.off(ORCA);run(1);bodies[0]=0;jason.put(DIGITAL,WATCH,3);run(1);
+    expect("a body that is not known: only the cut",lines.size()==7 && says("; a woman's cut; marks"));
+    jason.off(DIGITAL);run(1);bodies[0]=2;jason.put(BAND,LEFT,3);run(1);
+    expect("one cut for everybody",lines.size()==9 && says("; one cut for everybody; marks"));
+    jason.off(BAND);run(1);jason.put(0x22222222,WATCH,3);run(1);
+    expect("a watch the catalogue does not have",lines.size()==11 && says("; not in the catalogue; marks"));
+    jason.off(0x22222222);run(1);
+    copy.off(ORCA);copy.put(DIGITAL,WATCH,3);copy_there=g_cc.open=true;run(1);
+    expect("F5's copy as well",says("the watch of F5's copy 8459f6c8") && says("; a WOMAN'S cut on a man's body; marks"));
+    copy_there=false;run(1);g_cc.open=false;run(1);
 
     for(int i=0;i<200;++i){jason.put(ORCA,WATCH,3);run(.5);jason.off(ORCA);run(.5);}
     size_t closing=0;for(auto& l:lines)closing+=l.find("no more of these lines")!=std::string::npos;

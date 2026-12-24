@@ -58,7 +58,7 @@ std::vector<Item> coll_items(uint32_t c,bool* complete=nullptr){
     return {{current,1}};
 }
 void coll_release(uint32_t c){assert(c==1 && held);held=false;++releases;}
-struct {bool favorite_rows=true, one_budget=true;} g_cfg;
+struct {bool favorite_rows=true, one_budget=true, brow_place=true;} g_cfg;
 double tick_spent(){return 0;}  // (tests/long_ticks.py has the shared budget)
 double tick_room(double want,double,bool){return want;}
 int appear_sub(uint32_t){return -1;}
@@ -219,7 +219,7 @@ int main(int argc,char** argv){
     for(int i=0;i<400;++i)step();
     assert(releases==expected && count==g_wd_extra.size());
     if(partial)return 0;
-    assert(count==24109);
+    assert(count==24109+23);  // 23: people's own eyebrows, known by their place since 0.42.5 (brow_place)
     const auto before=g_wd_slot;
     const auto h=wd::PIECES[0].h;
     for(int test:{RefreshGroup,RefreshField,RefreshZero,RefreshIndex,Move,RefreshGood}){

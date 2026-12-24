@@ -33,6 +33,9 @@ struct Entry {
     // the second kit, which shows the garment's own picture (the first one is worn where the game does not take it)
     std::string picture_kit, picture_manifest_sha256;
     bool has_picture() const { return !picture_kit.empty(); }
+    // 0.42.5, filled when listed: what putting it on needs, so that no file is read at the press
+    std::vector<uint32_t> colours;                       // of its regions
+    bool kit_there = false, picture_kit_there = false;   // the kits hold their list of files
 };
 inline std::string entry_text(const Entry& e)
 {
@@ -121,7 +124,8 @@ inline Entry check(const fs::path& dir)
         const auto fit = read_file(dir / "fit.mgf", 64 << 20, "fitted garment");
         if (sha256_hex(fit) != r.fit_sha256)
             fail("its fitted garment changed");
-        (void)mgf_read(fit);
+        for (const auto& c : mgf_read(fit).colours)
+            r.colours.push_back(uint32_t(c[0]) << 16 | uint32_t(c[1]) << 8 | c[2]);
         const auto planText=read_text(dir / "plan.txt", 1 << 16);
         if (!r.credit.empty() || planText.find("\ncredit ")!=std::string::npos) {
             if(sha256_hex(planText)!=r.plan_sha256 || parse_plan(planText).credit!=r.credit ||
@@ -139,6 +143,9 @@ inline Entry check(const fs::path& dir)
             if (!r.has_kit() || !fs::is_regular_file(m, ec) || sha256_hex(read_text(m, 1 << 20)) != r.picture_manifest_sha256)
                 r.picture_kit.clear(), r.picture_manifest_sha256.clear();
         }
+        std::error_code ec;
+        r.kit_there = r.has_kit() && fs::is_regular_file(dir / ("additem-" + r.kit_name) / "additem.txt", ec);
+        r.picture_kit_there = r.has_picture() && fs::is_regular_file(dir / ("additem-" + r.picture_kit) / "additem.txt", ec);
         r.ok = true;
         return r;
     } catch (const Error& x) {

@@ -1,0 +1,55 @@
+Modmee character tools 0.42.5
+Windows x64   |   for Modmee Character Editor 0.42.5   |   GPL-3.0
+
+What this is for
+
+These tools import a whole character from a GLB, glTF or VRM file, so that
+you can play it. "Import as character" in F5 > Models uses them. It needs
+the optional Python setup and this second download, everything else in F5
+works without it. If you do not import whole characters, you do not need
+this download. Characters that you already imported keep working too.
+
+What you need
+
+* Modmee 0.42.5, installed with its own setup.
+* 64-bit Python 3.12 with NumPy, SciPy and Pillow.
+* Six decoded files of your own game, version 1.0.2.1. They are listed in
+  tools\characters\README.md. No game files come with Modmee.
+
+Set up
+
+1. Unpack this whole ZIP into a new folder of its own, for example
+   D:\ModmeeCharacterTools. Copy nothing of it into the game or the VISE
+   folder: the tools take the character.bin of their own folder.
+2. Install the Python packages:
+   py -3.12 -m pip install "numpy>=2" "scipy>=1.13" "Pillow>=12"
+3. For F5, set these three user environment variables to full paths. Then
+   start the launcher again.
+   MODMEE_MODEL_PYTHON    the python.exe with these packages
+   MODMEE_CHARACTER_PACK  tools\characters\pack.py in this folder
+   MODMEE_FR1_RIG         the folder with the six decoded files
+4. Or run the tools by hand. This looks at a model and changes nothing:
+   py -3.12 -IB tools\characters\pack.py hero.glb --rig D:\Models\FR1 --check
+
+tools\characters\README.md has all commands. Imports are experimental. Back
+up your saves and your VISE folder before the first one.
+
+Why this is a download of its own
+
+Microsoft Defender can delete character.bin, the module that runs an
+imported character in the game. It did so on 1 of 24 fresh Windows machines,
+where we handed the file over alone, and called it
+Trojan:Win32/Wacatac.B!ml
+We do not know why. So the main download does not have the file. Its source
+is at the address below, in source/src/plugin.cpp.
+
+If your scanner names it, leave the scanner on and do not force the file.
+You cannot import whole characters then. The import puts a copy of the file
+into plugins for each character, modmee_character_N.asi. If a scanner takes
+that copy, this character does not load. Please write us the path and the
+name that the scanner shows:
+https://github.com/Modmee/modmee-character-editor/issues/116
+
+SHA256SUMS.txt lists the checksum of every file in this ZIP. License texts
+are under Licenses. The source of this version:
+https://github.com/Modmee/modmee-character-editor/tree/v0.42.5

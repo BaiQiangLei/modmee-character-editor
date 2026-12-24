@@ -89,7 +89,11 @@
 #include "core/material.hpp"
 #include "core/mesh.hpp"
 #include "core/worker.hpp"
+#include "core/asker.hpp"
+#include "core/last_answer.hpp"
+#include "core/copy_warm.hpp"
 #include "core/file_lane.hpp"
+#include "core/log_limit.hpp"
 #include "core/rows_pace.hpp"
 #include "core/ease.hpp"
 #include "core/last_picture.hpp"
@@ -112,6 +116,7 @@
 // Garment Studio (garment_studio.inc): here, outside the file's namespace below - its standard headers (<numeric>,
 // <random>, <optional>, <set>) must not be opened inside it.
 #include "garment_studio/gs_ui.hpp"
+#include "garment_studio/gs_aim.hpp"
 #include "garment_studio/gs_wear.hpp"  // (here, outside the anonymous namespace garment_studio.inc is read in)
 #include "garment_studio/gs_picnote.hpp"
 #include "core/garment_name.hpp"  // (garment_picture.inc)
@@ -121,7 +126,7 @@
 #include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.42.4"
+#define CORE_VERSION "0.42.5"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -219,6 +224,7 @@ constexpr uint32_t SRC_NOISE_LAYER = 0xBDEE046E;  // draws as coloured noise out
 vise::Host g_host(nullptr);
 std::filesystem::path g_dir;
 FILE* g_log = nullptr;
+modmee::LogLimit& g_log_limit = *new modmee::LogLimit;  // log_keep() below
 double g_now = 0.0;
 // game4 12-11 (owner: light flicker; pictures no tick falls on went from ~2 % to 9-22 % from the g4k load): what a tick
 // costs, part by part, and how long it waits for the dress gate's lock. Laps: each tk_lap(name) gets the time since the
@@ -253,6 +259,7 @@ struct TkProf {
     TkPart part[96] = {};
     int n = 0;
     uint32_t ticks = 0, long_ticks = 0, long_gaps = 0, over16=0, over33=0;
+    double last_ms = 0;  // the last whole tick (copy_warm.inc)
     double tick_sum = 0, tick_max = 0, gap_sum = 0, gap_max = 0, wait_max = 0, wait_sum = 0, since = -1;
 } g_tkp;
 // The ticks over 8 ms and the parts of the longest one (0.42.3). The averages above begin anew when F5 opens or closes, so
@@ -339,6 +346,7 @@ void tk_end()
         return;
     tk_lap("rest of the tick");
     const double ms = tk_ms(tk_qpc() - g_tkp.t_start);
+    g_tkp.last_ms = ms;
     g_tkp.tick_sum += ms, g_tkp.tick_max = std::max(g_tkp.tick_max, ms);
     g_tkp.long_ticks += ms > 8.0;
     g_tkp.over16 += ms > (1000./60.);
@@ -413,6 +421,12 @@ struct WriteCount {
 // threads. Both end in core_shutdown, never while the DLL goes (that would wait for them under Windows' loader lock).
 modmee::FileLane& g_disk = *new modmee::FileLane;
 modmee::FileLane& g_prep = *new modmee::FileLane([] { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); });
+// 0.42.5 (core/asker.hpp): the player's own folders and drives, which may take seconds to answer or never do. Never a
+// message box of Windows for a drive without a disk in it.
+modmee::Asker& g_folders = *new modmee::Asker([] {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, nullptr);
+});
 
 void logf(const char* fmt, ...)
 {
@@ -421,12 +435,24 @@ void logf(const char* fmt, ...)
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    std::lock_guard hold(g_log_limit.mx);
     if (g_log) {
-        SYSTEMTIME st;
-        GetLocalTime(&st);
-        fprintf(g_log, "%02d:%02d:%02d.%03d [%8.2f] %s\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, g_now, buf);
+        g_log_limit.wrote(fprintf(g_log, "%02d:%02d:%02d.%03d [%8.2f] %s\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, g_now, buf));
         fflush(g_log);
     }
+}
+
+// modmee.log stays under log_limit MB (core/log_limit.hpp). Asked once per tick; the work itself is done beside the game.
+void log_keep()
+{
+    if (!g_log_limit.take()) return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    char stamp[48];
+    snprintf(stamp, sizeof stamp, "%02d:%02d:%02d.%03d [%8.2f] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, g_now);
+    if (!g_disk.give([at = std::string(stamp)] { g_log_limit.shorten(at); })) g_log_limit.later();
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -536,7 +562,8 @@ bool lock_enter_replaced(const uint8_t* now, const Site& s, uintptr_t base)
 // GUESS (#127; modmee.ini lock_leave_front, off = as 0.42.0: Modmee stops before the editor): another mod puts a function of
 // its own in front of the game's lock-leave before the game starts: a jump over the first six bytes (e9 and the distance, then one
 // cc), the rest as it was. That function has work of its own only for the lock of the game's scripts and always runs the game's
-// lock-leave afterwards, so the outfit pool's lock can go through it. The two mods were never seen running together.
+// lock-leave afterwards, so the outfit pool's lock can go through it. One player has both running that way (12-24); we have not
+// seen it ourselves.
 bool g_leave_front = false;  // load_cfg
 bool g_leave_found = false;  // the last refusal was this form: pool_hint names the setting
 bool lock_leave_fronted(const uint8_t* now, const Site& s, uintptr_t base)
@@ -593,7 +620,7 @@ const char* pool_hint()
 {
     if (g_leave_found)
         return "Another mod has put its own function in front of this one, so Modmee does not start. lock_leave_front=1 in modmee.ini lets it "
-               "start next to that mod after the next start of the game (new, not tried in the game yet). Else only one of the two can run.";
+               "start next to that mod after the next start of the game (one player has both running this way). Else only one of the two can run.";
     if (strstr(pool_note(), "mismatch"))
         return "The runner or another mod has changed this part of the game in a way Modmee does not know. Update the runner, VISE and Modmee, "
                "then start once without other mods: that shows which one it is.";
@@ -2096,7 +2123,8 @@ struct Config {
     // step could get the mod's; #125: Jason was not dressed by the game any more after a start like that)
     bool start_dress = true;
     // GUESS (0.42.1, lock_leave_fronted above, #127): Modmee also starts when another mod has put its own function in front of
-    // the game's lock-leave. Off, because the two have never been seen together: 0 = as 0.42.0, no key opens the editor then
+    // the game's lock-leave. Off, because only one player has run the two together so far (12-24): 0 = as 0.42.0, no key opens
+    // the editor then
     bool lock_leave_front = false;
     // GUESS (0.41.2, garment_studio.inc put_on_its_way, garment_studio/gs_wear.hpp Hold): a Wear done when F5 closes
     // waits (at most 10 s) while Modmee's own put-ons for the close are on their way - the changed set, the look, the
@@ -2156,6 +2184,10 @@ struct Config {
     // moment, is asked for again until it is on. GUESS: that the second try then works is in players' logs, how the eyes look
     // meanwhile is not tried. 0 = as 0.42.3 (one try per change; it stays off until F5 is opened and closed)
     bool eye_again = true;
+    // GUESS (0.42.5, #135, iris_drawn.inc): the game notes with which material it draws somebody's eyes. eye_follow=1: when that
+    // is the model's own one and not the actor's copy, the colour goes there too, and comes off there with it. Never seen in the
+    // game, so it is off (0 = as 0.42.4, only the actor's copy). eye_facts=1 writes down for each colour what the eyes are drawn with.
+    bool eye_follow = false, eye_facts = false;
     // GUESS (#104, iris_live.inc lookup_ok): other code in front of the game's locked texture lookup no longer refuses the
     // eye colours; that code is not called, the game's own find is asked under its lock. 0 = as 0.41.2 (no eye colours)
     bool iris_own_lookup = true;
@@ -2192,6 +2224,31 @@ struct Config {
     // whether the camera's places may be written while it loads. Almost every player has a saved character.
     bool early_hooks = false;
     bool studio_worker = true, import_steps = true, eye_worker = true, panel_dirty = true, smooth_motion = true, one_budget = true;
+    // 0.42.5, repairs of old faults: one key per repair, 0 = as 0.42.4. What each does: MEND_KEYS below
+    bool brow_place = true;
+    bool off_note = true;
+    bool walk_task = true;
+    // GUESS (0.42.5, #80): the main character you do not play wears the head you copied onto them (dressgate.inc companion_tick)
+    bool other_head = true;
+    bool own_cut = true;
+    bool body_keeps_face = true;
+    bool head_copy_stays = true;
+    bool own_head_back = true;
+    bool street_looks = true;
+    bool clear_words = true;
+    bool game_jewels = true;
+    bool garment_seen = true;
+    bool panel_plain = false;  // GUESS (0.42.5, #30): F5 goes to the screen as in 0.25.4 (panel_plain.inc)
+    int log_limit = 8;  // MB; 0: none
+    // 0.42.5, no stop of the game that comes from Modmee: one key per change, 0 = as 0.42.4. What each does: QUIET_KEYS below
+    bool folders_beside = true, helper_beside = true;
+    bool page_scroll = true;
+    bool pages_beside = true;
+    bool saves_beside = true;
+    bool panel_handover = true;
+    bool settings_beside = true;
+    bool panel_software = false;  // GUESS: off until the game has shown that it helps
+    bool copy_warm = false;  // GUESS: as above
 };
 struct SmoothKey {
     const char* key;
@@ -2212,10 +2269,27 @@ constexpr SmoothKey SMOOTH_KEYS[] = {
     {"smooth_motion", &Config::smooth_motion, "the camera, the lists and the highlights of F5 move by time, not by pictures"},
     {"one_budget", &Config::one_budget, "work done in small steps takes half a step in a picture that has cost its share already"},
 };
+struct QuietKey {
+    const char* key;
+    bool Config::*at;
+    const char* what;  // for the log and the settings file
+};
+constexpr QuietKey QUIET_KEYS[] = {
+    {"folders_beside", &Config::folders_beside, "your folders and drives are asked for beside the game: one that answers late or never stops nothing"},
+    {"helper_beside", &Config::helper_beside, "the converter is started, given its files and stopped beside the game, however long Windows takes for it"},
+    {"page_scroll", &Config::page_scroll, "Custom clothing opens its pages on the list of files or the numbers of the fit, not on the wardrobe's settings above them"},
+    {"pages_beside", &Config::pages_beside, "the lists of F5's pages (saved looks, outfits, shared characters, files to import) are read beside the game"},
+    {"saves_beside", &Config::saves_beside, "closing F5 and changing the character never wait for the disk: the saves line up beside the game"},
+    {"panel_handover", &Config::panel_handover, "the game never waits for the F5 window: a picture of the menu that is not taken yet is handed over a tick later"},
+    {"settings_beside", &Config::settings_beside, "this file is looked at and read beside the game"},
+    {"panel_software", &Config::panel_software, "GUESS, off by itself: F5 is drawn with the processor, so that it does not wait for a busy graphics card"},
+    {"copy_warm", &Config::copy_warm, "GUESS, off by itself: the clothes of F5's last copy stay loaded for three minutes after the close"},
+};
 Config g_cfg;
 std::atomic<bool> g_knee_fix{true};  // animation jobs read this independently of ini reloads
 constexpr uint64_t DEFAULT_SOURCE_MODEL = 0x95460BFDB3907738ull;  // cs_mandy
 bool src_default() { return g_cfg.src_model == DEFAULT_SOURCE_MODEL; }
+#include "pages_beside.inc"
 // 0.42.3, steadier: one key per change. GUESS: what the game does with it is not tried yet
 struct SteadyKey {
     const char* key;
@@ -2235,6 +2309,27 @@ constexpr SteadyKey STEADY_KEYS[] = {
     {"look_after_load", &Config::look_after_load, "a look goes on again after a load that brought only some of its pieces back"},
     {"hurt_back", &Config::hurt_back, "after a body swap that ended for F5 the character can be hurt again"},
 };
+// 0.42.5, repairs of old faults: one key per repair
+struct MendKey {
+    const char* key;
+    bool Config::*at;
+    const char* what;  // for the log
+};
+constexpr MendKey MEND_KEYS[] = {
+    {"brow_place", &Config::brow_place, "eyebrows are known by their place on the body: another person's pair can be undone, and the colour wheel finds them"},
+    {"off_note", &Config::off_note, "when a changed part of the game keeps Modmee off, the first press of its key says so on the screen"},
+    {"walk_task", &Config::walk_task, "GUESS: Walk and Run under Preview motion give the model in F5 a walk to carry out on the spot"},
+    {"other_head", &Config::other_head, "GUESS: the main character you do not play wears the head you copied onto them (Copy face)"},
+    {"own_cut", &Config::own_cut, "masks, glasses, hats and jewellery go on in the cut made for the body that wears them"},
+    {"body_keeps_face", &Config::body_keeps_face, "Copy: Body brings the values of the body only, not the shape of the person's head"},
+    {"head_copy_stays", &Config::head_copy_stays, "Copy: Head keeps the head with the click, not only after Keep"},
+    {"own_head_back", &Config::own_head_back, "GUESS: the own head comes back under a whole look, whose body and clothes stay"},
+    {"street_looks", &Config::street_looks, "GUESS: a saved look of somebody who is not on the list keeps who it was and brings them back"},
+    {"clear_words", &Config::clear_words, "the sign-in window names the site that is open; F5 says how long a sign-in lasts and that a body still loads"},
+    {"game_jewels", &Config::game_jewels, "over a look, piercings and grills have a card for what Lucia or Jason have on in the game"},
+    {"garment_seen", &Config::garment_seen, "an imported garment whose model file the game does not see is refused in words"},
+    {"panel_plain", &Config::panel_plain, "GUESS, for Linux: F5 is shown solid with one see-through colour, the way of 0.25.4"},
+};
 int wd_sex_of_model(uint64_t m);  // wear_ui.inc: the people list's person of that model - 1 a woman, 2 a man, 0 not known
 void wd_sex_sync();               // wear_ui.inc: the wardrobe set for the body the edited character shows now
 uint32_t wd_slot(uint32_t h);                                                         // wear.inc: the place a piece of the game's takes on a body (0: not known)
@@ -2247,6 +2342,7 @@ bool look_places_known();              // wear_ui.inc: the places of the game's 
 int skin_mark(uint32_t h);             // wear_ui.inc (#6): 0, or the zone of a freckle, mole or age-spot skin layer (1 face, 2 upper body, 4 legs)
 extern int g_cc_marks;                 // creator.inc (#6): the zones whose freckles and moles of a person's look stay off (the Body page)
 extern bool g_wd_wear_any;            // wear.inc (allow clothes on anyone; modmee.ini wear_any)
+extern bool g_wd_own_cut;             // wear.inc (an accessory's own cut for each body; modmee.ini own_cut)
 extern bool g_stack_clothes, g_solo_preview;
 // #6: the skin marks of a look's person left off this time (logged when the list changes)
 void marks_note(const char* who, const std::string& off)
@@ -2471,7 +2567,7 @@ const char* DEFAULT_INI =
     "companion_hair=1\n"
     "# When a game starts, the game finishes dressing Jason (or Lucia) itself and your choices follow right after: 1 on, 0 as before 0.42.1\n"
     "start_dress=1\n"
-    "# Start Modmee also next to a mod that has put its own function in front of one Modmee uses (modmee.log then says \"leave mismatch\"). Not tried in the game yet: 1 on, 0 as before 0.42.1\n"
+    "# Start Modmee also next to a mod that has put its own function in front of one Modmee uses (modmee.log then says \"leave mismatch\"). One player has both running this way: 1 on, 0 as before 0.42.1\n"
     "lock_leave_front=0\n"
     "# Wear in Custom clothing: the garment waits (at most 10 s) until the set or look that closing F5 puts on is on: 1 on, 0 as before 0.41.2\n"
     "wear_waits=1\n"
@@ -2531,6 +2627,47 @@ const char* DEFAULT_INI =
     "look_stays=1\n"
     "# An eye colour that comes off when the clothes or the character change goes on again by itself: 1 on, 0 as before 0.42.4\n"
     "eye_again=1\n"
+    "# Repairs of 0.42.5, each 1 on, 0 as before 0.42.5. Eyebrows are known by their place on the body\n"
+    "brow_place=1\n"
+    "# When another mod or the runner has changed a part of the game Modmee needs, Modmee stays off. The first press of its key then\n"
+    "# shows a note on the screen that says why and what to try. 0: nothing happens, only modmee.log says it\n"
+    "off_note=1\n"
+    "# Walk and Run under Preview motion in F5 give the model a walk to carry out on the spot: 1 on, 0 as in 0.42.4 (a pace alone)\n"
+    "walk_task=1\n"
+    "# The main character you do not play wears the head you copied onto them (Copy face): 1 on, 0 as in 0.42.4 (their own head)\n"
+    "other_head=1\n"
+    "# 1 = masks, glasses, hats and jewellery go on in the cut made for the body that wears them, where the game has one.\n"
+    "# 0 = as in 0.42.4, the cut that was clicked: the women's Surgical Mask hangs under Jason's chin.\n"
+    "own_cut=1\n"
+    "# People, Copy: Body. 1 = the person's body only; the face stays your character's own. 0 = as in 0.42.4: the shape of their\n"
+    "# head comes too (jaw, eyes, teeth, ears)\n"
+    "body_keeps_face=1\n"
+    "# People, Copy: Head. 1 = the head stays on with the click. 0 = as in 0.42.4: a preview, gone when F5 closes before Keep\n"
+    "head_copy_stays=1\n"
+    "# People, Copy: Head, 'Lucia's own head' while a person's whole look is worn. 1 = only the head goes back, their body and\n"
+    "# clothes stay. 0 = as in 0.42.4: a line that says how to take the whole look off\n"
+    "own_head_back=1\n"
+    "# Saved characters. 1 = somebody taken with 'The nearest person' who is not on Modmee's list is kept with the character and\n"
+    "# comes back when you choose it. 0 = as in 0.42.4: it is called '?' and the person does not come back\n"
+    "street_looks=1\n"
+    "# 1 = the title of the Sketchfab sign-in window names the site that is really open, F5 says how long a sign-in lasts, and\n"
+    "# Body presets says so when you click Apply body too early. 0 = the words of 0.42.4\n"
+    "clear_words=1\n"
+    "# 1 = over another person's look the pages Piercings and Grills have a card more: In the game, the jewellery Lucia or Jason\n"
+    "# have on there. 0 = as in 0.42.4: only Default, which is always Lucia's gold earrings.\n"
+    "game_jewels=1\n"
+    "# 1 = an imported garment whose model file the game does not see is not put on, and F5 says why. 0 = as in 0.42.4: it goes\n"
+    "# on all the same, and its place on the body can stay bare\n"
+    "garment_seen=1\n"
+    "# For Linux (Wine, Proton), when F5 opens but cannot be seen: 1 = its picture goes to the screen the way of 0.25.4, solid and\n"
+    "# without soft edges. 0 = the usual way\n"
+    "panel_plain=0\n"
+    "# the most modmee.log may take, in MB: past it the oldest lines go; 0 = no limit, as in 0.42.4\n"
+    "log_limit=8\n"
+    "# A guess, off by itself: 1 = an eye colour also goes on the material the game really draws the eyes with\n"
+    "eye_follow=0\n"
+    "# Writes into modmee.log for each eye colour what the game draws the eyes with: 1 on, 0 only when a colour does not show\n"
+    "eye_facts=0\n"
     "# Eye colours also work when other code stands in front of the game's texture lookup: 1 on, 0 as before 0.42.0\n"
     "iris_own_lookup=1\n"
     "# Eye colours also work when another mod, such as ExtendedShops, has hooked the game's texture search: 1 on, 0 as before 0.42.1\n"
@@ -2573,6 +2710,24 @@ const char* DEFAULT_INI =
     "smooth_motion=1\n"
     "# Work done in small steps takes half a step in a picture that has cost its share already\n"
     "one_budget=1\n"
+    "# Against stops of the game that come from Modmee itself, each 1 on, 0 as before 0.42.5. Your folders and drives are asked for beside the game\n"
+    "folders_beside=1\n"
+    "# The converter behind Custom clothing and Models is started and stopped beside the game\n"
+    "helper_beside=1\n"
+    "# Custom clothing opens on its list of files and on the numbers of the fit, 0 at the top of the page\n"
+    "page_scroll=1\n"
+    "# The lists on F5's pages (saved looks and outfits, shared characters, files to import) are read beside the game: a disk that is slow or asleep stops nothing. 0 = the game waits for the disk every few seconds while such a page is open, as in 0.42.4\n"
+    "pages_beside=1\n"
+    "# Closing F5 and changing the character never wait for the disk: what is saved then is written beside the game, one file after the other. 0 = the game waits until each file is on the disk, as in 0.42.4\n"
+    "saves_beside=1\n"
+    "# The game never waits for the F5 window while that one takes over the rows. 0 = it waits, up to 9 ms now and then, as in 0.42.4\n"
+    "panel_handover=1\n"
+    "# This file is looked at (once a second) and read beside the game. 0 = by the game itself, which waits for a slow disk, as in 0.42.4\n"
+    "settings_beside=1\n"
+    "# A guess, off by itself: 1 = F5 is drawn with the processor instead of the graphics card\n"
+    "panel_software=0\n"
+    "# A guess, off by itself: 1 = what the character wore in F5 stays loaded for three minutes after closing it\n"
+    "copy_warm=0\n"
     "f5_face_hold=1\n"
     "f5_slider_ms=85\n"
     "f5_reveal=1\n"
@@ -2610,6 +2765,7 @@ extern "C" void mm_tc_block(bool block);
 void hollow_fix_set(int level, bool cut, bool both);  // after story_body.inc
 // A file another program holds for a moment (virus scanner, backup, text editor) is asked for again, for 0.2 s at most,
 // before it counts as unreadable.
+#include "settings_beside.inc"  // ini_text: modmee.ini is looked at and read beside the game
 FILE* open_held(const std::filesystem::path& path)
 {
     for (int attempt = 0;; ++attempt) {
@@ -2625,30 +2781,14 @@ namespace iris_live::pool { extern bool g_front; extern int g_drives; }  // iris
 bool ini_waits(size_t n, char* line, size_t room);  // ini_once: the settings that are chosen and not in the file yet
 void load_cfg(bool force)
 {
-    const auto path = g_dir / MM_BASE L".ini";
-    WIN32_FILE_ATTRIBUTE_DATA fa{};
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) {
-        const DWORD e = GetLastError();
-        if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND)
-            return;  // it is there and only not readable now: never the defaults over the player's settings
-        if (FILE* f = _wfopen(path.c_str(), L"wb")) {
-            fputs(DEFAULT_INI, f);
-            fclose(f);
-        }
-        if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa))
-            return;
-    }
-    if (!force && CompareFileTime(&fa.ftLastWriteTime, &g_cfg_time) == 0)
+    std::string text;  // modmee.ini
+    if (!ini_text(force, text))
         return;
-    FILE* f = force ? open_held(path) : _wfopen(path.c_str(), L"rb");
-    if (!f)
-        return;  // held by another program: read in the next second (its time is noted only once it was read)
-    g_cfg_time = fa.ftLastWriteTime;
     Config c;
     std::string bad_key;  // an editor_key= that cannot be used
     char line[8192];
-    size_t waiting = 0;
-    while (fgets(line, sizeof line, f) || ini_waits(waiting++, line, sizeof line)) {
+    size_t at = 0, waiting = 0;
+    while (ini_line(text, at, line, sizeof line) || ini_waits(waiting++, line, sizeof line)) {
         std::string l = trim(line);
         if (l.empty() || l[0] == '#' || l[0] == ';' || l[0] == '[')
             continue;
@@ -2806,11 +2946,19 @@ void load_cfg(bool force)
         if (k == "favorite_rows") c.favorite_rows = on;  // not in the chain: that is near the depth the Windows compiler takes
         if (k == "look_stays") c.look_stays = on;
         if (k == "eye_again") c.eye_again = on;
+        if (k == "log_limit") c.log_limit = std::clamp(atoi(v.c_str()), 0, 1000);
+        if (k == "eye_follow") c.eye_follow = on;
+        if (k == "eye_facts") c.eye_facts = on;
         for (const SmoothKey& s : SMOOTH_KEYS)
             if (k == s.key)
                 c.*s.at = on;
+        for (const MendKey& s : MEND_KEYS)
+            if (k == s.key)
+                c.*s.at = on;
+        for (const QuietKey& s : QUIET_KEYS)
+            if (k == s.key)
+                c.*s.at = on;
     }
-    fclose(f);
     if (!c.picked_seen && (c.enabled || c.source_model))
         c.picked = true;  // an install from before the key: its look stays as it is
     if (c.source_model) {
@@ -2835,6 +2983,8 @@ void load_cfg(bool force)
     iris_live::pool::g_drives = c.hidden_drives;  // device_name (GUESS #135)
     g_cfg = std::move(c);
     g_wd_wear_any = g_cfg.wear_any;
+    g_wd_own_cut = g_cfg.own_cut;
+    g_log_limit.most(uint64_t(g_cfg.log_limit) * 1024 * 1024);
     g_stack_clothes = g_cfg.layered_clothing == 1;
     g_solo_preview = g_cfg.layered_clothing == 2;
     mm_tc_block(true);
@@ -2878,6 +3028,7 @@ void load_cfg(bool force)
         logf("config: %s=%d (GUESS, 0.42.3: %s; 0 = as 0.42.2)", k.key, int(g_cfg.*k.at), k.what);
     logf("config: look_stays=%d (0.42.4, not played: a look or outfit chosen again goes on when F5 closes, also after a later change; 0 = as 0.42.3)", int(g_cfg.look_stays));
     logf("config: eye_again=%d (GUESS, 0.42.4: an eye colour the game took off is asked for again until it is on; 0 = as 0.42.3)", int(g_cfg.eye_again));
+    logf("config: eye_follow=%d eye_facts=%d (GUESS, 0.42.5: 1 = an eye colour also goes on the material the game draws the eyes with; 0 = as 0.42.4)", int(g_cfg.eye_follow), int(g_cfg.eye_facts));
     logf("config: iris_own_lookup=%d (GUESS, 0.42.0: eye colours do without the game's locked texture lookup when other code stands there; 0 = as 0.41.2)", int(g_cfg.iris_own_lookup));
     logf("config: lookup_front=%d (GUESS, 0.42.1: eye colours, imported characters and garment pictures go past another mod's jump in front of the game's texture find; 0 = as 0.42.0)", int(g_cfg.lookup_front));
     logf("config: iris_find_folder=%d (0.42.0: eye colours find the game's folder in more places; 0 = as 0.41.2)", int(g_cfg.iris_find_folder));
@@ -2893,6 +3044,13 @@ void load_cfg(bool force)
     for (const SmoothKey& s : SMOOTH_KEYS)
         smooth += std::string(" ") + s.key + (g_cfg.*s.at ? "=1" : "=0");
     logf("config: 0.42.3, no long pictures (each 0 = as 0.42.2):%s", smooth.c_str());
+    for (const MendKey& k : MEND_KEYS)
+        logf("config: %s=%d (0.42.5, not played: %s; 0 = as 0.42.4)", k.key, int(g_cfg.*k.at), k.what);
+    logf("config: log_limit=%d (0.42.5, not played: modmee.log stays under this many MB; 0 = no limit, as 0.42.4)", g_cfg.log_limit);
+    std::string quiet;
+    for (const QuietKey& s : QUIET_KEYS)
+        quiet += std::string(" ") + s.key + (g_cfg.*s.at ? "=1" : "=0");
+    logf("config: 0.42.5, no stop of the game by Modmee (each 0 = as 0.42.4):%s", quiet.c_str());
     if (!bad_key.empty())
         logf("config: editor_key=%s cannot open the editor - F5 stays. Use F1 to F24, INSERT, HOME, END, PAUSE, SCROLLLOCK or a virtual-key code such as 0x7A; not a "
              "key the editor uses itself (arrows, Enter, Esc, Delete ...), one that types in its search box, or F4 (the trainer menu's)",
@@ -5223,7 +5381,7 @@ bool ini_waits(size_t n, char* line, size_t room)
 // Puts them into modmee.ini. False: the file is there, but another program holds it. It stays as it is, and on_tick tries
 // again (ini_ready). (Up to 0.41.2 a file that could not be read was replaced by one with the new line alone: every
 // other setting was gone, the chosen look too.) Files only, so it runs on any thread.
-bool ini_put(const std::map<std::string, std::string>& keys)
+bool ini_put(const std::map<std::string, std::string>& keys, std::string& text)  // text: the whole file, as it is then
 {
     const auto path = g_dir / MM_BASE L".ini";
     std::vector<std::string> lines;
@@ -5259,15 +5417,21 @@ bool ini_put(const std::map<std::string, std::string>& keys)
     FILE* f = _wfopen(tmp.c_str(), L"wb");
     if (!f)
         return false;
+    text.clear();
     for (const auto& l : lines)
-        fputs(l.c_str(), f);
+        fputs(l.c_str(), f), text += l;
     const bool ok = fflush(f) == 0 && !ferror(f);
     return fclose(f) == 0 && ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 bool ini_write()
 {
-    if (!ini_put(g_ini_wait))
+    std::string text;
+    if (!ini_put(g_ini_wait, text))
         return false;
+    if (g_ini_known) {  // settings_beside: what is in memory is the file
+        g_ini_text = std::move(text), g_ini_nr = ++g_ini_jobs;
+        ini_when(g_dir / MM_BASE L".ini", g_ini_time);
+    }
     for (const auto& [key, value] : g_ini_wait)
         logf("menu: %s=%s written to " MM_NAME ".ini", key.c_str(), value.c_str());
     g_ini_wait.clear();
@@ -5303,12 +5467,15 @@ void lk_write(const char* key, bool on) { ini_set(key, on ? "1" : "0"); }
 // write the whole file inside the tick (3 to 7 ms each). A refused write is tried again with the pauses of ini_ready.
 struct IniWrite {
     std::map<std::string, std::string> keys;
+    std::string text;                // the file as it is then
+    uint64_t nr = 0;                 // (settings_beside.inc)
     FILETIME before{}, after{};      // the file's time when it was read, and after it was replaced
     DWORD error = 0;
     bool ok = false;
     std::atomic<bool> done{false};   // set last
 };
 std::shared_ptr<IniWrite> g_ini_job;
+bool ini_writing() { return g_ini_job != nullptr; }
 void ini_taken()
 {
     if (!g_ini_job || !g_ini_job->done.load(std::memory_order_acquire))
@@ -5327,6 +5494,8 @@ void ini_taken()
             g_ini_wait.erase(w);  // (chosen anew meanwhile: that one still waits)
     }
     g_ini_pause = 1;
+    if (job->nr > g_ini_nr)
+        g_ini_text = std::move(job->text), g_ini_time = job->after, g_ini_nr = job->nr;
     if (CompareFileTime(&job->before, &g_cfg_time) == 0)
         g_cfg_time = job->after;  // the same lines the settings were read from, with ours: nothing to read again
 }
@@ -5339,6 +5508,7 @@ void ini_beside()
         return;
     auto job = std::make_shared<IniWrite>();
     job->keys = g_ini_wait;
+    job->nr = ++g_ini_jobs;
     const auto work = [job] {
         struct Done {
             IniWrite& w;
@@ -5348,7 +5518,7 @@ void ini_beside()
         WIN32_FILE_ATTRIBUTE_DATA fa{};
         if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa))
             job->before = fa.ftLastWriteTime;
-        job->ok = ini_put(job->keys);
+        job->ok = ini_put(job->keys, job->text);
         job->error = job->ok ? 0 : GetLastError();
         if (job->ok && GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa))
             job->after = fa.ftLastWriteTime;
@@ -5727,7 +5897,9 @@ struct BecomeMenu {
 std::vector<std::pair<std::string, std::string>> g_people;  // model name, label
 std::vector<std::string> g_bc_ids, g_bc_titles;
 uint64_t g_bc_head_next = 0;  // the head person that goes with the next pick (a saved character); 0: a pick takes the mixed head off
-std::atomic<int> g_bc_want{-1};     // >= 0: g_people index, -2: the nearest person, -3: back to the built-in person
+std::atomic<int> g_bc_want{-1};     // >= 0: g_people index, -2: the nearest person, -3: back to the built-in person, BC_STREET
+constexpr int BC_STREET = -5;       // a saved look of somebody who is not on the list (street_look.inc): model g_bc_street
+uint64_t g_bc_street = 0;
 std::atomic<int> g_bc_clothes{-1};
 void VISE_CALL bc_on_action(void* user) { g_bc_want.store(static_cast<int>(reinterpret_cast<intptr_t>(user))); }
 void VISE_CALL bc_on_clothes(void*, int32_t on) { g_bc_clothes.store(on ? 1 : 0); }
@@ -5909,6 +6081,27 @@ void become_tick()
         ini_set("enabled", "1");  // anyone else: the look is on again
     if (w == -3) {
         become_back("chosen in the menu");
+        return;
+    }
+    if (w == BC_STREET) {  // by model and outfit, as after a restart; the record is checked again here and when it is used
+        const uint64_t m = g_bc_street;
+        PersonRead r;
+        if (!person_load(m, r) || model_id_of(m) == INVALID_MODEL_ID) {
+            logf("become: the person of the saved look, model %016llx, cannot be asked for", (unsigned long long)m);
+            g_cc_note = "Loaded without the person: the game does not know them.";
+            return;
+        }
+        full_target(PERSCHAR_LUCIA, m);
+        logf("become: the person of a saved look, model %016llx, outfit %08x", (unsigned long long)m, r.kit);
+        // The look kept from an earlier start is of that model, but perhaps of somebody else: the record tells.
+        wchar_t old[96];
+        swprintf(old, 96, MM_SRC L"look_%016llx.txt", (unsigned long long)m);
+        DeleteFileW((g_dir / old).c_str());
+        g_src_force = true;
+        snprintf(hex, sizeof hex, "%08x", r.kit);
+        ini_set("source_kit", r.kit ? hex : "0");
+        snprintf(hex, sizeof hex, "%016llx", (unsigned long long)m);
+        ini_set("source_model", m == DEFAULT_SOURCE_MODEL ? "0" : hex);
         return;
     }
     if (w >= 0 && static_cast<size_t>(w) < g_people.size()) {
@@ -6256,6 +6449,7 @@ void recover_old_garments(){
 #endif
 #include "photonote.inc"  // #126: two lines in modmee.log after a pause (photo mode), nothing else
 #include "watchnote.inc"  // #128: lines in modmee.log when a watch comes on or goes off, nothing else
+#include "offnote.inc"    // #127: Modmee stays off next to another mod: the first press of its key says so on the screen
 bool clothing_rgb::busy()
 {
     // Temporary outfits can still be replaced by the wardrobe on this tick.
@@ -6463,6 +6657,8 @@ void tick_steps(double dt)
             return;
         }
     }
+    if (ini_look_back())
+        g_cfg_check = -10;  // settings_beside: the lane has looked at modmee.ini
     if (g_now - g_cfg_check >= 1.0) {
         g_cfg_check = g_now;
         if (ini_ready())
@@ -6473,6 +6669,7 @@ void tick_steps(double dt)
     // the ordinary model reset with an unreadable outfit pool.
     if (g_stage==Stage::Broken && !g_pool_ok) {
         hh_clear_targets();
+        offnote::tick();
         return;
     }
     if (g_base && g_stage != Stage::Init && !(g_stage != Stage::Broken && in_load()))
@@ -7565,6 +7762,7 @@ extern "C" __declspec(dllexport) int core_init(const vise_host_api_v1* host, con
     g_dir = dir;
     adopt_old_files();  // before the log and the ini are opened: both may be among them
     g_log = _wfopen((g_dir / MM_BASE L".log").c_str(), L"ab");
+    g_log_limit.opened(g_dir / MM_BASE L".log");
     logf("---- " MM_NAME " core %s loaded", CORE_VERSION);
     if (g_adopted[0] || g_adopted[1] || g_adopted[2])
         logf("files of an earlier version (lucia_mandy*): %d taken over under the new names, %d left alone (the new one exists), %d could not be renamed",
@@ -7588,6 +7786,7 @@ extern "C" __declspec(dllexport) int core_init(const vise_host_api_v1* host, con
 
 extern "C" __declspec(dllexport) void core_tick(double dt)
 {
+    log_keep();
     on_tick(nullptr, dt);
 }
 
@@ -7623,6 +7822,7 @@ extern "C" __declspec(dllexport) void core_shutdown()
     bed_body::reset();
     g_story_fix.put.drop();
     ol_shutdown();
+    offnote::stop();
     cc_shutdown();
     old_release();
     extra_shutdown();
@@ -7652,6 +7852,12 @@ extern "C" __declspec(dllexport) void core_shutdown()
         coll_release(g_pending);
         g_pending = 0xFFFFFFFF;
     }
+    // (what a dead drive still owes an answer to is left behind after half a second; the DLL then stays in memory for it)
+    if (const size_t left = g_folders.stop(std::chrono::milliseconds(500), [](auto thread) { CancelSynchronousIo(thread); }, [] {
+            HMODULE own = nullptr;
+            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(&core_shutdown), &own);
+        }))
+        logf("%zu questions to a folder or drive never got an answer; this DLL stays in memory until the game ends", left);
     g_prep.stop();
 #ifdef MODMEE_LOCAL_GARMENTS
     ai::ahead::stop();

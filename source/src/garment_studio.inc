@@ -12,8 +12,10 @@
 // The pages and rows are garment_studio/gs_ui.hpp (game-free; tests/garment_studio.py replays them).
 // ------------------------------------------------------------------------------------------------
 #include "garment_studio/gs_ui.hpp"
+#include "garment_studio/gs_aim.hpp"
 
 bool vw_on();  // vise_wardrobe.inc
+std::function<void()> furrvi_beside(const std::vector<std::string>& args, std::function<void()> after);  // furrvi_workshop.inc
 
 static bool browserCharacterHost(){
     return modmee::compat::models(g_host.get()) && g_host.has_natives() && g_host.has_capability("script_tick");
@@ -31,13 +33,53 @@ struct Runner {
     std::mutex mu;
     int pct = 0;
     std::string step, ok, fail, tail;
-    bool eof = false, cancelled = false;
+    bool eof = false;
+    std::atomic<bool> cancelled{false};
     double t0 = 0, eof_at = 0;
+    // 0.42.5 (helper_beside=1): the whole run is on a thread of its own: its files, the start of the program, which a virus
+    // scanner may look at first for as long as it likes, its lines and the reading of what it made. The game's thread never
+    // waits for any of it. Whoever lets go of the run last closes its handles.
+    bool beside = false;
+    void end()  // the program goes, also one that is just being started
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        cancelled = true;
+        if (job)
+            TerminateJobObject(job, 2);
+        if (proc)
+            TerminateProcess(proc, 2);
+    }
+    ~Runner()
+    {
+        for (HANDLE h : {commit, rd, proc, job})
+            if (h)
+                CloseHandle(h);
+    }
 };
-std::unique_ptr<Runner> g_run;
+std::shared_ptr<Runner> g_run;
 gtafits::Picture g_local_avatar;
 
 std::filesystem::path exe_path(bool online) { return g_dir / L"modmee_core" / (online ? L"modmee_online.exe" : L"modmee_garment.exe"); }
+
+// Why a helper program is not there or was not started (`error` is what Windows says), in words the player can act on (#116,
+// #131, #132): most often a virus scanner took it away or blocks it. 225 and 226 are Windows' words for a virus, 5 is a refusal,
+// 1260 and 4551 a rule of Windows such as Smart App Control. The scanner stays on; its name for the file helps us to have the
+// file looked at.
+std::string helper_words(bool online, bool there, unsigned long error)
+{
+    const std::string name = online ? "modmee_online.exe" : "modmee_garment.exe";
+    const char* tell = " Leave it on, look in its history for the name it gives the file, and tell us that name in GitHub issue #116.";
+    // 0.42.5 comes without modmee_online.exe: nobody took it away.
+    if (online && !there)
+        return name + " is not part of 0.42.5, so F5 > Models has no search, sign-in or downloads. Search and downloads come back inside the editor with the next version. Importing your own files works as before.";
+    if (!there)
+        return name + " is missing from plugins\\modmee_core. Most often a virus scanner took it away." + tell + " If its history has nothing, install this version again.";
+    if (error == 225 || error == 226)
+        return "your virus scanner blocks " + name + " (error " + std::to_string(error) + ")." + tell;
+    if (error == 5 || error == 1260 || error == 4551)
+        return "Windows does not let " + name + " start (error " + std::to_string(error) + "). Most often a virus scanner or Smart App Control does this." + tell;
+    return "it did not start (error " + std::to_string(error) + ")";
+}
 
 void read_lines(Runner* r)
 {
@@ -103,11 +145,11 @@ void stop(bool kill)
     if (!g_run)
         return;
     Runner& r = *g_run;
-    if (kill) {
-        if (r.job)
-            TerminateJobObject(r.job, 2);
-        if (r.proc)
-            TerminateProcess(r.proc, 2);
+    if (kill)
+        r.end();
+    if (r.beside) {  // nothing waits here: its thread lets go of it when the program has ended
+        g_run.reset();
+        return;
     }
     for (int i = 0; i < 200; ++i) {
         {
@@ -126,13 +168,6 @@ void stop(bool kill)
         CancelSynchronousIo(r.th.native_handle());
     if (r.th.joinable())
         r.th.join();
-    if (r.commit) CloseHandle(r.commit);
-    if (r.rd)
-        CloseHandle(r.rd);
-    if (r.proc)
-        CloseHandle(r.proc);
-    if (r.job)
-        CloseHandle(r.job);
     g_run.reset();
 }
 std::wstring quote(const std::wstring& a)
@@ -153,19 +188,15 @@ std::wstring quote(const std::wstring& a)
     q.append(slashes * 2, L'\\');
     return q + L"\"";
 }
-bool start(const std::vector<std::string>& args, std::string& why)
+// Starts the program of a run (never two at a time for one Runner).
+bool launch(Runner& run, const std::vector<std::string>& args, std::string& why)
 {
-    if (g_run) {
-        why = "the converter is still busy";
-        return false;
-    }
-    if(!args.empty() && args[0]=="inspect")g_local_avatar.reset();
     const bool online = !args.empty() && args[0] == "models";
     const auto exe = exe_path(online);
     std::error_code ec;
     if (!std::filesystem::is_regular_file(exe, ec)) {
-        why = online ? "modmee_online.exe is missing from plugins\\modmee_core (reinstall this build)"
-                     : "modmee_garment.exe is missing from plugins\\modmee_core (reinstall this build)";
+        why = helper_words(online, false, 0);
+        logf("garment studio: %s", why.c_str());
         return false;
     }
     std::wstring cmd = quote(exe.wstring());
@@ -178,7 +209,7 @@ bool start(const std::vector<std::string>& args, std::string& why)
         return false;
     }
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-    const bool login=args.size()==5 && args[0]=="models" && args[3]=="--mode" && args[4]=="login";
+    const bool login=run.signingIn;
     HANDLE nul = nullptr, commit = nullptr;
     if(login){
         if(!CreatePipe(&nul,&commit,&sa,0)||!SetHandleInformation(commit,HANDLE_FLAG_INHERIT,0)){
@@ -217,21 +248,21 @@ bool start(const std::vector<std::string>& args, std::string& why)
     if (!ok) {
         if(commit)CloseHandle(commit);
         CloseHandle(rd);
-        why = "it did not start (error " + std::to_string(err) + ")";
+        why = helper_words(online, true, err);
+        logf("garment studio: %s: %s", online ? "modmee_online.exe" : "modmee_garment.exe", why.c_str());
         return false;
     }
-    auto r = std::make_unique<Runner>();
-    r->job = CreateJobObjectW(nullptr, nullptr);
+    const HANDLE job = CreateJobObjectW(nullptr, nullptr);
     bool contained = false;
-    if (r->job) {
+    if (job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
         li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
         li.JobMemoryLimit = SIZE_T(2) << 30;
         // Only the consent worker needs to start the default browser. Keep
         // the worker contained without terminating a new browser on job close.
         if(login)li.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
-        contained = SetInformationJobObject(r->job, JobObjectExtendedLimitInformation, &li, sizeof li) &&
-                    AssignProcessToJobObject(r->job, pi.hProcess) != 0;
+        contained = SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li) &&
+                    AssignProcessToJobObject(job, pi.hProcess) != 0;
     }
     if (!contained) {
         if(commit)CloseHandle(commit);
@@ -239,32 +270,89 @@ bool start(const std::vector<std::string>& args, std::string& why)
         TerminateProcess(pi.hProcess, 2);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-        if (r->job)
-            CloseHandle(r->job);
+        if (job)
+            CloseHandle(job);
         CloseHandle(rd);
         why = "it could not be contained (error " + std::to_string(GetLastError()) + ")";
         return false;
     }
     // The sign-in window may come to the front over the game (the game is the foreground app now).
     if(login)AllowSetForegroundWindow(pi.dwProcessId);
+    {
+        std::lock_guard<std::mutex> lk(run.mu);
+        run.commit = commit, run.proc = pi.hProcess, run.rd = rd, run.job = job;
+        if (run.cancelled)  // (while it was started)
+            TerminateJobObject(job, 2);
+    }
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
-    // The window gives the player ten minutes (account creation, two-step codes); stop a little after.
-    r->commit=commit;r->signingIn=login;r->deadline=GetTickCount64()+615000;
-    r->proc = pi.hProcess, r->rd = rd, r->t0 = g_now;
-    Runner* rp = r.get();
-    r->th = std::thread(reader, rp);
-    g_run = std::move(r);
     logf("garment studio: %s started (pid %lu): %s", online ? "online part" : "converter", pi.dwProcessId, args.empty() ? "" : args[0].c_str());
+    return true;
+}
+// A whole run on a thread of its own (helper_beside=1). Every way out says so with eof; poll() takes it from there.
+void run_beside(Runner& r, const std::vector<std::string>& args, const std::function<void()>& before, const std::function<void()>& after)
+{
+    std::string why;
+    const ULONGLONG t = GetTickCount64();
+    try {
+        if (before)
+            before();
+        const ULONGLONG files = GetTickCount64() - t;
+        if (!r.cancelled && launch(r, args, why)) {
+            if (const ULONGLONG ms = GetTickCount64() - t; ms >= 250)
+                logf("garment studio: it took %llu ms to start it, %llu of them for its files (beside the game)", static_cast<unsigned long long>(ms), static_cast<unsigned long long>(files));
+            read_lines(&r);
+            if (after && !r.cancelled && !r.ok.empty())
+                after();
+        }
+    } catch (const std::exception& e) {
+        why = e.what();
+    } catch (...) {
+        why = "the converter's answer could not be read";
+    }
+    std::lock_guard<std::mutex> lk(r.mu);
+    if (r.fail.empty())
+        r.fail.swap(why);
+    r.eof = true;
+}
+bool start(const std::vector<std::string>& args, std::string& why, const std::function<void()>& before = {}, std::function<void()> after = {})
+{
+    if (g_run) {
+        why = "the converter is still busy";
+        return false;
+    }
+    if(!args.empty() && args[0]=="inspect")g_local_avatar.reset();
+    auto r = std::make_shared<Runner>();
+    // The window gives the player ten minutes (account creation, two-step codes); stop a little after.
+    r->signingIn=args.size()>=5 && args[0]=="models" && args[3]=="--mode" && args[4]=="login";r->deadline=GetTickCount64()+615000;
+    r->t0 = g_now;
+    r->beside = g_cfg.helper_beside;
+    if (r->beside && g_folders.give([r, args, before, after] { run_beside(*r, args, before, after); })) {
+        g_run = std::move(r);
+        return true;
+    }
+    r->beside = false;
+    if (before)
+        before();
+    if (!launch(*r, args, why))
+        return false;
+    r->th = std::thread(reader, r.get());
+    g_run = std::move(r);
     return true;
 }
 void cancel()
 {
     if (!g_run)
         return;
-    g_run->cancelled = true;
     stop(true);
     logf("garment studio: converter cancelled");
+}
+// The log's words for a helper that ended without a result. A sign-in window the player closed is no fault of a program.
+std::string ended_line(bool sign_in, unsigned long code, const std::string& answer)
+{
+    if (sign_in && answer == "Sign-in window closed.")
+        return "the Sketchfab sign-in window was closed, nobody was signed in";
+    return (sign_in ? "the Sketchfab sign-in did not finish (exit " : "converter FAILED (exit ") + std::to_string(code) + "): " + answer;
 }
 // 0 running, 1 OK, 2 failed, 3 none
 int poll(int& pct, std::string& step, std::string& answer, mgs::models::Page* models=nullptr)
@@ -281,7 +369,7 @@ int poll(int& pct, std::string& step, std::string& answer, mgs::models::Page* mo
         if(r.signingIn && GetTickCount64()>=r.deadline){
             stop(true);answer="Sign-in expired. Try again.";return 2;
         }
-        if(r.commit && !r.cancelled && pct==95 && step=="Finishing sign-in"){
+        if(pct==95 && step=="Finishing sign-in" && r.commit && !r.cancelled){
             // Only the active, uncancelled editor can acknowledge a grant.
             DWORD written=0;
             if(!WriteFile(r.commit,"1",1,&written,nullptr)||written!=1){
@@ -295,6 +383,12 @@ int poll(int& pct, std::string& step, std::string& answer, mgs::models::Page* mo
             return 2;
         }
         return 0;
+    }
+    if (!r.proc) {  // helper_beside=1: its files could not be written, or it did not start
+        answer = r.fail.empty() ? "it did not start" : r.fail;
+        stop(false);
+        logf("garment studio: converter did not start: %s", answer.c_str());
+        return 2;
     }
     if (r.eof_at == 0)
         r.eof_at = g_now;
@@ -313,6 +407,7 @@ int poll(int& pct, std::string& step, std::string& answer, mgs::models::Page* mo
         if(!r.models.complete()){ fail="Incomplete browser response.";code=2; }
         else *models=std::move(r.models.page);
     }
+    const bool sign_in = r.signingIn;  // stop() lets go of r
     stop(code == STILL_ACTIVE);
     if (code == 0 && !ok.empty()) {
         answer = ok;
@@ -320,7 +415,7 @@ int poll(int& pct, std::string& step, std::string& answer, mgs::models::Page* mo
         return 1;
     }
     answer = !fail.empty() ? fail : !tail.empty() ? tail : "it stopped (exit " + std::to_string(code) + ")";
-    logf("garment studio: converter FAILED (exit %lu): %s", code, answer.c_str());
+    logf("garment studio: %s", ended_line(sign_in, code, answer).c_str());
     return 2;
 }
 
@@ -430,17 +525,22 @@ struct GameHost : mgs::ui::Host {
     ULONGLONG game_at_ = 0;
     unsigned game_asks_ = 0;
     bool game_looked_ = false;
+    std::filesystem::path game_chosen_;  // folders_beside=1: the player's choice, on its way into modmee.ini
     std::filesystem::path game() override
     {
         const ULONGLONG t = GetTickCount64();
         unsigned ask = 0;
+        std::filesystem::path chosen;
         {
             std::lock_guard lk(game_mx_);
             if (game_looked_ && t - game_at_ < 5000)
                 return game_cache_;
-            ask = ++game_asks_;
+            ask = ++game_asks_, chosen = game_chosen_;
         }
-        const auto found = mgs::gamefiles::find(mgs::gamefiles::windows_inputs(g_dir / MM_BASE L".ini"));
+        auto in = mgs::gamefiles::windows_inputs(g_dir / MM_BASE L".ini");
+        if (!chosen.empty())
+            in.ini_game_dir = chosen;
+        const auto found = mgs::gamefiles::find(in);
         std::lock_guard lk(game_mx_);
         if (ask != game_asks_)  // (a newer search is under way: after a choice only that one counts)
             return found.dir;
@@ -450,7 +550,8 @@ struct GameHost : mgs::ui::Host {
         game_cache_ = found.dir, game_at_ = t, game_looked_ = true;
         return game_cache_;
     }
-    bool set_game_dir(const std::filesystem::path& dir, std::string& why) override
+    // the part that looks at the disk (folders_beside=1: beside the game, before set_game_dir)
+    bool game_dir_ok(const std::filesystem::path& dir, std::string& why)
     {
         if (!mgs::gamefiles::is_game_dir(dir)) {
             why = "that folder has no packs.rpf";
@@ -469,6 +570,20 @@ struct GameHost : mgs::ui::Host {
             logf("garment studio: game folder %s not saved - %s", v.c_str(), why.c_str());
             return false;
         }
+        return true;
+    }
+    bool check_game_dir(const std::filesystem::path& dir, std::string& why) override { return !g_cfg.folders_beside || game_dir_ok(dir, why); }
+    bool set_game_dir(const std::filesystem::path& dir, std::string& why) override
+    {
+        const std::string v = mgs::u8(dir);
+        if (g_cfg.folders_beside) {  // checked already; the next search takes the choice from here, not from the file
+            ini_set("game_dir", v);
+            std::lock_guard lk(game_mx_);
+            game_chosen_ = dir, game_looked_ = false;
+            return true;
+        }
+        if (!game_dir_ok(dir, why))
+            return false;
         ini_set("game_dir", v);
         ini_settle();  // the search below reads the file
         {
@@ -477,44 +592,68 @@ struct GameHost : mgs::ui::Host {
         }
         return mgs::gamefiles::same_dir(game(), dir) || (why = "modmee.ini could not be written", false);
     }
-    // (asked at every build of the page: a drive that answers slowly is not asked more than every 3 seconds)
-    std::vector<std::pair<std::string, std::filesystem::path>> places_;
-    ULONGLONG places_at_ = 0;
+    // The places of "Import a garment file" (gs_places.hpp). 0.42.5: every question to a drive or folder runs on a thread of its
+    // own (folders_beside=0: here and now, at most every 3 seconds, as 0.42.4), and what took long is one line in the log.
+    static void slow_place(const std::string& what, ULONGLONG since)
+    {
+        if (const ULONGLONG ms = GetTickCount64() - since; ms >= 250)
+            logf("garment studio: %s took %llu ms", what.c_str(), static_cast<unsigned long long>(ms));
+    }
+    mgs::ui::Places board_{{
+        [] {
+            const ULONGLONG t = GetTickCount64();
+            mgs::ui::PlaceList out;
+            auto known = [&](const KNOWNFOLDERID& id, const char* name) {
+                PWSTR p = nullptr;
+                if (SUCCEEDED(known_folder(id, &p)) && p && *p)
+                    out.push_back({name, std::filesystem::path(p)});
+                if (p)
+                    CoTaskMemFree(p);
+            };
+            known(FOLDERID_Downloads, "Downloads");
+            known(FOLDERID_Documents, "Documents");
+            known(FOLDERID_Desktop, "Desktop");
+            slow_place("asking Windows for Downloads, Documents and Desktop", t);
+            return out;
+        },
+        [](const mgs::ui::PlaceList& folders) {
+            const ULONGLONG t = GetTickCount64();
+            mgs::ui::PlaceList out;
+            if (!folders.empty()) {
+                std::error_code ec;
+                const auto imp = folders[1 < folders.size() ? 1 : 0].second / L"Modmee" / L"Import";
+                if (std::filesystem::is_directory(imp, ec))
+                    out.push_back({"Modmee Import folder", imp});
+            }
+            slow_place("the look for Modmee's import folder", t);
+            return out;
+        },
+        [] { return uint32_t(GetLogicalDrives()); },
+        [](int i) {
+            const ULONGLONG t = GetTickCount64();
+            const wchar_t root[] = {wchar_t(L'A' + i), L':', L'\\', 0};
+            const UINT kind = GetDriveTypeW(root);
+            slow_place(std::string("asking for drive ") + char('A' + i) + ":", t);
+            return kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE;
+        }}};
     std::vector<std::pair<std::string, std::filesystem::path>> places() override
     {
-        if (g_cfg.studio_worker && !places_.empty() && GetTickCount64() - places_at_ < 3000)
-            return places_;
-        std::vector<std::pair<std::string, std::filesystem::path>> out;
-        auto known = [&](const KNOWNFOLDERID& id, const char* name) {
-            PWSTR p = nullptr;
-            if (SUCCEEDED(known_folder(id, &p)) && p && *p)
-                out.push_back({name, std::filesystem::path(p)});
-            if (p)
-                CoTaskMemFree(p);
-        };
-        known(FOLDERID_Downloads, "Downloads");
-        known(FOLDERID_Documents, "Documents");
-        known(FOLDERID_Desktop, "Desktop");
-        if (!out.empty()) {
-            std::error_code ec;
-            const auto imp = out[1 < out.size() ? 1 : 0].second / L"Modmee" / L"Import";
-            if (std::filesystem::is_directory(imp, ec))
-                out.push_back({"Modmee Import folder", imp});
-        }
-        const DWORD drives = GetLogicalDrives();
-        for (int i = 0; i < 26; ++i) {
-            if (!(drives & (1u << i)))
-                continue;
-            const std::wstring root = std::wstring(1, wchar_t(L'A' + i)) + L":\\";
-            const UINT t = GetDriveTypeW(root.c_str());
-            if (t == DRIVE_FIXED || t == DRIVE_REMOVABLE)
-                out.push_back({std::string("Drive ") + char('A' + i) + ":", std::filesystem::path(root)});
-        }
-        places_ = out, places_at_ = GetTickCount64();
-        return out;
+        return board_.list(double(GetTickCount64()), [this](std::function<void()> work) { return ask(std::move(work)); });
     }
+    bool places_known() override
+    {
+        places();
+        return board_.known();
+    }
+    bool ask(std::function<void()> work) override { return g_cfg.folders_beside && g_folders.give(std::move(work)); }
+    void said(const std::string& line) override { logf("garment studio: %s", line.c_str()); }
     bool beside(std::function<void()> work) override { return g_cfg.studio_worker && g_prep.give(std::move(work)); }
+    bool ask_own(std::function<void()> work) override { return g_cfg.helper_beside && g_folders.give(std::move(work)); }
     bool start(const std::vector<std::string>& args, std::string& why) override { return gstudio::start(args, why); }
+    bool start_with(const std::function<void()>& before, const std::vector<std::string>& args, std::function<void()> after, std::string& why) override
+    {
+        return gstudio::start(args, why, before, furrvi_beside(args, std::move(after)));
+    }
     void cancel() override { gstudio::cancel(); }
     int poll(int& pct, std::string& step, std::string& answer) override { return gstudio::poll(pct, step, answer); }
     bool worn(const mgs::lib::Entry& e) override
@@ -528,14 +667,20 @@ struct GameHost : mgs::ui::Host {
             return false;
         }
         const auto kit = e.dir / ("additem-" + e.kit_name);
-        std::error_code ec;
-        if (!std::filesystem::is_regular_file(kit / L"additem.txt", ec)) {
+        // (0.42.5: the list of saved garments, which is read beside the game, knows its files and its colours)
+        const auto there = [listed = g_cfg.helper_beside](bool known, const std::filesystem::path& k) {
+            std::error_code ec;
+            return listed ? known : std::filesystem::is_regular_file(k / L"additem.txt", ec);
+        };
+        if (!there(e.kit_there, kit)) {
             why = "its kit is missing";
             return false;
         }
         Pending p;
         p.id = e.id, p.kit = kit, p.item = item_of(e), p.lead = e.sex, p.identity = identity(), p.on = true, p.at = g_now;
-        try {
+        p.regions = int(e.colours.size());
+        std::copy_n(e.colours.begin(), std::min(e.colours.size(), p.colours.size()), p.colours.begin());
+        if (!g_cfg.helper_beside) try {
             const auto f = mgs::mgf_read(mgs::read_file(e.dir / "fit.mgf", 64 << 20));
             p.regions = int(f.colours.size());
             for (size_t r = 0; r < f.colours.size() && r < 8; ++r)
@@ -551,7 +696,7 @@ struct GameHost : mgs::ui::Host {
             no_picture = "game_wardrobe=1 lists the plain piece";
         else if (!e.has_picture())
             p.one_colour = no_picture = "it was saved without its picture (Edit it and save it again)";
-        else if (const auto pic = e.dir / ("additem-" + e.picture_kit); !std::filesystem::is_regular_file(pic / L"additem.txt", ec))
+        else if (const auto pic = e.dir / ("additem-" + e.picture_kit); !there(e.picture_kit_there, pic))
             p.one_colour = no_picture = "the kit with its picture is missing (Edit it and save it again)";
         else if (g_not_drawn.count(picture_item_of(e)))
             p.one_colour = no_picture = "the game did not draw its own colours before";
@@ -607,6 +752,7 @@ struct GameHost : mgs::ui::Host {
 GameHost g_host;
 mgs::ui::Studio g_studio(g_host);
 bool g_open = false;
+mgs::ui::Opening g_opening;  // where its page was opened (gs_aim)
 #include "models/browser.inc"
 material_rgb::Colour g_wheel[8];
 uint32_t g_drawn = 0;
@@ -976,7 +1122,11 @@ void gs_tick()
         // collected when F5 opens again (on another lead it is cancelled then).
         if (g_cc.open && (gstudio::g_open || gstudio::g_studio.run != mgs::ui::Run::None)) {
             furrvi_finished();  // before the tick starts the next fit
+            const auto page = gstudio::g_studio.page;
+            const bool press = gstudio::g_studio.looking();  // a press that waited for its files turns the page here
             gstudio::g_studio.tick();
+            if (press && gstudio::g_open && gstudio::g_studio.page != page && !g_cfg.page_scroll)
+                ++g_cc.top, g_cc.sel = 0;  // (as gs_press does; with page_scroll=1 gs_aim)
         }
         if (gstudio::g_open) {
             gstudio::wheels();
@@ -1081,6 +1231,7 @@ bool gs_rows(CcView& v, int page)
         }
         furrvi_finished();
         gstudio::refresh_wearing();
+        v.studio = int(first);
         const int lead = gstudio::g_host.lead();
         cc_row(v, 2, std::string(g_cc.page==P_MODELS?"MODELS   /   ":"CUSTOM CLOTHING - ") + std::string(lead == 1 ? "JASON" : lead == 2 ? "LUCIA" : "NOT AVAILABLE"));
         if((gstudio::g_studio.page==mgs::ui::Page::Avatar || gstudio::g_studio.page==mgs::ui::Page::Meshes) &&
@@ -1108,11 +1259,30 @@ bool gs_rows(CcView& v, int page)
         vw_rows(v);  // vise_wardrobe.inc
     } catch (const std::exception& e) {
         v.rows.resize(first);
+        v.studio = -1;
         gstudio::contain("rows", e.what());
         cc_row(v, 4, gstudio::g_studio.note);
         cc_row(v, 0, "Back to the wardrobe", mgs::ui::Close);
     }
     return true;
+}
+// creator.inc: the rows that go to the screen. 0.42.5 (page_scroll=1): the wardrobe's settings stand above ours, so the
+// list of "Import a garment file" and the numbers of "Edit the fit" began in the lower half of the panel. Another page or
+// folder now opens on its own rows; a player who has moved meanwhile stays where they are.
+void gs_aim(CcView& v)
+{
+    auto& at = gstudio::g_opening;
+    if (!g_cfg.additem || !g_cfg.page_scroll || !g_cc.open || v.studio < 0) {
+        at = {};
+        return;
+    }
+    if (finder_ui::quietRow >= 0)  // the search went to a row of its own
+        at.seen(gstudio::g_studio, g_cc.sel);
+    else if (at.turn(gstudio::g_studio, v.rows, v.studio, g_cc.sel)) {
+        g_cc.sel = v.sel = at.pick;
+        v.top = at.top_no = ++g_cc.top;
+    }
+    v.lead = at.top_no == g_cc.top ? at.top : -1;
 }
 // creator.inc: a press on one of our rows (true: done)
 bool gs_press(const CcRow& r, int chip)
@@ -1143,7 +1313,7 @@ bool gs_press(const CcRow& r, int chip)
     } catch (const std::exception& e) {
         gstudio::contain("press", e.what());
     }
-    if (!s.note.empty())
+    if (!s.note.empty() && !s.waiting())  // ("Opening Shirt..." would stay in the footer; the page itself shows it)
         g_cc_note = s.note;
     if (s.page != page_before || gstudio::g_open != open_before)
         ++g_cc.top, g_cc.sel = 0;  // (a new page starts at its top)

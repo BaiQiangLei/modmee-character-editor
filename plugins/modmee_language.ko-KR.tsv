@@ -765,6 +765,7 @@ Close	닫기
 Close   Esc	닫기   Esc
 Close F5 and stay still through both views. F5 returns to Lucia.	F5 메뉴를 닫고 두 시점의 확인이 끝날 때까지 움직이지 마십시오. F5를 누르면 루시아로 돌아갑니다.
 Close F5 to put it on	F5 메뉴를 닫으면 착용합니다
+Close F5 to see the walk	걷는 모습은 F5를 닫고 확인하십시오
 Close colour estimate	예상 색상이 비슷함
 Clothes	의상
 Clothes at the chest	의상 가슴 부분
@@ -1243,6 +1244,7 @@ Imported presets	가져온 프리셋
 In the editor now - a person of the world	현재 편집 대상 - 게임 속 NPC
 In the editor now - own look	편집 중인 기본 외모
 In the editor now - someone's look	다른 인물의 외모 편집 중
+In the game	게임에서 착용 중
 In use right now. Switch back to your own body to remove it.	현재 사용 중입니다. 제거하려면 원래 체형으로 돌아가십시오.
 Including your AutoFit converter's data	AutoFit 변환기 데이터 포함
 Incomplete	미완료
@@ -1609,6 +1611,7 @@ Measuring the body sliders	신체 슬라이더 측정 중
 Measuring the body sliders - stand still.	체형 슬라이더 측정 중 - 움직이지 마십시오.
 Memory only until exit	종료 전까지 메모리에만 유지
 Men	남성
+Men's cut	남성용
 Menu	메뉴
 Meshes and type	메시 및 유형
 Middle Eastern	중동계
@@ -2785,6 +2788,8 @@ The hair	머리카락
 The iris wheel needs its own track	홍채 색상환에는 별도의 트랙이 필요합니다
 The item is still being put on. Try Custom again.	아직 아이템을 착용 중입니다. ‘사용자 지정’을 다시 시도하십시오.
 The material changed. Reselect the piece.	재질이 변경되었습니다. 항목을 다시 선택하십시오.
+The model in F5 stays still. Close F5 to see the walk.	F5의 모델이 움직이지 않습니다. 걷는 모습은 F5를 닫고 확인하십시오.
+The model stays still here	여기서는 모델이 움직이지 않습니다
 The nearest person	가장 가까운 인물
 The nearest person to you	내게 가장 가까운 인물
 The nearest person's walk	가장 가까운 사람의 걸음걸이
@@ -3045,6 +3050,7 @@ Whole look	전체 외모
 Why?	이유 보기
 With Vodka it is the folder Vodka runs the game from: the one with packs.rpf and game_scarlett_master.exe.	Vodka를 사용한다면 Vodka가 게임을 실행하는 폴더입니다. 이 폴더에는 packs.rpf와 game_scarlett_master.exe가 있습니다.
 Women	여성
+Women's cut	여성용
 Working on the look...	외모 처리 중...
 Wrist	손목
 Wrist, left	왼쪽 손목
@@ -5416,6 +5422,11 @@ Long Wavy & Side Braids	긴 웨이브 & 옆머리 땋기
 Long Wavy Ear Tuck	귀 뒤로 넘긴 긴 웨이브
 Long Wavy Ponytail & Framing	긴 웨이브 포니테일 & 옆머리
 Long Wavy Side Part	옆 가르마 긴 웨이브
+Looking at that folder...	선택한 폴더 확인 중...
+Looking at the folders...	폴더 확인 중...
+Looking for the game folder...	게임 폴더 찾는 중...
+Looking for your Documents folder...	문서 폴더 찾는 중...
+Looking for your folders and drives...	폴더와 드라이브 찾는 중...
 Loose Bun & Stray Curls	느슨한 번 & 흘러내린 곱슬머리
 Loose Fit	루즈핏
 Loose Fit Cuffed Jeans	루즈핏 롤업 청바지
@@ -5573,6 +5584,7 @@ Mocha Gel	모카 젤 네일
 Modern Classic High Tops	모던 클래식 하이탑
 Modern Glam	모던 글램
 Modern Retro	모던 레트로
+Modmee's folder is still being read. Try again in a moment.	Modmee 폴더를 아직 읽는 중입니다. 잠시 후 다시 시도하십시오.
 Momentos de Suerte	모멘토스 데 수에르테
 Monochrome	모노크롬
 Monochrome Geometric	모노크롬 지오메트릭
@@ -6104,6 +6116,11 @@ Raver Shades	레이브 선글라스
 Raw Indigo	생지 인디고
 Raw Indigo Studded	로 인디고 스터디드
 Reach For The Skies T-Shirt	리치 포 더 스카이 티셔츠
+Reading the folder...	폴더 읽는 중...
+Reading the folder... This drive takes its time. You can choose another place or go back.	폴더를 읽는 중입니다... 이 드라이브는 응답이 느립니다. 다른 위치를 선택하거나 뒤로 갈 수 있습니다.
+Reading your imported characters...	가져온 캐릭터 읽는 중...
+Reading your saved characters...	저장한 캐릭터 읽는 중...
+Reading your saved looks...	저장한 외모 읽는 중...
 Real Dimez Bucket Hat	리얼 다임즈 버킷 햇
 Real Dimez Photoshoot T-Shirt	리얼 다임즈 포토슛 티셔츠
 Real Dimez Rap Top	리얼 다임즈 랩 상의

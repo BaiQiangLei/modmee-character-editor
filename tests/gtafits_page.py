@@ -31,7 +31,8 @@ code = code[:at] + '''
 #include <random>
 std::filesystem::path g_dir;
 #include "outfitlib.h"
-''' + section('outfitlib.inc', 'constexpr int A_OUTFIT_PAGE', 'bool su_outfit_kind(int k)') + section(
+FILE* _wfopen(const char* p,const wchar_t* mode);
+''' + (here / 'lists_beside.h').read_text() + section('outfitlib.inc', 'constexpr int A_OUTFIT_PAGE', 'bool su_outfit_kind(int k)') + section(
     'outfitlib.inc', '// The file checked whole first', '// ui3: Copy to a free place') + section(
     'creator.inc', '#include "outfitlib.inc"\n', '// On entry the game can be wearing').replace('#include "outfitlib.inc"\n', '') + section(
     'creator.inc', 'void su_outfit_load(int n)\n{', "// ---- People's outfits (issue #16") + r"""

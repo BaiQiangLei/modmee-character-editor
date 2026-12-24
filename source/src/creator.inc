@@ -197,7 +197,9 @@ float cc_size_now()
 }
 std::string cc_look_name();
 std::string cc_head_name();
+void street_write(FILE* f);  // street_look.inc (below): who "?" is
 void su_prev_back(const char* why);  // shop-ui try-on (below)
+void wd_revision_on();  // the wardrobe set's revision moves on, a look chosen again stays chosen (below, beside pick_stays)
 void lc_cancel();                    // "Their clothes too" (below): a person's clothes still to come are not picked
 const WearSet& su_wear_for_file();
 extern bool g_su_reselect;
@@ -265,6 +267,9 @@ extern bool browsing;
 void write(FILE* f);
 float control(uint32_t who, uint32_t id, float value);
 bool slot_ok(const modmee::Document& document);
+bool goes_with_body(uint32_t id);  // 0.42.5 (#140): a value of the body, not of the head's shape; and what copy modes asks about both
+int shape_values(uint64_t model, bool head_only, bool off);
+bool fits_own(uint64_t model);
 Choice parse(const char* line);
 void select(Choice choice);
 void leave();
@@ -356,6 +361,7 @@ bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
             fprintf(f, "look %s\n", cc_look_name().c_str());  // a saved character: the person it sits on
             if (!cc_head_name().empty())
                 fprintf(f, "headfrom %s\n", cc_head_name().c_str());  // and the person its head comes from
+            street_write(f);  // somebody who is not on the list: their model and which read (#51)
         }
         body_preset::write(f);
         if (g_full_model) fprintf(f, "full_look %016llx\n", (unsigned long long)g_full_model);
@@ -453,7 +459,7 @@ bool cc_file_whole()
 void cc_save()
 {
     if (lc_unconfirmed()) return;  // stay dirty until confirmation or rollback
-    cc_save_settle();  // one still on its way goes first: these lines are newer
+    if (!g_cfg.saves_beside || cc_file_blocked) cc_save_settle();  // one still on its way goes first: these lines are newer
     cc_cmp(false);  // Compare shows the character without the edits: they come back first, or the plain ones would be saved
     if (cc_file_blocked) {
         // Read again first: only a file that opens and is damaged goes aside, never one that is held or whole.
@@ -469,6 +475,7 @@ void cc_save()
         g_cc_dirty = false;  // (refused on the disk: cc_save_take sets it again)
         return;
     }
+    cc_save_settle();  // written here and now: never at the same time as one on the lane
     if (cc_file_blocked || !cc_save_to(cc_char_file(), false)) {
         g_cc_dirty = true;
         g_cc_save_at = g_now + 5.0;
@@ -614,8 +621,10 @@ bool cc_load_from(const std::filesystem::path& file, std::string* look)
 void cc_load()
 {
     const auto file=cc_char_file();
-    cc_save_settle(&file);
+    const bool lent=cc_save_lend(file);
+    if (!lent) cc_save_settle(&file);
     cc_load_from(file, nullptr);
+    if (lent) cc_pending_files.erase(file);  // (as if read from the file; refused on the disk, cc_save_take says so)
     g_cc_dirty=cc_pending_files.count(file)!=0;
     g_cc_save_at=g_now+1.0;
     wd_sex_sync();
@@ -1131,8 +1140,12 @@ bool g_cg_on = false;  // Opt in with the Dots button for this session.
 struct CcUi {
     HANDLE th = nullptr;
     std::atomic<bool> quit{false};
-    std::mutex mx;
+    std::mutex mx;  // ev, grab and the view's number: held for moments only
+    // panel_handover: the view's own. The menu's thread copies the view under this one, a thousand rows with their texts.
+    // The view is written by the game's thread alone, with both; either is enough to read it.
+    std::mutex vx;
     CcView view;
+    bool owed = false;  // (the game's thread) the last view was not handed over: the menu's thread was copying the one before
     std::vector<CcEv> ev;
     CgPub grab;
     std::atomic<float> aspect{16.f / 9.f};
@@ -2150,14 +2163,20 @@ DWORD WINAPI cc_ui_thread(void*)
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
+        bool news = false;
         {
             std::lock_guard<std::mutex> lk(g_ccui.mx);
-            if (g_ccui.view.ver != g_ccw.v.ver || g_ccui.view.open != g_ccw.v.open)
-                g_ccw.v = g_ccui.view;
+            news = g_ccui.view.ver != g_ccw.v.ver || g_ccui.view.open != g_ccw.v.open;
+            if (news && !g_cfg.panel_handover)
+                g_ccw.v = g_ccui.view, news = false;
             if (g_ccui.grab.ver != g_cgw.p.ver) {
                 g_cgw.p = g_ccui.grab;
                 g_cgw.dirty = true;
             }
+        }
+        if (news) {  // not under mx: this thread can lose its processor in the middle of it, and the game waited then
+            std::lock_guard<std::mutex> own(g_ccui.vx);
+            g_ccw.v = g_ccui.view;
         }
         const CcView& v = g_ccw.v;
         // Release outside the lock. WM_CAPTURECHANGED can send input.
@@ -2293,11 +2312,14 @@ DWORD WINAPI cc_ui_thread(void*)
             if (v.ver != frame.version)
                 g_ccw.rehover = true;  // a new page or new rows under a mouse that has not moved
             g_ccw.interactive=false;
-            const bool presented=su_render(v,g_ccw,W,H,cols) && su_present(wnd,x,y,alpha,moved,cols);
+            g_su_end_ms = 0;
+            const bool ready=su_render(v,g_ccw,W,H,cols);
+            const double drawn = su_motion_ms() - painted;
+            const bool presented=ready && su_present(wnd,x,y,alpha,moved,cols);
             frame.complete(v.ver,presented,GetTickCount64());
             moving = presented && g_sua.busy;
             pause = su_step_ms(su_motion_ms() - painted);
-            su_count(su_motion_ms() - painted);
+            su_count(su_motion_ms() - painted, drawn, g_su_end_ms);
             if (!presented) {
                 g_ccui.panel_ratio.store(0);
                 g_suh.boxes.clear();
@@ -4435,6 +4457,8 @@ void cc_pick_person(int k)
     }
 }
 
+#include "street_look.inc"  // a saved look of somebody who is not on the list (#51)
+
 // ---- saved characters: the sliders and the person they sit on, one file each, per story character ----
 namespace sharing {
 bool backup(const std::filesystem::path&,uint32_t);
@@ -4472,19 +4496,43 @@ std::filesystem::path cc_slot_file(int n)
     swprintf(fn, 64, L"character_%08x_%d.txt", g_cc_who ? g_cc_who : PERSCHAR_LUCIA, n);
     return g_dir / L"modmee_saved" / fn;
 }
-void cc_slots_scan()
+// What lies in the 40 places (pages_beside: read beside the game, nothing of the mod is touched).
+struct CcSlotText {
+    int n = 0;
+    std::string text;
+};
+std::vector<std::filesystem::path> cc_slot_files()
+{
+    std::vector<std::filesystem::path> files;
+    for (int n = 1; n <= 40; ++n)
+        files.push_back(cc_slot_file(n));
+    return files;
+}
+std::vector<CcSlotText> cc_slots_read(const std::vector<std::filesystem::path>& files)
+{
+    std::vector<CcSlotText> got;
+    for (size_t i = 0; i < files.size(); ++i) {
+        CcSlotText t{static_cast<int>(i) + 1, {}};
+        if (page_text(files[i], t.text))
+            got.push_back(std::move(t));
+    }
+    return got;
+}
+modmee::LastAnswer<std::vector<CcSlotText>> g_cc_slots_look;
+unsigned g_cc_slots_news = 0;  // one more with every list
+void cc_slots_take(const std::vector<CcSlotText>& got)
 {
     g_cc_slots.clear();
-    g_cc_slots_at = g_now;
-    for (int n = 1; n <= 40; ++n) {
-        FILE* f = _wfopen(cc_slot_file(n).c_str(), L"rb");
-        if (!f)
-            continue;
+    ++g_cc_slots_news;
+    for (const CcSlotText& t : got) {
+        PageLines f{t.text};
         CcSlot s;
-        s.n = n;
+        s.n = t.n;
         std::string facename;
+        StreetLook street;
         char line[2400];
-        while (fgets(line, sizeof line, f)) {
+        while (f.next(line, sizeof line)) {
+            street_line(line, street);
             if (line[0] == '#' && s.custom.empty())
                 s.custom = ix::saved_name(ix::trim(line));
             {
@@ -4509,11 +4557,10 @@ void cc_slots_scan()
                      (!strncmp(line, "size ", 5) && strncmp(line, "size 0.0000", 11)))
                 ++s.changes;
         }
-        fclose(f);
         if (s.look == "*mandy")  // a character saved by a version before 0.22.5
             s.look = "cs_mandy";
         s.face = s.face || (!s.look.empty() && s.look != "?") || !s.head.empty();
-        s.label = s.look.empty() ? "own look" : s.look;
+        s.label = s.look.empty() ? "own look" : s.look == "?" && g_cfg.street_looks ? street_name(street) : s.look;
         for (const auto& p : g_people)
             if (p.first == s.look)
                 s.label = p.second;
@@ -4525,6 +4572,20 @@ void cc_slots_scan()
             s.label += " with the face of " + facename;
         g_cc_slots.push_back(s);
     }
+}
+// Here and now: after a change of the mod's own.
+void cc_slots_scan()
+{
+    g_cc_slots_at = g_now;
+    g_cc_slots_look.own(g_cc_who);
+    cc_slots_take(cc_slots_read(cc_slot_files()));
+}
+// For the pages that show them. Another character's list is never shown for this one's.
+void cc_slots_page()
+{
+    if (page_reading(g_cc_slots_look, g_cc_who) && !g_cc_slots.empty())
+        g_cc_slots.clear();
+    page_look(g_cc_slots_look, g_cc_who, g_cc_slots_at, 3.0, [files = cc_slot_files()] { return cc_slots_read(files); }, cc_slots_take);
 }
 void cc_start_name(int n)
 {
@@ -4569,6 +4630,7 @@ void cc_slot_new(int want = 0)  // want: ui3's "Save here" on an empty place of 
     else
         g_cc_note = "Saved as character " + std::to_string(n) + ". Use Rename in Saved characters to name it.";
     if (g_cc.page == P_SAVED) cc_start_name(n);
+    street_note();
     logf("creator: saved as character %d (%ls)", n, cc_slot_file(n).filename().c_str());
     tb_after_slot_save(n);  // ui2: its portrait
 }
@@ -4616,6 +4678,7 @@ void cc_slot_replace(int n)
     cc_slots_scan();
     sharing::backup(f, g_cc_who);
     g_cc_note = su_look_title(custom, n) + " now holds this look (the one before is in modmee_saved\\removed).";
+    street_note();
     logf("creator: character %d replaced with the look now (the one before kept in modmee_saved\\removed)", n);
     tb_after_slot_save(n);
 }
@@ -4667,7 +4730,7 @@ void cc_slot_load(int n)
             if (g_people[i].first == look)
                 want = static_cast<int>(i);
     }
-    if (want==-3) g_cc_note="Partial load. Base look unavailable. Check the people list.";
+    if (want==-3 && !street_load(document.lines, look)) g_cc_note="Partial load. Base look unavailable. Check the people list.";
     uint64_t hm = 0;  // the person its head comes from (Lucia only; a name that is not on the list: no mixed head)
     if (!cc_other() && want != -1 && want != -3)
         for (const auto& p : g_people)
@@ -6068,39 +6131,51 @@ struct PeSlot {
 };
 std::vector<PeSlot> g_pe_slots;
 double g_pe_slots_at = -1e9;
-void pe_slots_scan()
+struct PeSlotText {  // (pages_beside: read beside the game, nothing of the mod is touched)
+    std::filesystem::path file;
+    std::string text;
+};
+std::vector<PeSlotText> pe_slots_read(const std::filesystem::path& dir)
+{
+    std::vector<PeSlotText> got;
+    std::error_code ec;
+    std::filesystem::directory_iterator it(dir, ec), end;
+    for (; !ec && it != end && got.size() < 120; it.increment(ec)) {
+        PeSlotText t{it->path(), {}};
+        if (!it->is_regular_file(ec) || t.file.extension() != L".txt" || !page_text(t.file, t.text))
+            continue;
+        got.push_back(std::move(t));
+    }
+    return got;
+}
+modmee::LastAnswer<std::vector<PeSlotText>> g_pe_slots_look;
+void pe_slots_take(const std::vector<PeSlotText>& got)
 {
     g_pe_slots.clear();
-    g_pe_slots_at = g_now;
-    std::error_code ec;
-    std::filesystem::directory_iterator it(g_dir / L"modmee_saved", ec), end;
-    for (; !ec && it != end && g_pe_slots.size() < 120; it.increment(ec)) {
-        const std::filesystem::path path = it->path();
-        if (!it->is_regular_file(ec) || path.extension() != L".txt")
-            continue;
+    for (const PeSlotText& t : got) {
+        const std::filesystem::path& path = t.file;
         PeSlot s;
         std::string custom;
+        StreetLook street;
         s.file = path;
         const std::wstring fn = path.filename().wstring();
         unsigned who = 0;
         int n = 0;
         if (swscanf(fn.c_str(), L"character_%8x_%d.txt", &who, &n) == 2)
             s.who = who, s.n = n;
-        FILE* f = _wfopen(path.c_str(), L"rb");
-        if (!f)
-            continue;
+        PageLines f{t.text};
         char line[2400];
-        while (fgets(line, sizeof line, f)) {
+        while (f.next(line, sizeof line)) {
             if (line[0] == '#' && custom.empty()) custom = ix::saved_name(ix::trim(line));
+            street_line(line, street);
             if (!strncmp(line, "look ", 5))
                 s.look = trim(line + 5);
-            else if (line[0] != '#' && strncmp(line, "size 0.0000", 11) && strncmp(line, "headfrom ", 9) && trim(line).size() > 2)
+            else if (line[0] != '#' && strncmp(line, "size 0.0000", 11) && strncmp(line, "headfrom ", 9) && strncmp(line, "lookmodel ", 10) && trim(line).size() > 2)
                 ++s.changes;
         }
-        fclose(f);
         if (s.look == "*mandy")
             s.look = "cs_mandy";
-        std::string on = s.look.empty() ? "own look" : s.look;
+        std::string on = s.look.empty() ? "own look" : s.look == "?" && g_cfg.street_looks ? street_name(street) : s.look;
         for (const auto& pp : g_people)
             if (pp.first == s.look)
                 on = pp.second;
@@ -6116,6 +6191,10 @@ void pe_slots_scan()
         g_pe_slots.push_back(std::move(s));
     }
     std::sort(g_pe_slots.begin(), g_pe_slots.end(), [](const PeSlot& a, const PeSlot& b) { return a.label < b.label; });
+}
+void pe_slots_page()  // for the pages that show them
+{
+    page_look(g_pe_slots_look, 0, g_pe_slots_at, 3.0, [dir = g_dir / L"modmee_saved"] { return pe_slots_read(dir); }, pe_slots_take);
 }
 void pe_look_pick(int i);
 extern uint32_t g_wd_gen;  // wear_ui.inc
@@ -6206,7 +6285,7 @@ void pe_put_saved(int idx)
     WearSet w = (own_sex && s.sex && own_sex != s.sex) ? alt : own;
     w.was.clear(), w.base.clear();  // (what Lucia or Jason wore before a pick: not this person's)
     s.wear = std::move(w);
-    ++g_wd_gen;
+    wd_revision_on();
     s.changed();
     char b[200];
     snprintf(b, sizeof b, ": %d sliders, %zu wardrobe kinds%s. Press Apply to all - every ", put, s.wear.kinds.size(), lm && lm != s.model ? ", the look" : "");
@@ -6249,10 +6328,40 @@ struct CompanionChoice {
     uint64_t model = 0;
     std::vector<Item> source;
     bool native=false;
+    // GUESS (0.42.5, ini other_head=1, #80): the head copied onto them (their saved set, checked by companion_tick). Up to
+    // 0.42.4 only the one you play wore it: the other stood in the world with their own head and the face sliders made for
+    // the copied one. `left`: the head they still wear although the set has none or another one now.
+    facecopy::Face face, left;
+    bool drop_part=false;  // (as wd_face_drop_part)
+    bool heads=false;      // other_head as it was then: written to modmee.ini while the game runs, it counts at once
+    std::vector<Item> beneath(const std::vector<Item>& items) const {  // the list with their own head back under it
+        if (!native || (!face.on() && !left.on())) return items;
+        std::vector<Item> mine;
+        const auto own=[&](const auto& parts) {
+            for (const auto& p:parts)
+                if (p.place==facecopy::P_HEAD || p.place==facecopy::P_FACE || p.place==facecopy::P_TEETH) mine.push_back({p.h,p.variant});
+        };
+        if (who==PERSCHAR_LUCIA) own(story_body::lucia);
+        else if (who==PERSCHAR_JASON) own(story_body::jason);
+        return facecopy::beneath(facecopy::beneath(items,face,mine,&story_body::place),left,mine,&story_body::place);
+    }
+    bool head_on(const std::vector<Item>& row) const {  // the copied head is in the list
+        return native && face.on() && std::all_of(face.pieces.begin(),face.pieces.end(),[&](const Item& p) {
+            return std::any_of(row.begin(),row.end(),[&](const Item& i) { return i.h==p.h && i.v==p.v; });
+        });
+    }
+    // The list as they should wear it: with the copied head once its owner is there (or when it is on already), else with
+    // their own one.
+    std::vector<Item> headed(const std::vector<Item>& row, bool owner_in) const {
+        if (!native || row.empty() || (!face.on() && !left.on())) return row;
+        const bool on=owner_in || head_on(row);
+        const auto bare=beneath(row);
+        return face.on() && on ? facecopy::overlay(bare,face,&story_body::place,drop_part) : bare;
+    }
     bool valid(const std::vector<Item>& items) const {
         if (items.empty()) return false;
         for (const auto& i : items) if (!i.h || in(zt::CHILD_ITEMS,i.h)) return false;
-        if (native) return story_body::own(who,story_body::inspect(items));
+        if (native) return story_body::own(who,story_body::inspect(beneath(items)));
         if (!model || source.empty()) return false;
         return story_body::selected(story_body::inspect(items),items,source,g_cfg.body_meshes,who);
     }
@@ -6328,6 +6437,7 @@ WorldSelf& wself_of(uint32_t who)
     }
     return w;
 }
+#include "record_beside.inc"
 bool wself_save(const WorldSelf& w)
 {
     wchar_t fn[48];
@@ -6343,7 +6453,7 @@ bool wself_save(const WorldSelf& w)
         snprintf(line,sizeof line,"item %08x %08x\n",i.h,i.v);
         body+=line;
     }
-    if (save_snapshot(g_dir/fn,SnapshotKind::World,w.who,body)) return true;
+    if (record_beside(g_dir/fn,w.who,body) || save_snapshot(g_dir/fn,SnapshotKind::World,w.who,body)) return true;
     logf("world copy: could not save %08x, previous file unchanged",w.who);
     return false;
 }
@@ -7967,6 +8077,15 @@ void clear_outfit_pick() { g_outfit_pick = {}; g_style_pick = {}; }
 // look_stays (0.42.4): the choice goes on counting after a later change of the visit that does not undo it. Every place that
 // moves the set's revision on asks this first. 0: as in 0.42.3, the first later change ends it
 bool pick_stays(const OutfitPick& pick) { return g_cfg.look_stays && pick.current(g_cc_who); }
+// The revision moves on for something beside the choice: the fit of a haircut, an import in or out of the lists, a
+// person's own pieces. The choice stays as it is.
+void wd_revision_on()
+{
+    const bool outfit = pick_stays(g_outfit_pick), style = pick_stays(g_style_pick);
+    ++g_wd_gen;
+    if (outfit) g_outfit_pick.revision = g_wd_gen;
+    if (style) g_style_pick.revision = g_wd_gen;
+}
 bool wardrobe_edited(uint32_t who)
 {
     return g_game_open_who==who && g_cc_who==who &&
@@ -8422,6 +8541,7 @@ void cc_unfreeze_tick()
 // others ran, the copy is let go of. cc_orphan_tick deletes it from inside its script, should that ever run again.
 bool same_h(vise::NativeHandle a, vise::NativeHandle b);
 extern float g_ccam_doll_up;
+#include "copy_warm.inc"  // F5 opened again: the clothes of its last copy stay loaded for a while
 void cc_doll_alone(CcDoll& d)
 {
     if (!g_cfg.editor_copy_watch)
@@ -8462,6 +8582,7 @@ void cc_doll_alone(CcDoll& d)
     }
     if (coll_valid(d.coll))
         coll_release(d.coll);
+    copy_warm::drop("the game script of the copy stopped");
     ch_left(d, false, true);
     if (stands && d.ptr)
         g_doll_leaving = d.ptr;
@@ -8881,6 +9002,7 @@ void cc_doll_tick()
             g_cc_note = g_pe.label + ": preview only. Recovery copies keep edited drafts. Apply to all updates matching NPCs.";
             if (g_npc.variant) variants::attach();
         } else if (d.ptr && d.who) {
+            copy_warm::came(d);
             // F5 can open before the player has a verified base. Keep this
             // untouched copy's defaults local to this preview, before mirroring.
             std::vector<std::pair<uint32_t, float>> preview;
@@ -9062,6 +9184,7 @@ void cc_doll_tick()
                 g_pe = PeSession{};
             }
             if (g_subj.on) {
+                tk_lap("the stand-in: its body");
                 if (g_cc_dirty)
                     cc_save();  // the stand-in's character, to their own file
                 const uint32_t real = g_subj.real_who;
@@ -9080,6 +9203,7 @@ void cc_doll_tick()
                     if (!d.crossed)
                         wself_snapshot(g_subj.who, d.ptr, g_subj.who == real || relook || !subj_pieces_ready() ? vise::NativeHandle{} : d.h, true, body);
                 }
+                tk_lap("closing: what is kept");
                 if (relook && g_ol.who == d.who) {  // the copy is made again and the editor stays open: nothing closes
                     if (look_to) {
                         // to the body of the look's own person: his look machine rests until that copy stands - it must not
@@ -9146,6 +9270,7 @@ void cc_doll_tick()
             if (coll_valid(d.coll))
                 coll_release(d.coll);
             ch_left(d, relook, gone);  // SMOOTH: does the close put anything on the played one? Then he stays hidden until it is on
+            copy_warm::leaves(d, gone, relook);  // (while it still stands: what it wears never leaves memory in between)
             g_doll_leaving = d.ptr;
             doll_forget(d.ptr);
             const vise::NativeHandle was_h = d.h;
@@ -9923,13 +10048,14 @@ void cc_cam_tick(uintptr_t custom=0)  // open: every tick the point the camera c
             }
             {  // 0.42.3: what the menu's own thread did meanwhile, and how often its rows were built
                 const uint32_t whole = g_suct.whole.exchange(0), part = g_suct.part.exchange(0), same = g_suct.same.exchange(0), faded = g_suct.faded.exchange(0);
-                const uint64_t points = g_suct.points.exchange(0), us = g_suct.us.exchange(0);
+                const uint64_t points = g_suct.points.exchange(0), us = g_suct.us.exchange(0), end_us = g_suct.end_us.exchange(0), give_us = g_suct.give_us.exchange(0);
                 const uint32_t longest = g_suct.longest.exchange(0), drawn = whole + part + same;
                 static uint32_t built0 = 0;
                 const uint32_t built = cc_rows_builds();
                 logf("editor menu: %u pictures drawn, %.1f ms each (longest %.1f): %u handed over whole, %u in part, %u not at all (nothing changed), %u steps of the fade; %.1f MB to Windows; "
-                     "its rows were built %u times",
-                     drawn, drawn ? us / 1000.0 / drawn : 0.0, longest / 1000.0, whole, part, same, faded, points * 4 / 1e6, built - built0);
+                     "its rows were built %u times; of each picture %.1f ms were Direct2D's last call (panel_software %s) and %.1f ms the hand-over",
+                     drawn, drawn ? us / 1000.0 / drawn : 0.0, longest / 1000.0, whole, part, same, faded, points * 4 / 1e6, built - built0,
+                     drawn ? end_us / 1000.0 / drawn : 0.0, g_su.by_cpu ? "on" : g_cfg.panel_software ? "refused by Windows" : "off", drawn ? give_us / 1000.0 / drawn : 0.0);
                 built0 = built;
             }
         }
@@ -12146,6 +12272,7 @@ void cc_build(CcView& v)
     v.rows.reserve(room);
     v.modelShelf=false;v.modelStatus.clear();v.modelBack=-1;
     v.fitsList=0;
+    v.lead=v.studio=-1;
     v.dye_session = 0;
     v.card_style = 0;
     static appearance::ViewSession session;
@@ -12545,8 +12672,7 @@ void cc_build(CcView& v)
         }
     } else if (g_cc.page == P_OUTFITS) {  // shop-ui (12-10): saved outfits
         v.keys = "Up/Down choose   Enter: put that outfit on   Type a name: find a person's outfit   Delete: remove a saved one   Ctrl+Z undo   Esc or F5 close";
-        if (g_now - g_su_outfits_at > 3.0)
-            su_outfits_scan();
+        su_outfits_page();
         const int body = wd_clothing_body();
         cc_row(v, 2, "OUTFITS - " + cc_upper(who));
         cc_defaults_row(v);
@@ -12614,8 +12740,7 @@ void cc_build(CcView& v)
         v.keys = "Enter: load   F2: name copy   Ctrl+C: share   Ctrl+V: import";
         cc_row(v,2,"Saved characters");
         sharing::rows(v);
-        if (g_now - g_pe_slots_at > 3.0)
-            pe_slots_scan();
+        pe_slots_page();
         cc_row(v, 2, "PUT A SAVED CHARACTER ON " + cc_upper(g_pe.label));
         cc_row(v, 4, "A character you saved for Lucia or Jason goes onto " + g_pe.label + ": the look it sits on, its body sliders, size, skin tone and wardrobe pieces. "
                      "A woman's goes on women, a man's on men.");
@@ -12624,6 +12749,8 @@ void cc_build(CcView& v)
                    A_PE_SAVE, g_pe.session, su_pe_save_value(), g_pe.dirty);
         else
             cc_row(v, 4, "Reading " + g_pe.label + "'s body ...");
+        if (page_reading(g_pe_slots_look))
+            cc_row(v, 4, "Reading your saved characters...");
         for (size_t i = 0; i < g_pe_slots.size(); ++i) {
             const PeSlot& ps = g_pe_slots[i];
             snprintf(b, sizeof b, "%d change%s", ps.changes, ps.changes == 1 ? "" : "s");
@@ -12632,8 +12759,7 @@ void cc_build(CcView& v)
         ix_rows(v);
     } else if (g_cc.page == P_SAVED) {
         v.keys = "Enter: load   Ctrl+F: copy face   F2: rename   Ctrl+C: share file   Ctrl+V: import file   Delete: remove";
-        if (g_now - g_cc_slots_at > 3.0)
-            cc_slots_scan();
+        cc_slots_page();
         cc_row(v, 2, who + "'s saved characters");
         fc_rows(v, false);  // Copy face: Keep / Cancel of a preview, Restore original face
         cc_row(v, 0, "Restore last checked appearance", A_RESTORE_ENTRY, 0, cc_entry().ready() ? "Before F5" : "Unavailable");
@@ -12663,7 +12789,9 @@ void cc_build(CcView& v)
             cc_row(v,7,std::string(sections[i])+"\x1f" "Random|Keep",A_KEEP_PART,i,cc_flags(2,cc_options().locked(i)));
         cc_row(v, 0, cc_options().keepLook() ? "Surprise me: unlocked parts" : "Surprise me: a whole random character", A_SURPRISE_ALL, 0,
                cc_options().keepLook() ? "Keep base look" : "save it if you like it");
-        if (g_cc_slots.empty())
+        if (page_reading(g_cc_slots_look, g_cc_who))
+            cc_row(v,4,"Reading your saved characters...");
+        else if (g_cc_slots.empty())
             cc_row(v,4,"No story slots for this character yet. Save current character or import a copied file.");
         ix_rows(v);
         cc_row(v, 2, "Tools");
@@ -13452,6 +13580,13 @@ void cc_try_marks(CcView& v)
     }
 }
 #include "rows_rest.inc"  // rows_once: when they are built again
+// One of the menu's locks for the game's thread. panel_handover=0 waits for it, as up to 0.42.4.
+bool cc_panel_lock(std::unique_lock<std::mutex>& lock)
+{
+    if (g_cfg.panel_handover) return lock.try_lock();
+    lock.lock();
+    return true;
+}
 // made: rows built earlier in this tick, from the state made_sign says; nothing was done since (rows_once)
 void cc_publish_rows(CcView* made, uint64_t made_sign)
 {
@@ -13484,6 +13619,7 @@ void cc_publish_rows(CcView* made, uint64_t made_sign)
     }
 #ifdef MODMEE_LOCAL_GARMENTS
     if(!g_pe.on && !g_cc.cmp && !g_wear_cross)iu_select(v);
+    gs_aim(v);  // Custom clothing: a new page opens on its own rows
 #endif
     if(g_ink_groups.focus){
         g_ink_groups.focus=false;
@@ -13548,7 +13684,16 @@ void cc_publish_rows(CcView* made, uint64_t made_sign)
     cc_ui3_esc(v);
     cc_slider_keys(v);
     finder_ui::draw(v);
-    std::lock_guard<std::mutex> lk(g_ccui.mx);
+    // panel_handover: the game never waits for the menu's thread. While that one copies the view before (or takes a click)
+    // this one is not handed over: the next tick builds it again, as it is then.
+    std::unique_lock<std::mutex> own(g_ccui.vx, std::defer_lock), lk(g_ccui.mx, std::defer_lock);
+    if (!cc_panel_lock(own) || !cc_panel_lock(lk)) {
+        g_ccui.owed = true;
+        g_rows.forget();
+        tk_lap("editor: rows to the screen");
+        return;
+    }
+    g_ccui.owed = false;
     if (!g_ccui.view.import_id) {
         const bool opening=v.open && !g_ccui.view.open;
         publish_panel(g_ccui.view,std::move(v));
@@ -13977,6 +14122,7 @@ void cc_toggle()
     g_cc.open = !g_cc.open;
     cc_menu_controls();  // claim the opening frame and release the trainer page on close
     if (g_cc.open) {
+        copy_warm::opened();
         ++g_shape_starts;  // slider_return: what the game has taken of the body is asked for once more
         g_cc_note.clear();  // shop-ui: a note from the last visit (or from the world while it was closed) is old news
         ol_stop_replay();  // report the selection and release a pending automatic request before F5 reads it
@@ -13995,6 +14141,7 @@ void cc_toggle()
     cpy_log(g_cc.open ? "at the open" : "at the close");  // copy modes: whose parts are on (beside orig.inc's "match:" lines)
     cc_guard(g_cc.open);
     cc_pad_toggle();
+    tk_lap("F5: opening or closing");
     cc_publish();
 }
 void cc_reset_all()
@@ -15304,7 +15451,8 @@ void cg_tick()
     if (!(g_cg_on && g_cc.open && !g_pe.on && !(g_subj.on && g_subj.cross))) {  // no dots on the look's own body (they would move his sliders)
         g_cg_shown = 0;  // a dot event still on its way finds no dot
         if (was) {
-            std::lock_guard<std::mutex> lk(g_ccui.mx);
+            std::unique_lock<std::mutex> lk(g_ccui.mx, std::defer_lock);
+            if (!cc_panel_lock(lk)) return;  // (the next tick takes the dots off)
             g_ccui.grab = CgPub{};
             g_ccui.grab.ver = ++ver;
         }
@@ -15391,8 +15539,8 @@ void cg_tick()
     }
     g_cg_shown = p.n;
     p.ver = ++ver;
-    std::lock_guard<std::mutex> lk(g_ccui.mx);
-    g_ccui.grab = p;
+    std::unique_lock<std::mutex> lk(g_ccui.mx, std::defer_lock);
+    if (cc_panel_lock(lk)) g_ccui.grab = p;  // (else the next tick's)
 }
 #endif
 // ---- Everyone else out of the picture while the editor is open (owner 12-08: "while editing can we hide all other
@@ -15803,6 +15951,7 @@ void cc_tick()
     wd_sex_sync();  // the wardrobe set for the body the edited character shows now
     su_surprise_tick();  // shop-ui: a whole random character's clothes, once its look is on
     lc_tick();           // "Their clothes too": a picked person's clothes, once their look is on
+    own_head_tick();     // copy modes: a whole look went off for the own head - its body and clothes, once the own look is on
     tk_lap("editor: who, surprise, their clothes");
     if (!g_cc.loaded && (g_who_played || g_now > 8.0)) {  // wait until it is known who is played
         g_cc.loaded = true;
@@ -15816,6 +15965,7 @@ void cc_tick()
     cc_who_tick();
     walk_tick();  // walkstyle: the pick onto the played one, at the game's events only
     tk_lap("the stand-in: who, walk");
+    copy_warm::tick();
     cc_doll_tick();
     tk_lap("the stand-in: its body");
     motion_preview::tick();
@@ -15959,6 +16109,7 @@ void cc_tick()
     if (cc_file_blocked && !g_cc_dirty && g_now >= cc_file_again && !lc_unconfirmed() && !g_cc.cmp && !fc_pending())
         cc_file_retry();
     cc_save_take();
+    records_take();
     if (g_cc_dirty && !g_cc_saving && !lc_unconfirmed() && g_now >= g_cc_save_at && !g_cc.cmp && !fc_pending())  // (a face previewed: saved once kept or cancelled)
         cc_save();
     tk_lap("the character's file");
@@ -15995,6 +16146,7 @@ void cc_tick()
         g_cc.sel = g_cpad.tab_sel;
     }
     if (pad_toggle && g_cc.open) cc_pad_closing(g_cpad.combo);
+    tk_lap("F5: the key and the pad");
     if (g_wd_close_fit.take((f5 && front) || pad_toggle)) {
         if (!g_cc.open) {
             if (!g_subj.on && !ch_hold() && !g_load_now && !g_load_screen) tk_game_sample();
@@ -16002,11 +16154,13 @@ void cc_tick()
         }
         cc_toggle();
     }
+    if (g_ccui.owed && !g_cc.open) cc_publish();  // closed while the menu's thread copied: it has to be told
     std::vector<CcEv> evs;
     {
-        std::lock_guard<std::mutex> lk(g_ccui.mx);
-        evs.swap(g_ccui.ev);
+        std::unique_lock<std::mutex> lk(g_ccui.mx, std::defer_lock);
+        if (cc_panel_lock(lk)) evs.swap(g_ccui.ev);  // (else in the next tick)
     }
+    tk_lap("F5: the menu's clicks");
     g_editor_beat.store(GetTickCount64());  // the F5 window's input is being read (steady::PanelGuard)
     g_panel_loading.store(false);
     if (g_cc.open) {  // rel31: any editor input pauses the card pictures (thumbs.inc tb_cam_over / tb_tick)
@@ -16691,6 +16845,7 @@ void cc_shutdown()
     cc_guard(false);  // a reload with the editor open: he can be hurt again as he could before
     cc_lock(false, "the mod unloads");  // #15
     holds_drop();
+    copy_warm::drop("Modmee is unloaded");
     if (g_ccm.st)
         cc_meas_end("the mod is being reloaded");
     cc_cmp(false);
@@ -16756,7 +16911,7 @@ void cc_force_close(const char* why)
         careful("giving the menu buttons back", [] { cc_menu_controls(); });
     }
     {
-        std::lock_guard<std::mutex> lock(g_ccui.mx);
+        std::scoped_lock lock(g_ccui.vx, g_ccui.mx);
         g_ccui.view.open = false;
         g_ccui.ev.clear();
     }

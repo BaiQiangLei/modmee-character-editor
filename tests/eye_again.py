@@ -103,7 +103,7 @@ uintptr_t real_player_ptr() { return me; }
 bool who_fresh() { return true; }
 namespace clothing_rgb { bool busy() { return cloth_busy; } bool eligibleWorld() { return !held; } }
 namespace material_rgb { bool irisOpen = true; struct { int rgb = 0; void reset() { rgb = 0; } } irisColour; }
-struct Cfg { bool eye_worker = true, eye_again = true; } g_cfg;
+struct Cfg { bool eye_worker = true, eye_again = true, eye_follow = false, eye_facts = false; } g_cfg;
 namespace story_body {
 constexpr uint32_t face = 0x77;
 std::set<uint32_t> known;                // the eye pieces whose place the game's tables have now
@@ -124,6 +124,7 @@ std::atomic<uint32_t> g_seen{0};
 bool pools_again;
 namespace pool {
 bool g_fault; int g_mounts; std::set<uint64_t> in;
+bool sig(uintptr_t, std::initializer_list<uint8_t>) { return false; }  // (a game that does not say what it draws: eye_drawn.py has the other)
 bool resolves(uint64_t k) { return in.count(k); }
 int mount(const std::string&, uint64_t k, std::string&) { in.insert(k); ++g_mounts; return 1; }
 }

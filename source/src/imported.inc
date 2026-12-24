@@ -158,15 +158,67 @@ int removePick=-1,removeArmed=-1;
 uint64_t removeUntil=0;
 bool rescan=false;
 std::filesystem::path folder(){return g_dir/L"modmee_characters";}
-bool present(int i){
-    if(i<0||i>=8||blocked32[i])return false;
+bool complete(const std::filesystem::path& mod,int i){
     std::error_code ec;
-    auto root=folder()/std::to_wstring(i);
-    return std::filesystem::is_regular_file(g_dir/(L"modmee_character_"+std::to_wstring(i)+L".asi"),ec) &&
+    auto root=mod/L"modmee_characters"/std::to_wstring(i);
+    return std::filesystem::is_regular_file(mod/(L"modmee_character_"+std::to_wstring(i)+L".asi"),ec) &&
         std::filesystem::is_regular_file(root/L"modmee_people.txt",ec) &&
         std::filesystem::is_regular_file(root/L"custom.txt",ec) &&
         std::filesystem::is_regular_file(root/L"pack"/L"verified.txt",ec) &&
         std::filesystem::is_regular_file(root/L"modmee.log",ec);
+}
+// What lies in the eight places (pages_beside: asked beside the game, nothing of the mod is touched).
+struct Places {
+    struct One {
+        bool installed=false,complete=false,restart=false;
+        bool credited=false,linked=false;
+        std::string credit,name;
+        int old=-1;
+        unsigned original=0;
+    } at[8];
+    bool selected=false;
+    int pick=-1;
+    unsigned kit=0;
+};
+Places askPlaces(const std::filesystem::path& mod){
+    Places p;
+    const auto folder=mod/L"modmee_characters";
+    std::ifstream f(folder/L"selected.txt");
+    p.selected=bool(f>>p.pick>>p.kit);
+    for(int k=0;k<8;++k){
+        auto& one=p.at[k];
+        const auto root=folder/std::to_wstring(k);
+        std::error_code ec;
+        // A removed slot the game still has loaded waits for the next game start: not listed.
+        one.installed=std::filesystem::is_directory(root,ec)&&!std::filesystem::exists(root/L"remove-pending.txt",ec);
+        one.complete=complete(mod,k);
+        if(!one.installed)continue;
+        std::ifstream credit(root/L"CREDIT.txt");
+        if(credit){
+            char line[3072]{};
+            credit.getline(line,sizeof line);
+            one.credited=true;
+            one.credit=line;
+            one.restart=!std::filesystem::exists(root/L"modmee.log",ec) &&
+                std::filesystem::is_regular_file(root/L"pack"/L"verified.txt",ec) &&
+                std::filesystem::is_regular_file(mod/(L"modmee_character_"+std::to_wstring(k)+L".asi"),ec);
+        }
+        std::ifstream label(root/L"custom.txt");
+        char buf[64]{};
+        label.getline(buf,sizeof buf);
+        one.name=buf;
+        std::ifstream link(root/L"retry-for.txt");
+        one.linked=bool(link>>one.old>>one.original);
+    }
+    return p;
+}
+Places places;                        // as the page saw them last
+modmee::LastAnswer<Places> placesLook;
+double placesAt=-1e9;
+bool present(int i){
+    if(i<0||i>=8||blocked32[i])return false;
+    if(g_cfg.pages_beside && !page_reading(placesLook))return places.at[i].complete;
+    return complete(g_dir,i);
 }
 int locate(int first){
     for(int n=0;n<8;n++)if(present((first+n)%8))return (first+n)%8;
@@ -179,16 +231,19 @@ void fail(const std::string& why){
 void rows(CcView& v){
     const bool importPending=importSwitch.pending();
     if(!row::lead() || g_subj.cross || g_pe.on)return;
-    static uint64_t due=0;
     static int last=-1, display=-1;
     static int count=0;
     static bool installed=false;
     const auto now=GetTickCount64();
-    if(!importSwitch.busy() && (now>=due || display!=choice || rescan)) {
-        due=now+500;rescan=false;
-        int i=-1;unsigned kit=0;
-        std::ifstream f(folder()/L"selected.txt");
-        installed=bool(f>>i>>kit);
+    bool news=false;
+    if(!importSwitch.busy()) {
+        if(rescan || (!g_cfg.pages_beside && display!=choice))placesAt=-1e9;
+        rescan=false;  // (once: asked again with every picture, a slow disk would never get to answer)
+        page_look(placesLook,0,placesAt,.5,[mod=g_dir]{return askPlaces(mod);},[&](Places got){places=std::move(got);news=true;});
+    }
+    if(!importSwitch.busy() && (news || (display!=choice && !page_reading(placesLook)))) {
+        const int i=places.pick;const unsigned kit=places.kit;
+        installed=places.selected;
         // A held original still identifies the requested character. Let
         // groupCopies redirect it only through verified retry links.
         if(installed && i>=0 && i<8 && (present(i) || blocked32[i]) && kit32[i]==kit && i!=last)choice=last=i;
@@ -197,45 +252,37 @@ void rows(CcView& v){
         count=0;
         for(int k=0;k<8;++k){
             auto& slot=library[k];
-            const auto root=folder()/std::to_wstring(k);
-            std::error_code ec;
-            // A removed slot the game still has loaded waits for the next game start: not listed.
-            slot.installed=std::filesystem::is_directory(root,ec)&&!std::filesystem::exists(root/L"remove-pending.txt",ec);
+            const auto& one=places.at[k];
+            slot.installed=one.installed;
             slot.ready=false;
             if(!slot.installed)continue;
             ++count;
             slot.ready=present(k);
             slot.credit.clear();
             slot.needsRestart=false;
-            std::ifstream credit(root/L"CREDIT.txt");
-            if(credit){
-                char line[3072]{};
-                credit.getline(line,sizeof line);
-                slot.credit=line;
+            if(one.credited){
+                slot.credit=one.credit;
                 for(auto& c:slot.credit)if((unsigned char)c<32||c=='|')c=' ';
-                slot.needsRestart=!slot.ready && !blocked32[k] &&
-                    !std::filesystem::exists(root/L"modmee.log",ec) &&
-                    std::filesystem::is_regular_file(root/L"pack"/L"verified.txt",ec) &&
-                    std::filesystem::is_regular_file(g_dir/(L"modmee_character_"+std::to_wstring(k)+L".asi"),ec);
+                slot.needsRestart=!slot.ready && !blocked32[k] && one.restart;
             }
-            std::ifstream label(root/L"custom.txt");
-            char buf[64]{};
-            label.getline(buf,sizeof buf);
-            slot.name=*buf?buf:"Unnamed model";
+            slot.name=one.name.empty()?"Unnamed model":one.name;
             for(auto& ch:slot.name)if(ch<32||ch>126||ch=='|')ch=' ';
         }
         int older[8];
         for(auto& old:older)old=-1;
         for(int k=0;k<8;k++){
             if(!library[k].installed)continue;
-            int old=-1;unsigned original=0;
-            std::ifstream link(folder()/std::to_wstring(k)/L"retry-for.txt");
-            if(!(link>>old>>original)||old<0||old>=8||k==old||kit32[old]!=original||
+            const int old=places.at[k].old;const unsigned original=places.at[k].original;
+            if(!places.at[k].linked||old<0||old>=8||k==old||kit32[old]!=original||
                !library[old].installed||library[old].name!=library[k].name)continue;
             older[k]=old;
         }
         count-=modmee::models::groupCopies(library,older,choice);
         display=choice;
+    }
+    if(page_reading(placesLook)){
+        cc_row(v,4,"Reading your imported characters...");
+        return;
     }
     if((installed||count) && !modmee::compat::models(g_host.get())){
         cc_row(v,4,"Imported models need VISE 0.5.2 or newer with hooks.");

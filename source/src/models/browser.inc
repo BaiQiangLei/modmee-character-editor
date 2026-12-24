@@ -78,6 +78,8 @@ string importName(){
 void reset(){
     b={};g_cc.search.clear();jump();
 }
+// windows.cpp: WebDays, written again after every download; signOut deletes the cookies of the window.
+constexpr const char* signInLasts="The sign-in lasts up to 30 days, counted again from each download. Sign out on this PC ends it at once.";
 void begin(string mode){
     if(b.busy)return;
     if(!b.configured && !(mode=="search"&&!b.hub))return;
@@ -85,6 +87,7 @@ void begin(string mode){
         b.mode.clear();b.message="Sign in first.";jump();return;
     }
     std::vector<string> args{"models","--provider",b.hub?"hub":"sf","--mode",mode};
+    if(mode=="login"&&!b.hub&&!g_cfg.clear_words)args.insert(args.end(),{"--title","plain"});  // the window keeps one title, as in 0.42.4
     if(mode=="search"){
         if(b.query.empty()){b.message="Type a search or pick a quick search.";return;}
         args.insert(args.end(),{"--query",b.query,"--sort",std::to_string(b.sort)});
@@ -149,8 +152,7 @@ void slotView(CcView& v,auto& button,auto& help){
 bool slotHeld(int n){return ms::loaded(n)&&!ms::retireReady(n);}
 void stopJob(){
     if(!b.busy||b.cancelling||finishing())return;
-    if(g_run)g_run->cancelled=true;
-    if(g_run && g_run->job)TerminateJobObject(g_run->job,2);
+    if(g_run)g_run->end();
     b.cancelling=true;
     ++rev;
 }
@@ -224,7 +226,7 @@ void tick(){
             long long until=answer.starts_with("models until ")?std::strtoll(answer.c_str()+13,nullptr,10):0;
             if(until>std::time(nullptr)){
                 b.expiry=until;
-                if(b.mode=="login")b.message=b.hub?"Signed in for this Windows session.":"Signed in to Sketchfab on this PC.";
+                if(b.mode=="login")b.message=b.hub?"Signed in for this Windows session.":string("Signed in to Sketchfab on this PC.")+(g_cfg.clear_words?string(" ")+signInLasts:"");
             }else if(b.mode=="login")b.message="Sign-in failed. Try again.";
         }
     }
@@ -271,6 +273,10 @@ void rows(CcView& v){
             else{
                 help("Sign in to Sketchfab in the window that opened. It closes by itself when you are signed in.");
                 help("Your login stays in that Modmee window on this PC. Modmee never sees your password.");
+                if(g_cfg.clear_words){
+                    help("The title of the window names the site that is open. Read it before you type a password.");
+                    help(signInLasts);
+                }
             }
         }else help(b.cancelling?"Cancelling...":std::to_string(b.pct)+"%   "+b.step);
         if(!b.cancelling&&!finishing())button(b.mode=="login"?"Cancel sign-in":"Cancel",Stop);

@@ -188,6 +188,21 @@ def fixtures(base):
     f['scene.bin'] = bytes(100 << 20)
     (base / 'big.zip').write_bytes(make_zip(f))
 
+    # Descriptions that go very deep or in a circle: read by a loop or refused, never by one call per level.
+    def under(count, more):
+        """The scene hangs below a chain of empty nodes; the last one also names what more() says."""
+        def change(d):
+            first, scene = len(d['nodes']), d['scenes'][d.get('scene', 0)]
+            d['nodes'] += [dict(children=[first + i + 1]) for i in range(count - 1)]
+            d['nodes'].append(dict(children=scene['nodes'] + more(first)))
+            scene['nodes'] = [first]
+        return change
+    variant('node-chain.zip', under(20000, lambda first: []))
+    variant('node-circle.zip', under(20000, lambda first: [first, first + 19999]))
+    f = dict(files)
+    f['scene.gltf'] = json.dumps(dict(doc, extras=0)).encode()[:-2] + b'[' * 200000 + b']' * 200000 + b'}'
+    (base / 'deep-text.zip').write_bytes(make_zip(f))
+
 
 if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == '--export':
@@ -198,4 +213,9 @@ if __name__ == '__main__':
             fixtures(folder / 'fixtures')
             subprocess.run([os.environ.get('CXX', 'clang++'), '-std=c++20', '-O0', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                             '-Isource/src', 'tests/model_delivery.cpp', '-o', folder / 'check'], cwd=ROOT, check=True)
-            subprocess.run([folder / 'check', folder / 'fixtures'], cwd=folder, check=True)
+
+            # 1 MB of stack: what Windows gives the program that reads the archives (modmee_online.exe, main thread).
+            import resource
+            room = 1 << 20, resource.getrlimit(resource.RLIMIT_STACK)[1]
+            subprocess.run([folder / 'check', folder / 'fixtures'], cwd=folder, check=True,
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_STACK, room))

@@ -70,11 +70,12 @@ Row companion_clothes(const Row& r){return contains(r,clothes.h)?Row{clothes}:Ro
 struct CopyAppearance {static bool keeps(Row,Row){return true;}};
 struct {Row bad; Row garments(Row){return {};} Row restore(Row,Row){return {};} bool from_switch=false;} entry;
 struct {Row source{donor};bool valid(const Row& row){return contains(row,donor.h);} uint64_t model=4;bool native=false;
-    bool complete(const Row& row){return valid(row);} Row style_native(const Row& row){return row;}} choice;
+    bool complete(const Row& row){return valid(row);} Row style_native(const Row& row){return row;}
+    facecopy::Face face;Row headed(const Row& row,bool){return row;}Row beneath(const Row& row){return row;}bool head_on(const Row&){return false;}} choice;
 namespace vise {struct NativeHandle {unsigned lo,hi;};}
 bool companion_available(uint32_t,int){return true;}
 """ + section('dressgate.inc','struct RefusedPiece {','bool companion_available(') + section(
-    'dressgate.inc','struct CompanionActor {','std::unordered_map<uintptr_t,CompanionActor>') + section(
+    'dressgate.inc','struct CompanionHead {','std::unordered_map<uintptr_t,CompanionActor>') + section(
     'wear_ui.inc','bool wd_exact_same(', 'bool wd_exact_live(') + r"""
 struct Output{Row want;char look[12]{};};
 std::vector<Output> g_gt_outs;

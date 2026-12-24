@@ -13,7 +13,7 @@ code=code.replace('struct WearSet{};\nbool wd_read_line(const char*,WearSet&){re
 namespace modmee::wardrobe {bool clothing(int){return false;}}
 constexpr unsigned WD_BASE=1;
 struct Piece {int cat;}; Piece* wd_find(uint32_t){return nullptr;}
-''' +part(wear,'struct WearSet {','std::vector<Item> g_game_open_tattoo_off')+part(wear,'bool wd_item_in(', '// What a body')+part(wear,'bool wd_read_line(', 'WearSet g_wear;'))
+''' +part(wear,'struct WearSet {','std::vector<Item> g_game_open_tattoo_off')+part(wear,'bool wd_item_in(', '// What a body')+part(wear,'bool wd_toe_polish(','constexpr uint32_t WD_BROWS')+part(wear,'bool wd_read_line(', 'WearSet g_wear;'))
 code=code.replace('mode[0]==\'r\'?"rb":"wb"', 'mode[0]==\'r\'?"rb":mode[2]==\'x\'?"wbx":"wb"')
 code=code.replace('struct CcRow {','struct CcRow {').replace('transaction=0;','transaction=0;bool shareable=false,naming=false;').replace('std::string keys;', 'std::string keys,enter;')
 code=code.replace('int GetLastError()', 'bool failMove=false;int GetLastError()').replace('if(!(flags&2)', 'if(failMove)return false; if(!(flags&2)')
@@ -22,7 +22,10 @@ thumbs=(src/'thumbs.inc').read_text()
 shop=(src/'shopui.inc').read_text()
 code+=r'''
 constexpr unsigned PERSCHAR_LUCIA=1,PERSCHAR_JASON=2;
+struct {bool pages_beside=false;}g_cfg;
+'''+(root/'tests/lists_beside.h').read_text()+r'''
 int g_ix_probe_left,g_ix_probe_asked,g_wd_gen;
+void wd_revision_on(){++g_wd_gen;}
 bool ix_known(uint32_t h){return h!=666;}
 uint32_t npc_own_kit(){return 99;}
 const auto& npc_own(){return source.outfit;}
@@ -243,12 +246,12 @@ int main(int argc,char**argv){
     std::vector<std::string> rows={"size 1.1","skin 25","skinzone 1 -2 3",
     "finish1 105 100 100 100 100 100 100 100 100 100 3 0 0 0 0",
     "copyfrom hair 0000000000000015 Adult", "walkstyle 1 00000001 00000000 0000000000000015 @00000001 Adult",
-    "full_look 0000000000000015",std::string("bodypreset ")+(h.who=="lucia"?"d058819f":"072b3ff4")+" 0000000000000015 0000000000000000 0000000000000016"};
+    "full_look 0000000000000015","lookmodel 0000000000000015 0000abcd",std::string("bodypreset ")+(h.who=="lucia"?"d058819f":"072b3ff4")+" 0000000000000015 0000000000000000 0000000000000016"};
     ix::File f;
     assert(ix::parse(ix::write(h,rows),f,[](auto){return true;}));
     printf("%s rows=%zu dropped=%d exporter=%s\n",who,f.body.size(),f.dropped,f.dropped?"REFUSED":"PASS");
     CHECK(!f.dropped && f.body==rows);
-    for(auto bad:{"skinzone 101 0 0","finish1 1","copyfrom arms 0000000000000015 X","full_look 0","walkstyle -1 0 0 0","bodypreset 0 0 0 0"})
+    for(auto bad:{"skinzone 101 0 0","finish1 1","copyfrom arms 0000000000000015 X","full_look 0","lookmodel 0000000000000000 0000abcd","lookmodel 0000000000000015","lookmodel 0000000000000015 0000abcd 1","walkstyle -1 0 0 0","bodypreset 0 0 0 0"})
         CHECK(!ix::parse(ix::write(h,{bad}),f,[](auto){return true;}));
   }
 

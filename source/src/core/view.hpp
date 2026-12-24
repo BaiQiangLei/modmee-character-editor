@@ -95,6 +95,8 @@ struct CcView {
     bool can_undo = false, can_redo = false, cmp = false;
     bool can_surprise = false;  // shop-ui (12-10): the SURPRISE ME tool (a whole random character)
     uint32_t top = 0;  // counts up when the list should jump back to its top
+    int lead = -1;     // ... or to this row (page_scroll=1; -1: its top)
+    int studio = -1;   // the first row of Custom clothing's own page, below the wardrobe's settings (-1: not on this page)
     std::string keys;  // the line of key help for this page
     std::string npc;   // the person of the world in the editor (who 3)
     int who = 0;       // the character on the screen: 1 Lucia, 2 Jason, 3 a person of the world, 0 someone else / not known

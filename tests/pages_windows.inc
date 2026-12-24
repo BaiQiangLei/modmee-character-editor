@@ -44,7 +44,7 @@ static int pages_test(const char* dirArg){
     auto fake_slots=[]{
         g_cc_slots.clear();
         for(int n:{1,2,5}){CcSlot s;s.n=n;s.label="Full look";s.custom=n==2?"Beach day":"";g_cc_slots.push_back(s);}
-        g_cc_slots_at=g_now;
+        g_cc_slots_at=g_now;g_cc_slots_look.own(g_cc_who);  // (as if read just now)
     };
     fake_slots();
     {  // three saved outfits for Lucia's body (1, 2 and 61: 61 shows its MORE's Copy to 1-60), so the Outfits page has tiles

@@ -92,6 +92,7 @@ CcSnap cc_snap_base(){return {0};}
 void cc_snap_put(const CcSnap& s,bool){g_cc_skin=s.skin;}
 const void* g_cc_saving=nullptr;  // save_worker=0 here: tests/save_beside.py runs the file lane
 bool cc_save_beside(){return false;} void cc_save_take(){} void cc_save_settle(const std::filesystem::path* =nullptr){} void tk_lap(const char*){}
+struct{bool saves_beside=false;}g_cfg; bool cc_save_lend(const std::filesystem::path&){return false;} void records_take(){}  // (tests/closing_files.py)
 bool cc_save_to(const std::filesystem::path& file,bool slot,bool replace=true){
     if(slot ? !room || (!replace && std::filesystem::exists(file)) : held>0)return false;
     std::ofstream(file)<<modmee::Document::header<<"\nsize 1.0000\nskin "<<g_cc_skin<<"\n"<<modmee::Document::trailer<<"\n";

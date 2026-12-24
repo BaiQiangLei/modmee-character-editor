@@ -1,4 +1,6 @@
-# Rebuilding Modmee 0.42.4
+# Rebuilding Modmee 0.42.5
+
+**Build in an empty folder.** An old `build/` keeps the programs of the version it was made for, for example the converter of 0.42.0, which still had network code (#131). Since 0.42.5 CMake stops when the build folder belongs to another version.
 
 ## GTAFits
 
@@ -6,7 +8,7 @@ Run `python -B tests/gtafits.py` with Clang, ASan, UBSan and Pillow with WebP, t
 
 ## Garment Studio
 
-Custom clothing adds two programs beside the core, both without the game SDK, and `tools/clothing/app/additem-hosts.txt` as `modmee_core/additem-hosts.txt`. `modmee_garment.exe` (CMake target `modmee_garment`) reads, fits and saves files and has no network code. `modmee_online.exe` (target `modmee_online`) searches Sketchfab and VRoid Hub, signs in and downloads; it links WinHTTP and, for the Sketchfab sign-in window, the Microsoft Edge WebView2 loader from `source/third_party/webview2`. Both packagers and `tools/release_pe.py` include them. `release_pe.py` also refuses a package whose converter imports anything but `kernel32.dll`, or whose files do not name the product, their version, the licence and their own file name (`source/res/version.rc.in`). `python -B tests/program_parts.py out\Release` checks the same on a fresh build. The Universal package includes 13 editor files, including the Korean menu pack. See [GARMENT-STUDIO.md](GARMENT-STUDIO.md) for use and limits.
+Custom clothing adds two programs beside the core, both without the game SDK, and `tools/clothing/app/additem-hosts.txt` as `modmee_core/additem-hosts.txt`. `modmee_garment.exe` (CMake target `modmee_garment`) reads, fits and saves files and has no network code. `modmee_online.exe` (target `modmee_online`) searches Sketchfab and VRoid Hub, signs in and downloads; it links WinHTTP and, for the Sketchfab sign-in window, the Microsoft Edge WebView2 loader from `source/third_party/webview2`. `tools/release_pe.py` checks both. The packages of 0.42.5 have only the converter: Microsoft Defender can delete a download that has `modmee_online.exe` in it. `release_pe.py` also refuses a package whose converter imports anything but `kernel32.dll`, or whose files do not name the product, their version, the licence and their own file name (`source/res/version.rc.in`). `python -B tests/program_parts.py out\Release` checks the same on a fresh build. The Universal package includes 12 editor files, including the Korean menu pack. See [GARMENT-STUDIO.md](GARMENT-STUDIO.md) for use and limits.
 
 Run `python -B tests/garment_studio.py` with Clang, NumPy and the AddressSanitizer and UndefinedBehaviorSanitizer runtimes. It builds the converter with `-DMGS_TEST_PINS`, which lets synthetic stand-ins replace the pinned game files in this build only. It then generates its own fixtures and checks reading, fitting, colours, the clean install, game-file setup, the automatic setup from an AutoFit converter named by `import_conv`, the kit, isolation (put back keeps each lead's garments apart), cancellation, stale plans, the Layered requirement for Wear and the F5 replay. The kit is read back with the original Python decoders in `tools/clothing/app/gta6imp`. Set `MODMEE_EVIDENCE` to a new folder to keep the preview PNGs and a JSON report.
 
@@ -24,9 +26,9 @@ Compile `tests/lmb_config.cs` as an x64 console program next to the staged insta
 
 Run `python -B tests/npc_variants.py` for stock selection, capture, sharing and replay with synthetic actors. See [NPC variants](NPC-VARIANTS.md) for limitations and pending in-game checks.
 
-Run `python -B tools/check_editor.py appearance jason_retry barber_swaps` for the native mesh, height and mirror cases. With the game closed, run the Windows tests below in isolated folders. The host test simulates ABI 1.1, 1.6 and the selected SDK, including truncated tables, missing registration or removal and a failed capability query. To check a current runtime and editor rollback, pass a disposable extracted VISE 0.8.0 Windows runtime folder as the optional second argument to InstallerTests.exe after the standard fixtures directory. Never pass a live installation.
+Run `python -B tools/check_editor.py appearance jason_retry barber_swaps` for the native mesh, height and mirror cases. With the game closed, run the Windows tests below in isolated folders. The host test simulates ABI 1.1, 1.6 and the selected SDK, including truncated tables, missing registration or removal and a failed capability query. Never point them at a live installation.
 
-The SDK changed for building the editor. The optional Universal runtime is pinned to 0.8.0. No pose service, overlay text extension or shop integration is required.
+The SDK changed for building the editor. The Universal package has no VISE runtime. No pose service, overlay text extension or shop integration is required.
 
 ## 0.38.4 verification
 
@@ -145,20 +147,22 @@ Run `python -B tools/check_editor.py --all -j 5` for offline replays.
 
 Build from a clean Git checkout or the extracted source archive. Use Python 3.11+ for packaging and the Windows x64 .NET Framework 4.8 compiler for the installer. The GUI and installation logic are in [installer](installer/). Editor installation runs offline. The optional [local picture builder](tools/previews/README.md) fetches pinned tools on first use. It needs neither Python nor an elevated terminal for a user-writable installation.
 
-Download the official [VISE 0.8.0 Windows runner bundle](https://github.com/letilav0/VISE/releases/tag/v0.8.0). Set `$vise` to its local path. Run these PowerShell commands from the project folder with a new staging directory and the compiled x64 files in `out/Release`.
+Run these PowerShell commands from the project folder with a new staging directory and the compiled x64 files in `out/Release`.
 
 ```powershell
-$vise = "VISE-Runner-Bundle-0.8.0-windows-x64.zip"
-python -B tools/package_universal.py stage out/Release $vise out/Universal
+python -B tools/package_universal.py stage out/Release out/Universal
 installer\build.cmd out\Universal test
-python -B tools/package_universal.py finish out/Release $vise out/Universal Modmee-Universal.zip
+python -B tools/package_universal.py finish out/Release out/Universal Modmee-Universal.zip
+python -B tools/package_characters.py out/Release Modmee-character-tools.zip
 ```
 
-The packager verifies the pinned VISE SHA-256, includes the runtime licenses, and embeds the allowed paths and content hashes in the installer. It takes the editor files from the Release directory and the shipped catalogue from the source tree. It never packages installed models, personal profiles or user settings. `finish` includes the source and tests and excludes the test executable. To check an extracted release without installing, run `(Start-Process '.\Install Modmee.exe' -ArgumentList '--verify' -Wait -PassThru).ExitCode`. Zero means every payload file matched. Check the distribution ZIP's published SHA-256 separately.
+The last command makes the second download: `character.bin` with the tools for importing a whole character. The package has neither since 0.42.5. The tools take the `character.bin` of their own folder, so they run from any folder.
+
+The packager embeds the allowed paths and content hashes in the installer. The package has no file of VISE: up to 0.42.4 it brought VISE 0.8.0 as an optional update. It takes the editor files from the Release directory and the shipped catalogue from the source tree. It never packages installed models, personal profiles or user settings. `finish` writes two files: the package, and `Modmee-source.zip` with the source and the tests beside it (`--source-inside` puts that ZIP into the package too, as it was up to 0.42.4). Neither has the test executable. To check an extracted release without installing, run `(Start-Process '.\Install Modmee.exe' -ArgumentList '--verify' -Wait -PassThru).ExitCode`. Zero means every payload file matched. Check the distribution ZIP's published SHA-256 separately.
 
 The `test` argument also compiles [InstallerTests.exe](tests/installer_windows.cs). From a new disposable directory run the test executable with a fixture directory argument. Provide its four subfolders `stock031` and `stock052` (the unpacked VISE runtime roots), `lmb051` and `lmb053` (LMB roots with the 0.5.1 and 0.5.3 experimental VISE layouts). Only the VISE files, launcher and loader markers are needed. The harness uses disposable copies, creates a Vodka layout with a placeholder, renders the window offscreen and leaves the fixtures intact. No game or runner is executed.
 
-The optional update is limited to older Windows bundles for 1.0.2.1. It updates existing VISE plugins alongside the runtime, compatibility library and profiles. Existing input proxies, loader files, scripts, localization, settings and other plugins stay in place. The install journal records only the changed files. Undo verifies the saved and installed hashes first. A newer edit stops restoration.
+Setup leaves every file of VISE in place, and the input proxies, loader files, scripts, localization, settings and other plugins too. It still undoes a VISE update that a setup up to 0.42.4 made on its own (`OldRuntime` in [Installation.cs](installer/Installation.cs)). The install journal records only the changed files. Undo verifies the saved and installed hashes first. A newer edit stops restoration.
 
 ### Developer-only layout checks
 

@@ -678,16 +678,20 @@ void switched(bool on)
 }
 void settings()
 {
-    FILE* f = _wfopen((g_dir / MM_BASE L".ini").c_str(), L"rb");
-    if (!f) {  // held by another program: again in a second
-        g_set.again = g_now + 1.0;
-        return;
-    }
     std::string t;
-    char b[8192];
-    for (size_t n; t.size() < (1u << 20) && (n = fread(b, 1, sizeof b, f)) > 0;)
-        t.append(b, n);
-    fclose(f);
+    if (g_cfg.settings_beside && g_cfg.ini_once && g_ini_known)
+        t = g_ini_text;  // (the text the settings were just made from)
+    else {
+        FILE* f = _wfopen((g_dir / MM_BASE L".ini").c_str(), L"rb");
+        if (!f) {  // held by another program: again in a second
+            g_set.again = g_now + 1.0;
+            return;
+        }
+        char b[8192];
+        for (size_t n; t.size() < (1u << 20) && (n = fread(b, 1, sizeof b, f)) > 0;)
+            t.append(b, n);
+        fclose(f);
+    }
     g_set.read = g_cfg_time;
     const auto value = [&](const char* key) {
         const auto w = g_ini_wait.find(key);  // (chosen in F5, not in the file yet)

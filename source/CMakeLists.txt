@@ -1,8 +1,4 @@
 cmake_minimum_required(VERSION 3.20)
-project(modmee CXX)
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(VISE_SDK "" CACHE PATH "VISE SDK include dir")
 
 # Every program and library says who it is: product, version, licence and project address (res/version.rc.in).
 # The version is written in one place only, CORE_VERSION in src/plugin.cpp.
@@ -14,6 +10,26 @@ endif()
 set(MODMEE_VERSION "${CMAKE_MATCH_1}")
 set(MODMEE_VERSION_NUMBERS "${CMAKE_MATCH_2},${CMAKE_MATCH_3},${CMAKE_MATCH_4},0")
 set(MODMEE_VERSION_DOTS "${CMAKE_MATCH_2}.${CMAKE_MATCH_3}.${CMAKE_MATCH_4}.0")
+
+# A build folder keeps the programs of the version it was made for, and a program that is no longer built stays there
+# for good. So another version stops here (#131). Folders made before 0.42.5 have only the entry of project() below.
+if(DEFINED CACHE{MODMEE_BUILT_VERSION})
+  set(built_for "${MODMEE_BUILT_VERSION}")
+elseif(DEFINED CACHE{modmee_BINARY_DIR})
+  set(built_for "an older version")
+else()
+  set(built_for "${MODMEE_VERSION}")
+endif()
+if(NOT built_for STREQUAL MODMEE_VERSION)
+  message(FATAL_ERROR "This build folder was made for ${built_for}, the source is ${MODMEE_VERSION}. Build in an empty folder: an old build folder keeps the old programs.\n${CMAKE_CURRENT_BINARY_DIR}")
+endif()
+set(MODMEE_BUILT_VERSION "${MODMEE_VERSION}" CACHE INTERNAL "The version this build folder was made for")
+
+project(modmee CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(VISE_SDK "" CACHE PATH "VISE SDK include dir")
+
 function(modmee_identity TARGET FILE DESCRIPTION)
   set(made "${CMAKE_CURRENT_BINARY_DIR}/identity/${TARGET}")
   get_target_property(type ${TARGET} TYPE)

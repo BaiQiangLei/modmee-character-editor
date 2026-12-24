@@ -188,7 +188,9 @@ void studioClose();
 std::string studioImport(const mgs::studio::Project*);
 // The same file, the other way: a saved garment ("--garment", "lucia/<id>") or an imported character ("--character", "<slot>")
 // as a .glb in one of the player's own folders. studioExporting: how far it is in percent, -1 when nothing is being saved.
+// studioLooking: Windows has not said yet which folders those are.
 std::vector<std::string> studioPlaces();
+bool studioLooking();
 std::string studioExport(const std::string& name,const std::string& what,const std::string& id,const std::string& place);
 int studioExporting(std::string& name);
 void studioExportStop();

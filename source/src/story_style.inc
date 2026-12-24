@@ -77,10 +77,11 @@ struct Baseline {
         return selected;
     }
 };
-// Read only the native cosmetics rows. No alternate-body, face, previous
+// Read only the native cosmetics rows. No alternate-body, previous
 // wardrobe, clothing, or in-progress editor state is shared with a companion.
 struct Profile {
     WearSet picks;
+    facecopy::Face face;  // the head copied onto them (0.42.5, other_head): beside the picks, which nothing may hold back
     int body=0;
     // Keep streaming references alive even after the game takes ownership
     // of clothing. Never issue a model request inside a dress callback.
@@ -112,7 +113,9 @@ struct Profile {
     }
     void read(const modmee::Document& document) {
         WearSet decoded;
-        for (const auto& row:document.lines) wd_read_line(row.c_str(),decoded);
+        face={};
+        for (const auto& row:document.lines)
+            if (!facecopy::read_line(row.c_str(),face)) wd_read_line(row.c_str(),decoded);
         picks={};
         for (auto& [k,v]:decoded.kinds) if (cosmetic(k)) {
             picks.kinds.emplace(k,std::move(v));

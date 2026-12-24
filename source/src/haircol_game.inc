@@ -411,9 +411,13 @@ int hc_target_of(uint32_t place)
     case 0x9B1A6338u:
     case 0x01FE84EEu:
     case 0xBD42380Eu:
-    case 0xC9469A2Bu:  // eyebrows
     case 0x775184B7u:  // chest hair
         return 1;
+    case 0xC9469A2Bu:  // the toenails: up to 0.42.4 they stood here as the eyebrows
+        return g_cfg.brow_place ? -1 : 1;
+    case WD_BROWS:     // GUESS: eyebrows made of strand hair take the wheel's colour now
+    case 0xBC5D1108u:  // their colour
+        return g_cfg.brow_place ? 1 : -1;
     }
     return -1;
 }

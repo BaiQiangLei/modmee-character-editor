@@ -17,6 +17,13 @@ import numpy as np
 sha=tx.sha
 def require(ok,msg):
  if not ok:raise ValueError(msg)
+def module_template(plugins):
+ """These tools bring their own character.bin. An installed one is taken only when there is none here."""
+ for path in (ROOT.parent.parent/'character.bin',plugins/'modmee_core'/'character.bin'):
+  if path.is_file():return path
+ # No slash in it: the editor shows no message that could hold a path.
+ raise ValueError('character.bin is missing from the character tools. Unpack their whole download into a new folder. '
+                  'If a scanner removed the file, the import cannot run')
 def atlas(src,here,b):
  im=Image.open(src)
  require(im.format=='PNG' and im.size in [(2048,2048),(4096,4096)],'Choose a square 2048 or 4096 PNG texture atlas.')
@@ -382,8 +389,7 @@ def main():
         if not args.plugins or any(v for k,v in vars(args).items() if k not in ('plugins','refresh_slot')) or args.select is not None:
             parser.error('Use --refresh-slot with --plugins only')
         root=args.plugins.resolve(strict=True)
-        backup=installation.refresh_slot(root/'modmee_characters',slots()[args.refresh_slot],
-                                         root/'modmee_core'/'character.bin')
+        backup=installation.refresh_slot(root/'modmee_characters',slots()[args.refresh_slot],module_template(root))
         print('Updated module. Backup saved at',backup) if backup else print('Module already current.')
         return
     if args.fit_clothing or args.fit_native or args.accessory or args.native_texture or args.native_anchor:
@@ -441,8 +447,8 @@ def main():
     if args.browser_job:
         preflight_rig(args.rig)
         snapshot,credit=browser_input(args.model,args.browser_sha,args.browser_job,args.static,args.finished)
-    template=root/'modmee_core'/'character.bin'
-    require(template.is_file() and (root/'modmee.asi').is_file(),'Install the current Modmee release first')
+    require((root/'modmee.asi').is_file(),'Install the current Modmee release first')
+    template=module_template(root)
     installation.check_catalogue(root/'modmee_people.txt')
     folder.mkdir(exist_ok=True)
     require(not folder.is_symlink() and folder.resolve().parent==root,'Invalid character folder')

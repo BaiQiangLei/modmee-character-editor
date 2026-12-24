@@ -592,8 +592,9 @@ static int clothing_steps() {
     std::ofstream(mockDocs/L"More"/L"jacket.obj",std::ios::binary)<<"v 0 0 0\n";
     CcEv stale{editor_input::Press,refs};
     CL_CHECK(stale.bind(v),135,"a press bound to a Home row");
+    const auto listed=[&]{for(int i=0;i<1000&&(gs_tick(),s.reading());++i)Sleep(5);return !s.reading();};  // (the folder is read beside the game)
     gs_press(v.rows[browse],-1);
-    gs_tick();
+    CL_CHECK(listed(),136,"the picker's folder was not read within 5 seconds");
     CL_CHECK(build()&&s.page==mgs::ui::Page::Browse&&!stale.matches_row(v),136,"the picker shown, the Home press refused");
     CL_CHECK(s.folder==mockDocs,150,"the picker opened another folder than the test's mock Documents (it must never list the tester's own)");
     bool tee=false,txt=false;
@@ -603,9 +604,9 @@ static int clothing_steps() {
     CL_CHECK(more>=0&&find(mgs::ui::Place)>=0,151,"the sub folder and the places listed");
     CL_CHECK(su_save_png(L"studio-browse.png"),152,"studio-browse.png not written");
     gs_press(v.rows[more],-1);
-    CL_CHECK(build()&&s.folder==mockDocs/L"More"&&find(mgs::ui::Item,kAnyArg,"jacket.obj")>=0&&find(mgs::ui::Up)>=0,153,"into the sub folder: jacket.obj and Up one folder");
+    CL_CHECK(listed()&&build()&&s.folder==mockDocs/L"More"&&find(mgs::ui::Item,kAnyArg,"jacket.obj")>=0&&find(mgs::ui::Up)>=0,153,"into the sub folder: jacket.obj and Up one folder");
     gs_press(v.rows[find(mgs::ui::Up)],-1);
-    CL_CHECK(build()&&s.folder==mockDocs&&find(mgs::ui::Item,kAnyArg,"tee.glb")>=0,154,"Up one folder: the mock Documents again");
+    CL_CHECK(listed()&&build()&&s.folder==mockDocs&&find(mgs::ui::Item,kAnyArg,"tee.glb")>=0,154,"Up one folder: the mock Documents again");
     // the Meshes page of a picked file, as the converter's inspect fills it: two meshes (the mannequin left out), the
     // type and lead chips with the chip index F5's arrows and clicks send
     cl_step("the Meshes page: mesh toggles, type and lead chips");
@@ -827,6 +828,7 @@ static bool pointer_test() {
 #include "gtafits_windows.inc"
 #include "pages_windows.inc"
 int main(int argc,char** argv) {
+    g_page_patience=5000;  // (the pages' lists are read beside the game: here a page waits for them, however busy the PC is)
     if(argc==3 && !strcmp(argv[1],"--pages"))return pages_test(argv[2]);
     if(argc==2 && !strcmp(argv[1],"--gtafits"))return fits_test();
     if(argc==2 && !strcmp(argv[1],"--finder"))return finder_test();

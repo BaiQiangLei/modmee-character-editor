@@ -223,6 +223,7 @@ bool g_su_still = false;
 // The clock of the menu's own movement, in ms. GetTickCount64 goes in steps of 15.6 ms: a list that was drawn every 15 ms
 // stood still in one picture and went two steps in the next. smooth_motion=0: that clock, as before.
 constexpr double SU_STEP_MS = 7;  // from one picture of a movement to the next
+double g_su_end_ms = 0;  // the last call to Direct2D for the picture just drawn (menu's thread)
 // A picture that took long to draw is not followed at once by the next one: at most half of this thread's time goes into
 // them, and the wait is never longer than the 15 ms of before.
 double su_step_ms(double cost) { return std::max(SU_STEP_MS, std::min(2 * cost, cost + 15)); }
@@ -321,6 +322,8 @@ struct SuGfx {
     void* bits = nullptr;
     int W = 0, H = 0;
     bool ok = false;
+    bool soft = false;     // what the switch panel_software said when it was made
+    std::atomic<bool> by_cpu{false};  // ... and whether it really draws with the processor (read for the log on the script thread)
 } g_su;
 template <class T> void su_rel(T*& p)
 {
@@ -538,10 +541,22 @@ bool su_init()
         su_free();
         return false;
     }
-    D2D1_RENDER_TARGET_PROPERTIES p = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    // By default Direct2D draws with the graphics card and copies the picture back into our bitmap at the end of each one.
+    // That waits for the card, which the game keeps busy: about 25 ms for a picture of F5 on the test PC, on the menu's own
+    // thread. GUESS (panel_software): drawn with the processor there is nothing to wait for and nothing to copy back.
+    g_su.soft = g_cfg.panel_software;
+    g_su.by_cpu = false;
+    D2D1_RENDER_TARGET_PROPERTIES p = D2D1::RenderTargetProperties(g_su.soft ? D2D1_RENDER_TARGET_TYPE_SOFTWARE : D2D1_RENDER_TARGET_TYPE_DEFAULT,
                                                                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 0, 0,
                                                                    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT);
-    if (FAILED(g_su.f->CreateDCRenderTarget(&p, &g_su.rt))) {
+    HRESULT made = g_su.f->CreateDCRenderTarget(&p, &g_su.rt);
+    if (SUCCEEDED(made))
+        g_su.by_cpu = g_su.soft;
+    else if (g_su.soft) {  // not on this Windows: the usual way
+        p.type = D2D1_RENDER_TARGET_TYPE_DEFAULT;
+        made = g_su.f->CreateDCRenderTarget(&p, &g_su.rt);
+    }
+    if (FAILED(made)) {
         su_free();
         return false;
     }
@@ -2259,12 +2274,12 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
     const bool restoreFits=v.fitsList>0 && w.lastFits==-v.fitsList;
     w.lastFits=v.fitsList;
     if (to_top)
-        w.scroll = 0;
+        w.scroll = v.lead > 0 && v.lead < n ? su_row_top(v, v.lead) - cc_px(10) : 0;  // (page_scroll=1: what the page is about)
     w.last_top = v.top;
     const int vsel = v.sel >= 0 && v.sel < n ? su_card_head(v, v.sel) : v.sel;  // ui1 snap 2: a style's card stands for it
     if ((to_top || v.sel != w.last_sel) && v.sel >= 0 && v.sel < n && w.drag < 0) {
         const int y0 = su_row_top(v, vsel), h0 = su_row_hh(v, vsel);
-        if (to_top && y0 + h0 > room)  // a page opened on a row far down (what is worn): it stands a third of the way down
+        if (to_top && v.lead < 0 && y0 + h0 > room)  // a page opened on a row far down (what is worn): it stands a third of the way down
             w.scroll = y0 - (su_is_card(v.rows[vsel]) ? std::min(room / 3, std::max(0, room - h0)) : room / 3);
         else {
             if (y0 < w.scroll)
@@ -3509,7 +3524,10 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
             vx += vw[i];
         }
     }
-    if (FAILED(rt->EndDraw())) {
+    const double end0 = su_motion_ms();
+    const HRESULT ended = rt->EndDraw();
+    g_su_end_ms = su_motion_ms() - end0;
+    if (FAILED(ended)) {
         su_free();
         w.dirty = true;  // draw it again on the new device
         return false;
@@ -3520,6 +3538,11 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
 // before this one (0: all), for a picture in which only the list moved
 bool su_render(const CcView& v, CcWin& w, int W, int H, int cols = 0)
 {
+    if (g_su.ok && g_su.soft != g_cfg.panel_software) {  // the switch was changed while the game runs: made anew the other way
+        su_free();
+        cols = 0;        // the new bitmap is empty: all of it is drawn now,
+        w.dirty = true;  // and all of it is compared with what the window has in the next picture
+    }
     if (!su_init() || !su_target(W, H))
         return false;
     if (!su_fonts(w.s)) return false;
@@ -3548,15 +3571,21 @@ struct SuCount {
     std::atomic<uint32_t> whole{0}, part{0}, same{0}, faded{0};  // pictures handed over whole, in part, not at all; steps of the fade
     std::atomic<uint64_t> points{0}, us{0};                      // handed over in all; time for drawing and handing over
     std::atomic<uint32_t> longest{0};                            // us, one picture
+    std::atomic<uint64_t> end_us{0}, give_us{0};                 // of us: ending the picture (Direct2D draws and copies it back), handing it over
 } g_suct;
-void su_count(double ms)
+// ms: one picture in all; drawn: until its bitmap was ready; end: of that, the last call, in which Direct2D really draws
+void su_count(double ms, double drawn, double end)
 {
-    const uint32_t us = static_cast<uint32_t>(std::clamp(ms, 0.0, 1e6) * 1000);
+    const auto whole_us = [](double t) { return static_cast<uint32_t>(std::clamp(t, 0.0, 1e6) * 1000); };
+    const uint32_t us = whole_us(ms);
     g_suct.us += us;
+    g_suct.end_us += whole_us(end);
+    g_suct.give_us += whole_us(ms - drawn);
     if (us > g_suct.longest.load())
         g_suct.longest = us;
 }
 bool su_present(HWND wnd, int x, int y, int alpha = 255, bool all = true, int cols = 0);
+#include "panel_plain.inc"  // #30: the way of 0.25.4, for Linux (panel_plain=1)
 // true: the window shows the picture now. false: not possible, everything has to go
 bool su_present_part(HWND wnd, int x, int y, int alpha, int cols)
 {
@@ -3602,6 +3631,10 @@ bool su_present_part(HWND wnd, int x, int y, int alpha, int cols)
 // every step did before: whatever Windows made of the ones on the way, the panel stands there in full after them.
 void su_present_alpha(HWND wnd, int alpha)
 {
+    if (pp_way(wnd) && pp_alpha(wnd, alpha)) {
+        g_sush.alpha = alpha, ++g_suct.faded;
+        return;
+    }
     BLENDFUNCTION bf{AC_SRC_OVER, 0, static_cast<BYTE>(std::clamp(alpha, 0, 255)), AC_SRC_ALPHA};
     if (alpha < 255 && UpdateLayeredWindow(wnd, nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA))
         g_sush.alpha = alpha, ++g_suct.faded;
@@ -3612,6 +3645,7 @@ void su_present_alpha(HWND wnd, int alpha)
 bool su_present(HWND wnd, int x, int y, int alpha, bool all, int cols)
 {
     if (!g_su.mem) return false;
+    if (pp_way(wnd)) return pp_present(wnd, x, y, alpha, all, cols);
     if (g_cfg.panel_dirty && !all && su_present_part(wnd, x, y, alpha, cols)) return true;
     HDC sdc = GetDC(nullptr);
     if (!sdc) return false;

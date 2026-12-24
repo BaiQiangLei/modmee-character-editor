@@ -74,7 +74,7 @@ struct{struct{bool st=false;}put;std::vector<int> observed;void arm(double){}boo
 
 // F5: open or closed, its changes, what it took from the player.
 struct{bool open=false;}g_cc;
-struct{std::mutex mx;struct{bool open=false;}view;std::vector<int> ev;}g_ccui;
+struct{std::mutex mx,vx;struct{bool open=false;}view;std::vector<int> ev;}g_ccui;
 bool pad_taken=false,guarded=false,unsaved=false,close_faults=false;
 void cc_pad_toggle(){pad_taken=g_cc.open;}
 void cc_guard(bool on){guarded=on;}

@@ -250,6 +250,7 @@ vise::NativeHandle player_ped(){ return {1,1}; }
 int deliveryFault=0;
 std::vector<Item> capture(vise::NativeHandle ped) {
     if (ped.lo==7) return g_near_items;
+    if (deliveryFault==4) return {};  // the game has not put the head on yet
     auto items=g_wear.face.pieces;
     if (!items.empty()) {
         if (deliveryFault==1) items.pop_back();
@@ -270,7 +271,7 @@ float frame_of(uintptr_t, uintptr_t* = nullptr) { return 1.0f; }
 // cc_snap_put's face part is creator.inc's own)
 bool orig_pe_on() { return g_pe.on; }
 void fc_next_gen();  // face_copy_ui.inc
-struct CcSnap { std::vector<float> fs; bool entire = false, wd = false, fc_ok = false; uint32_t wowner = 0; bool wcross = false; facecopy::Face fc; };
+struct CcSnap { std::string what; bool hm_step = false; std::vector<float> fs; bool entire = false, wd = false, fc_ok = false; uint32_t wowner = 0; bool wcross = false; facecopy::Face fc; };
 CcSnap cc_snap_take()
 {
     CcSnap s;
@@ -305,7 +306,7 @@ bool fc_on_looks() { return false; }
 bool fc_resting() { return g_wear.face.on() && cc_look_now() != -1 && !fc_on_looks(); }
 bool wd_face_ready(const facecopy::Face&) { return true; }
 // the story checks (story_repair.inc story_ok_plain: the story character's own body; the whole look's parts are not modelled)
-struct { bool enabled = false, copy_any_sex = false, look_stays = true; uint64_t src_model = 0, head_model = 0; } g_cfg;
+struct { bool enabled = false, copy_any_sex = false, look_stays = true, head_copy_stays = true; uint64_t src_model = 0, head_model = 0; } g_cfg;
 constexpr uint64_t DEFAULT_SOURCE_MODEL = 0xb2;
 struct { uint32_t who = 0; std::vector<Item> items; } g_ol;
 std::vector<Item> g_src_items;
@@ -313,6 +314,11 @@ bool story_ok_plain(uint32_t who, const std::vector<Item>& items) { return story
 @@WEAR_UI_CHECK@@
 @@OUTFIT_PICK@@
 @@FACE_UI@@
+// copy modes' Head (copy_modes.inc): the real one, with what it asks around it
+bool cc_other() { return g_cc_who != PERSCHAR_LUCIA; }
+std::string cpy_donor(const CcRow&, PersonRead&, std::string&) { return "not in this test"; }
+void cc_pick_head(int) {}
+@@CPY_HEAD@@
 @@IMPEX_RECS@@
 
 // ---- the people
@@ -1003,6 +1009,60 @@ int main(int argc, char** argv)
     g_cfg.look_stays = true;
     clear_outfit_pick();
 
+    // ---- People, Copy: Head (0.42.5, #140): the click keeps the head, before the game has put it on
+    for (const bool stays : {true, false}) {
+        fresh();
+        g_cfg.head_copy_stays = stays;
+        deliveryFault = 4;
+        cc_mark(1);
+        g_cc_undo.back().what = "an older step";
+        const float jaw = fs("jaw_s"), size = fs("head_w");
+        cpy_head(person_row(MIA));
+        CHECK(g_wear.face.on() && g_wear.face.name == "Mia");
+        CHECK(fc_pending() == !stays && has(g_cc_note, "Copied Mia's head onto Lucia") == stays);  // (0.42.4 said so and did not keep it)
+        CHECK(g_cc_undo.front().what == "an older step" && g_cc_undo.size() == (stays ? 2u : 1u));
+        if (stays) CHECK(g_cc_undo.back().what == "Mia's head");
+        g_cc.open = false;
+        fc_cancel("the editor closed");  // (creator.inc, F5 closing)
+        CHECK(g_wear.face.on() == stays && !fc_pending());
+        if (!stays) continue;
+        CHECK(g_wear.face.name == "Mia" && g_wear.face.model == MIA && fc_checked(g_wear.face));
+        // the way back is one step, with her own face shape
+        g_cc.open = true;
+        cc_undo(false);
+        CHECK(!g_wear.face.on() && fs("jaw_s") == jaw && fs("head_w") == size);
+        cc_undo(true);
+        CHECK(g_wear.face.on() && g_wear.face.name == "Mia");
+        // another page, another click: nothing takes it off again
+        fc_cancel("another press");
+        CHECK(g_wear.face.on());
+        // who could not be copied before still cannot: a child, somebody of no known sex, the other sex, her own double
+        for (uint64_t m : {KID, NOSEX, ANDY, LOOKALIKE}) {
+            fresh();
+            const Unchanged u;
+            cpy_head(person_row(m));
+            CHECK(u.same() && !g_wear.face.on() && !has(g_cc_note, "Copied"));
+        }
+        // and a record that turns out not to be an adult's takes the copied head out again
+        fresh();
+        cpy_head(person_row(MIA));
+        CHECK(fc_checked(g_wear.face));
+        g_child_models.insert(MIA);
+        fc_checked_forget(MIA);
+        CHECK(!fc_checked(g_wear.face));
+        g_child_models.erase(MIA);
+        fc_checked_forget(MIA);
+        // Copy face keeps its Keep row, and that one still waits for the head
+        fresh();
+        CHECK(copy_person(MIA) && fc_pending());
+        fc_keep();
+        CHECK(fc_pending() && has(g_cc_note, "Waiting"));
+        deliveryFault = 0;
+        fc_keep();
+        CHECK(!fc_pending() && g_wear.face.on());
+    }
+    deliveryFault = 0, g_cfg.head_copy_stays = true;
+
     printf("%s: %d face checks passed, %d failed\n", fail_n ? "FAIL" : "PASS", pass_n, fail_n);
     return fail_n ? 1 : 0;
 }
@@ -1029,8 +1089,10 @@ def build_and_run():
         check("face code builds and runs offline", False, "the face part of creator.inc's cc_snap_put not found")
         return
     ui = face_ui.replace("bool cc_face_wait();  // (below)", "")
+    modes = read("copy_modes.inc")
+    head = between(modes, "std::string cpy_who()", "// ---- the person clicked") + between(modes, "void cpy_head(const CcRow& r)", "// ---- Everything:")
     writer = between(wear, "void wd_write_both(", "// ---- The editor's wardrobe pages")
-    code = CPP.replace("@@WEAR_UI_CHECK@@", writer + saved_head + check_block).replace("@@OUTFIT_PICK@@", mark).replace("@@FACE_UI@@", ui)
+    code = CPP.replace("@@WEAR_UI_CHECK@@", writer + saved_head + check_block).replace("@@OUTFIT_PICK@@", mark).replace("@@FACE_UI@@", ui).replace("@@CPY_HEAD@@", head)
     code = code.replace("@@IMPEX_RECS@@", recs).replace("@@SNAP_FACE@@", snap_face + "\n    }")
     code = code.replace("g_wear.kinds == fresh_kinds()", "g_wear.kinds == std::map<int, std::vector<Item>>{{1, {{HAIR, 3}, {SHIRT, 1}}}}")
     compiler = shutil.which("clang++") or shutil.which("g++")

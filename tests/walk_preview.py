@@ -3,8 +3,10 @@
 
 #87: "Preview motion" switched itself off at once. Modmee ended it after a third of a second when the game reported no
 walking speed for the model, and in every saved log the game reported 0.00 (65 of 65), as the model is held in one place.
-Now the model's legs decide. model_gait.cpp runs the plugin's own animation_preview.inc; whether the legs do move in the
-game is not shown here, that takes the game (the log says it: "motion preview: after 2 s the legs ...").
+Now the model's legs decide. In the game they did not move (0.42.2), so 0.42.5 gives the model a walk to carry out on the
+spot (walk_task) and says so in the row when its legs still do not move. model_gait.cpp runs the plugin's own
+animation_preview.inc; whether the legs do move in the game is not shown here, that takes the game (the log says it: "motion
+preview: a walk straight ahead: after 2 s the legs ...").
 """
 import pathlib
 import subprocess

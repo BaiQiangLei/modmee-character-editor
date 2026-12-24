@@ -31,6 +31,7 @@ void choice_tick(){++choices;}
 #define STEADY_VITAL(name,...) do{__VA_ARGS__}while(0)   // steady.inc: a part of its own (tests/steady_tick.py)
 void cc_local_report(){++reports;}
 void hh_clear_targets(){++clears;}
+namespace offnote{int ticks=0;void tick(){++ticks;}}   // the note on the screen (tests/off_note.py): asked for only while Modmee stays off
 template<class... A> void logf(const char* f,A... a){char b[900];snprintf(b,sizeof b,f,a...);said+=b;said+="\n";}
 void logf(const char* f){said+=f;said+="\n";}
 using DWORD=unsigned;
@@ -109,12 +110,12 @@ void other_dll(uintptr_t b,uint32_t size){  // a big program library that is not
 void started(uintptr_t at,int how){
     assert(g_stage==Stage::WaitModel && g_pool_ok && g_base==at && g_image_how==how && !reports && !clears);
     const int before=choices;tick();
-    assert(choices==before+1 && !*pool_hint() && g_pool_found.empty());
+    assert(choices==before+1 && !*pool_hint() && g_pool_found.empty() && !offnote::ticks);
 }
 void refused(uintptr_t at,const char* note,const char* found){
     assert(g_stage==Stage::Init && !choices && !reports);
     run_to(21);tick();tick();
-    assert(g_stage==Stage::Broken && !g_pool_ok && !choices && reports==1 && clears>=1);
+    assert(g_stage==Stage::Broken && !g_pool_ok && !choices && reports==1 && clears>=1 && offnote::ticks==clears);
     assert(g_base==at && !strcmp(pool_note(),note) && !*pool_hint()==!strstr(note,"mismatch"));
     assert(g_pool_found.find(found)!=std::string::npos && said.find(g_pool_found)!=std::string::npos);
     assert(said.find("LARP_")==std::string::npos);   // no advice to switch a runner's optimization off

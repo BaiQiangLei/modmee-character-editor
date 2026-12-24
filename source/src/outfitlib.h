@@ -300,6 +300,17 @@ public:
         ++scans_;
         return true;
     }
+    // The list of another store that has read the same folder beside the game (pages_beside). What this one knows from
+    // the session, the highest number and the removed ones, stays.
+    void adopt(Store&& read)
+    {
+        resetScan();
+        entries_ = std::move(read.entries_);
+        views_ = std::move(read.views_);
+        truncated_ = read.truncated_;
+        highWater_ = std::max(highWater_, read.highWater_);
+        ++scans_;
+    }
     const std::vector<Entry>& entries() const { return entries_; }
     const Entry* find(uint32_t n) const
     {

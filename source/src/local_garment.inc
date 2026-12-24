@@ -325,6 +325,7 @@ struct HostWait {
 std::vector<HostWait> g_host_wait;  // host slots still loaded at remove: given back once not loaded (at most 120 s)
 struct Gates {
     int tried = 0, sex = 0, used = 0, refd = 0, copy = 0, joaat = 0, bind = 0, hashdiff = 0, noslot = 0, loaded = 0, slotread = 0, swap = 0, ok = 0;
+    bool unseen = false;  // garment_seen: the game does not see the file, so another host would not help
 };
 const char* const LOD3[3] = {"", "+hi", "+lo"};
 
@@ -617,6 +618,13 @@ bool host_try(uintptr_t rs, uintptr_t vt, const std::filesystem::path& dir, cons
             note = hs + ": RawStreamer did not take the file";
             return false;
         }
+        // It gives any name a number. One without a model behind it is a file the game does not see: swapped in, the garment would
+        // be invisible and its place bare. Every garment that went on so far has one (423 of 423 in saved logs).
+        if (g_cfg.garment_seen && !x.m.rsc) {
+            g.unseen = true, ++g.bind;
+            note = hs + ": the game does not see the file (garment_seen=1): " + p;
+            return false;
+        }
         if (x.m.h64 != h.n[i]) {
             ++g.hashdiff;
             char b[200];
@@ -729,13 +737,16 @@ bool files_host(const std::filesystem::path& dir, const PItem& it, Added& a, uin
                 break;
             bad.insert(h.stem);
             logf("additem: host %s not taken for %s - %s", h.stem.c_str(), kb.c_str(), note.c_str());
+            if (g.unseen)
+                break;
         }
         logf("additem: gates %s: tried %d, other sex %d, in use %d, an item points at it %d, copy %d, joaat %d, bind %d, name differs %d, no slot %d, loaded %d, handle unread %d, swap %d -> %s",
              kb.c_str(), g.tried, g.sex, g.used, g.refd, g.copy, g.joaat, g.bind, g.hashdiff, g.noslot, g.loaded, g.slotread, g.swap,
              got ? a.host_of.back().c_str() : "NO HOST");
         if (!got) {
             host_back(a, "no host for every base");
-            why = kb + ": no host passed (see the gates line; add hosts to kit\\additem-hosts.txt)";
+            why = g.unseen ? "the game cannot see its model file. Move the launcher's folder to another drive (not G: or T:)"
+                           : kb + ": no host passed (see the gates line; add hosts to kit\\additem-hosts.txt)";
             return false;
         }
     }
@@ -1019,7 +1030,7 @@ void list_in(Added& a)
     l.erase(std::remove(l.begin(), l.end(), idx), l.end());
     l.insert(l.begin(), idx);
     g_wd_extra_off.erase(a.kit);
-    ++g_wd_gen;
+    wd_revision_on();
 }
 void list_out(const Added& a)
 {
@@ -1030,7 +1041,7 @@ void list_out(const Added& a)
     g_wd_extra_of.erase(it);
     for (auto& l : g_wd_extra_kind)
         l.erase(std::remove(l.begin(), l.end(), idx), l.end());
-    ++g_wd_gen;
+    wd_revision_on();
 }
 
 // the colour picture a piece of the game's list names in its first state (0: not read)
@@ -1331,7 +1342,7 @@ void remove(const std::string& arg)
         off += put(*a, false) ? 1 : 0;
     }
     if (sets) {
-        ++g_wd_gen;
+        wd_revision_on();
         cc_touch();  // the character file is saved without it
         g_wd_keep_kick = g_now;  // the set goes on the played one (without it)
     }
@@ -1490,6 +1501,7 @@ bool ai_skip(uint32_t h)
     const ai::Added* a = ai::added(h);
     return !a || !a->in_cat;
 }
+bool copy_warm::import_piece(uint32_t h) { return ai::g_known.count(h) || ai::added(h); }  // copy_warm.inc: a garment of the player's own
 // wear_ui.inc: the "My imports" rows of a wardrobe page (one per kind that has an added piece for this body)
 void ai_rows(CcView& v, int page, const std::vector<int>& kinds)
 {

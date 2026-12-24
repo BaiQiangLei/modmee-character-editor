@@ -26,10 +26,43 @@ bool cr_same(std::vector<Item> a, std::vector<Item> b)
     std::sort(b.begin(), b.end(), lt);
     return a == b;
 }
+// #100 (game_jewels): over another person's look nothing led back to the jewellery Lucia or Jason have on in the game. With
+// nothing picked the look's own shows (a nose ring), None is nothing, and Default is what a fresh Lucia wears: always the gold
+// earrings. The card "In the game" behind Default is what the game itself puts on them now, from the list dressgate.inc keeps
+// of its last outfit. Not there when that is the same as Default, or nothing.
+bool cr_game_list(int k, std::vector<Item>& out)
+{
+    out.clear();
+    if (!g_cfg.game_jewels || (k != 39 && k != 40) || g_pe.on || g_cc_who != g_who_played)
+        return false;
+    const auto* look = salon_look(g_cc_who);
+    const auto game = g_gt_game.find(g_cc_who);
+    if (!look || game == g_gt_game.end())
+        return false;
+    for (const Item& x : game->second.pieces)
+        if (wd_kind_of(x.h) == k && !contains(*look, x.h))
+            out.push_back(x);
+    std::vector<Item> d;
+    return !out.empty() && !(cr_default_list(k, d) && cr_same(out, d));
+}
+void cr_game_put(int k)
+{
+    std::vector<Item> d;
+    if (!cr_game_list(k, d))
+        return;
+    WearSet& w = wd_cur();
+    wd_note_was(w, k);
+    gt_note_pick(w, k, g_cc_who);
+    w.kinds[k] = d;
+    wd_kind_changed(k, std::string(WD_SHORT[k]) + ": what " + wd_who() + " has on in the game", true);
+    logf("wardrobe: %s - %zu piece(s) %s has on in the game go on over the look (game_jewels=1)", WD_SHORT[k], d.size(), wd_who().c_str());
+}
 // the kind is at its default now (the card's ON NOW)
 bool cr_default_on(const WearSet& w, int k)
 {
     std::vector<Item> d;
+    if (k >= CR_GAME)
+        return cr_game_list(k - CR_GAME, d) && w.has(k - CR_GAME) && cr_same(w.kinds.at(k - CR_GAME), d);
     if (!cr_default_list(k, d) || (cr_hairy(k) && d.empty()))
         return !w.has(k);
     return w.has(k) && !w.partial(k) && cr_same(w.kinds.at(k), d);
@@ -44,6 +77,8 @@ std::string cr_default_word()
 }
 void cr_default(int k)
 {
+    if (k >= CR_GAME)
+        return cr_game_put(k - CR_GAME);
     if (k < 0 || k >= WD_N)
         return;
     WearSet& w = wd_cur();

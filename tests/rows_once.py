@@ -61,7 +61,7 @@ void tk_lap(const char*){}
 double g_now=100;
 struct Item{uint32_t h=0,v=0;};
 struct WearSet{};
-struct {bool rows_once=ONCE,f5_reveal=false,ui3=true;} g_cfg;
+struct {bool rows_once=ONCE,f5_reveal=false,ui3=true,panel_handover=true;} g_cfg;
 constexpr uint32_t PERSCHAR_LUCIA=1,PERSCHAR_JASON=2;
 uint32_t g_cc_who=1,g_who_played=1;
 ''' + part(editor, 'enum CcPage {', '\n') + r'''
@@ -70,7 +70,7 @@ constexpr int P_MODELS=-22,P_WHO=-30,P_SETTINGS=-20,P_OUTFITS=-21;
 struct {uint32_t was=0,mute=0;double a_at=-1,used=-1,kb=-1;} g_cpad;
 ''' + part(editor, 'struct CcPadHit {', '// "RB+RIGHT"') + r'''
 std::atomic<HWND> g_cc_wnd{nullptr};
-struct {std::mutex mx;CcView view;std::vector<CcEv> ev;} g_ccui;
+struct {std::mutex mx,vx;bool owed=false;CcView view;std::vector<CcEv> ev;} g_ccui;
 struct {int view=2;float head=0,dist=1;} g_ccam;
 float turned=0;
 void cc_view_touched(){}

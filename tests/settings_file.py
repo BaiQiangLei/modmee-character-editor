@@ -22,14 +22,18 @@ writer = cut("void ini_set(const char* key, const std::string& value)\n{", "void
     cut("std::map<std::string, std::string> g_ini_wait;", "void lk_write(")
 tick = cut("    if (g_now - g_cfg_check >= 1.0) {", "    // A layout mismatch cannot be fixed")
 code = r"""
+#include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #define MM_BASE "modmee"
 #define MM_NAME "modmee"
@@ -71,16 +75,19 @@ bool MoveFileExW(const char* a,const char* b,int){
 }
 void logf(const char*,...){}
 const char* DEFAULT_INI="enabled=0\n";
-struct{bool ini_once=false;}g_cfg;  // every setting written at once: tests/settings_beside.py runs the other way
+struct{bool ini_once=false,settings_beside=false;}g_cfg;  // every setting written at once: tests/settings_beside.py runs the other way
 void ini_beside(){}
 bool ini_waits(size_t,char*,size_t);
+struct{bool give(auto){return false;}}g_disk;
+using FILETIME=long;
 """ + cut("std::string trim(std::string s)", "// editor_key=") + r"""
 std::string text;  // what the mod read last
 int reads=0;
-""" + head + r"""
-    ++reads;text.clear();
-    char line[8192];while(fgets(line,sizeof line,f))text+=line;
-    fclose(f);
+""" + (("" if old else '#include "settings_beside.inc"\nbool ini_writing(){return false;}\n') + head) + r"""
+    ++reads;::text.clear();
+    char line[8192];
+""" + ("    while(fgets(line,sizeof line,f))::text+=line;\n    fclose(f);\n" if old else
+    "    size_t at=0;while(ini_line(text,at,line,sizeof line))::text+=line;\n") + r"""
 }
 """ + writer + r"""
 void second(){
@@ -159,7 +166,7 @@ with TemporaryDirectory() as tmp:
     t = Path(tmp)
     (t / "game").mkdir()
     (t / "settings.cpp").write_text(code)
-    subprocess.run(["clang++", "-std=c++20", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Wno-format-security",
+    subprocess.run(["clang++", "-std=c++20", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Wno-format-security", "-I", str(root / "source" / "src"),
                     str(t / "settings.cpp"), "-o", str(t / "settings")], check=True)
     subprocess.run([str(t / "settings"), str(t / "game")], check=True, timeout=20)
 print("PASS the settings file survives other programs that hold it")

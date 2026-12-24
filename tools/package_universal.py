@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build a single offline Windows package from the Release binaries and VISE."""
+"""Build a single offline Windows package from the Release binaries, and the source ZIP beside it. No file of VISE is in it.
+The tools for importing whole characters are not in it either: package_characters.py makes their package."""
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 import argparse
@@ -13,9 +14,9 @@ import sys
 import package_lmb as lmb
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME = (*lmb.RUNTIME, "plugins/vise-mnk.asi")
 EXE = "Install Modmee.exe"
 MANIFEST = "payload/files.sha256"
+SOURCE = "Modmee-source.zip"
 EDITOR = ("modmee_controls_default.txt", "modmee_controls_default_072b3ff4.txt",
           "modmee_people.txt", "modmee_language.example.tsv", "modmee_language.zh-CN.tsv",
           "modmee_language.ko-KR.tsv", "modmee_src_shape.txt")
@@ -39,15 +40,8 @@ def archive(files):
     return stream.getvalue()
 
 
-def payload(build, vise):
+def payload(build):
     data = {}
-    with vise.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != lmb.VISE_SHA256:
-            raise ValueError("Use the official VISE 0.8.0 Windows runner bundle")
-        f.seek(0)
-        with ZipFile(f) as z:
-            for name in RUNTIME:
-                data["runtime/" + name] = z.read(lmb.VISE_ROOT + name)
     for name, dest in lmb.BINARIES.items():
         binary = (build / name).read_bytes()
         offset = int.from_bytes(binary[60:64], "little")
@@ -73,8 +67,8 @@ def preview_files():
     return {name: (ROOT/name).read_bytes() for name in names}
 
 
-def stage(build, vise, folder):
-    files = payload(build, vise)
+def stage(build, folder):
+    files = payload(build)
     folder.mkdir(parents=True, exist_ok=False)
     for name, data in files.items():
         target = folder / "payload" / name
@@ -114,9 +108,13 @@ def sources():
     return rev, files
 
 
-def finish(build, vise, folder, output):
+def finish(build, folder, output, inside=False):
+    beside = output.with_name(SOURCE)
+    for path in (output, beside):
+        if path.exists():
+            raise FileExistsError(path)
     rev, source = sources()
-    data = payload(build, vise)
+    data = payload(build)
     listing = manifest(data)
     if (folder / MANIFEST).read_bytes() != listing:
         raise ValueError("Payload changed. Stage and compile again")
@@ -138,34 +136,37 @@ def finish(build, vise, folder, output):
             files["Licenses/" + name] = raw
         if name == "NOTICE-furrvi-viceped.md":
             files["Licenses/" + name] = raw
-        if name.startswith(("tools/characters/", "tools/clothing/")) or name in ("tools/TattooStudio.html", "tools/README.md", "tools/prepare_character.py", "tools/material_colours.py"):
+        # tools/characters and tools/prepare_character.py are a download of their own: package_characters.py
+        if name.startswith("tools/clothing/") or name in ("tools/TattooStudio.html", "tools/README.md", "tools/material_colours.py"):
             files[name] = raw
     for name in ("EDITOR-GUIDE.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md", "REBUILD.md", "GARMENT-STUDIO.md"):
         files[name] = source[name]
-    files["Modmee-source.zip"] = archive({
-        **source, "REVISION.txt": files["REVISION.txt"], "SOURCE-SHA256.txt": manifest(source)})
+    packed = archive({**source, "REVISION.txt": files["REVISION.txt"], "SOURCE-SHA256.txt": manifest(source)})
+    if inside:
+        files[SOURCE] = packed
     files["SHA256SUMS.txt"] = manifest(files)
     result = archive(files)
     with ZipFile(io.BytesIO(result)) as packaged:
         for name, dest in lmb.BINARIES.items():
             release_pe.verify(name, packaged.read("payload/editor/plugins/" + dest))
-    with output.open("xb") as f:
-        f.write(result)
-    print(f"{digest(result)}  {output.name}")
+    for path, content in ((beside, packed), (output, result)):
+        with path.open("xb") as f:
+            f.write(content)
+        print(f"{digest(content)}  {path.name}")
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("step", choices=["stage", "finish"])
     cli.add_argument("build", type=Path)
-    cli.add_argument("vise", type=Path)
     cli.add_argument("folder", type=Path)
     cli.add_argument("output", nargs="?", type=Path)
+    cli.add_argument("--source-inside", action="store_true", help="finish: put " + SOURCE + " into the package too")
     args = cli.parse_args()
     if args.step == "stage" and not args.output:
-        stage(args.build, args.vise, args.folder)
+        stage(args.build, args.folder)
     elif args.step == "finish" and args.output:
-        finish(args.build, args.vise, args.folder, args.output)
+        finish(args.build, args.folder, args.output, args.source_inside)
     else:
         cli.error("Specify the output ZIP only for finish")
 

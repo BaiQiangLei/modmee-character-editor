@@ -62,8 +62,19 @@ bool su_outfit_read(int n, WearSet& o, int& sex, std::string& label, uint32_t* f
         *fp = olib::fingerprint(bytes);
     return !o.kinds.empty();
 }
+void su_outfits_listed()  // the store's list as the page shows it
+{
+    g_su_outfits.clear();
+    g_su_outfits_at = g_now;
+    for (const auto& e : su_outfit_store().entries())
+        if (e.ok())
+            g_su_outfits.push_back(SuOutfit{static_cast<int>(e.n), e.sex, e.pieces, e.label, e.fp});
+}
+modmee::LastAnswer<std::unique_ptr<olib::Store>> g_su_outfits_look;  // (pages_beside)
 void su_outfits_scan(bool immediate = false)
 {
+    if (immediate)
+        g_su_outfits_look.own(0);  // (after a change of the mod's own)
     auto& s = su_outfit_store();
     // creator.inc calls again while the 3-second timer is due. Keep the
     // previous page live until the last batch. Mutations discard partial work.
@@ -73,11 +84,24 @@ void su_outfits_scan(bool immediate = false)
         lastStep = g_now;
         if (!s.scanStep(restart)) return;
     } else s.scan();
-    g_su_outfits.clear();
-    g_su_outfits_at = g_now;
-    for (const auto& e : s.entries())
-        if (e.ok())
-            g_su_outfits.push_back(SuOutfit{static_cast<int>(e.n), e.sex, e.pieces, e.label, e.fp});
+    su_outfits_listed();
+}
+void su_outfits_page()  // for the page that shows them
+{
+    if (!g_cfg.pages_beside) {
+        if (g_now - g_su_outfits_at > 3.0)
+            su_outfits_scan();
+        return;
+    }
+    page_look(g_su_outfits_look, 0, g_su_outfits_at, 3.0, [dir = g_dir / L"modmee_saved"] {
+        auto read = std::make_unique<olib::Store>();
+        read->setDir(dir);
+        read->scan();
+        return read;
+    }, [](std::unique_ptr<olib::Store> read) {
+        su_outfit_store().adopt(std::move(*read));
+        su_outfits_listed();
+    });
 }
 // The fingerprint the list shows for outfit n (0: not listed as a readable outfit).
 uint32_t su_outfit_listed(int n)
@@ -258,7 +282,7 @@ void su_outfit_rows(CcView& v, int body, const std::string& who)
     if (pg.page + 1 < pg.pages)
         cc_row(v, 0, "More saved outfits", A_OUTFIT_PAGE, pg.page + 1, "page " + std::to_string(pg.page + 2) + " of " + std::to_string(pg.pages));
 #ifdef MODMEE_LOCAL_GARMENTS
-    if (!g_pe.on && furrvi::files(g_dir).there)  // (furrvi_studio.inc; nothing without FurrVI's launcher)
+    if (!g_pe.on && furrvi_seen().there)  // (furrvi_studio.inc; nothing without FurrVI's launcher)
         cc_row(v, 4, "Your FurrVI Studio looks are on the Clothes page, under FurrVI Studio.");
 #endif
     if (g_su_outfit_last.n > static_cast<int>(olib::kClassicMax) && su_outfit_listed(g_su_outfit_last.n) == g_su_outfit_last.fp && g_su_outfit_last.fp)
@@ -276,7 +300,7 @@ void su_outfit_rows(CcView& v, int body, const std::string& who)
     if (pg.unreadable)
         cc_row(v, 4, std::string(pg.unreadable == 1 ? "Outfit " : "Outfits ") + list(pg.unreadableNums, pg.unreadable) + (pg.unreadable == 1 ? " could not be read" : " could not be read") +
                          " (damaged or not a Modmee outfit). Left as " + (pg.unreadable == 1 ? "it is." : "they are."));
-    if (su_outfit_store().refreshing())
+    if (su_outfit_store().refreshing() || page_reading(g_su_outfits_look))
         cc_row(v, 4, "Refreshing saved outfits...");
     else if (!pg.total)
         cc_row(v, 4, su_outfit_store().entries().empty() || pg.hidden == 0 ? "No outfits saved yet. Dress " + who + " on the Clothes page, then save it here."

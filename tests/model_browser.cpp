@@ -124,18 +124,21 @@ struct {int top=0,sel=0,page=3;bool open=true,cmp=false;string search;}g_cc;
 constexpr int P_WD=6,P_MODELS=-22,A_SEARCH=789;
 bool g_open=true,g_wear_cross=false,cancelled=false;
 struct {bool on=false;}g_pe;
-struct Running{int job=1;bool cancelled=false;}runner,*g_run=&runner;
-void TerminateJobObject(int,int){cancelled=true;}
+struct Running{bool cancelled=false;void end(){cancelled=true;panel::cancelled=true;}}runner,*g_run=&runner;
 Host g_host;
 ui::Studio g_studio(g_host);
 mb::Page reply;
 int status=1;
 string failure="Provider connection failed. Check your network and retry.";
 string lastMode;
+std::vector<string> lastArgs;
+struct{bool clear_words=true;}g_cfg;  // 0.42.5: three places say more, 0 = the words of 0.42.4
 bool start(const std::vector<string>& args,string&){
-    assert(args[0]=="models");lastMode=args.at(4);
+    assert(args[0]=="models");lastMode=args.at(4);lastArgs=args;
+    // The one thing a sign-in may carry: the title of its window stays as it was (clear_words=0, Sketchfab only).
+    const bool plain=args.size()==7&&args[5]=="--title"&&args[6]=="plain"&&lastMode=="login"&&args[2]=="sf"&&!g_cfg.clear_words;
     if(lastMode=="login"||lastMode=="session"||lastMode=="logout")
-        assert(args.size()==5&&args[1]=="--provider"&&args[3]=="--mode");
+        assert((args.size()==5||plain)&&args[1]=="--provider"&&args[3]=="--mode");
     runner.cancelled=false;return true;
 }
 int poll(int&,string&,string& answer,mb::Page* p){*p=reply;answer=failure;return status;}
@@ -618,6 +621,21 @@ int main(int argc,char** argv){
     assert(!b.expiry&&b.selected==0&&position(Login)>=0&&position(Load)<0&&g_cc.search=="bag");
     click(Login);tick();b.expiry=std::time(nullptr)-1;tick();
     assert(!b.expiry&&position(Login)>=0&&b.selected==0);
+    {   // #116: while the window is open F5 says to read its title, and for how long the sign-in lasts; again when it worked.
+        auto said=[&](const char* s){CcView v;rows(v);for(auto& r:v.rows)if(r.text.find(s)!=string::npos)return true;return false;};
+        const char* lasts="The sign-in lasts up to 30 days, counted again from each download. Sign out on this PC ends it at once.";
+        for(bool clear:{true,false}){
+            g_cfg.clear_words=clear;
+            click(Login);assert(lastMode=="login"&&b.busy);
+            assert((lastArgs.size()==7)==!clear);
+            assert(said("Modmee never sees your password.")&&said("names the site that is open")==clear&&said(lasts)==clear);
+            tick();assert(b.expiry&&position(Logout)>=0&&said("Signed in to Sketchfab on this PC.")&&said(lasts)==clear);
+            click(Logout);assert(lastArgs.size()==5);tick();
+            assert(!b.expiry&&b.message=="Signed out on this PC.");
+        }
+        g_cfg.clear_words=true;
+        puts("PASS a sign-in says which title to read, that it lasts up to 30 days and what ends it (clear_words)");
+    }
     click(Login);tick();click(Load);status=2;failure="Session expired. Sign in again.";tick();
     assert(!b.expiry&&position(Login)>=0&&b.selected==0);
     click(Back);click(Source,1);status=1;failure=success;tick();tick();

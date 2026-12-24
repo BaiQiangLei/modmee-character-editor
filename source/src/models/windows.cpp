@@ -212,7 +212,7 @@ struct WebMarker{
     void erase()const{std::error_code ec;fs::remove(file,ec);}
 };
 struct Client:Transport{
-    bool isHub,inWindow;
+    bool isHub,inWindow,named=true; // named: the title of the sign-in window names the open site
     Registration app;
     string token;
     explicit Client(bool hub):isHub(hub),inWindow(!hub),app(registration(hub)){}
@@ -241,7 +241,8 @@ struct Client:Transport{
         for(auto h:{input,GetStdHandle(STD_OUTPUT_HANDLE),GetStdHandle(STD_ERROR_HANDLE)})
             if(!SetHandleInformation(h,HANDLE_FLAG_INHERIT,0))fail("Cannot start sign-in.");
         if(inWindow){
-            const auto o=webOptions();
+            auto o=webOptions();
+            o.named=named;
             (void)web::signIn(o); // the player signs in on sketchfab.com in Modmee's window
             job.step(95,"Finishing sign-in");
             char ack=0;DWORD got=0;
@@ -355,6 +356,7 @@ int runWindows(const std::map<string,string>& opts){
         long long until=0;
         if(mode=="login"){
             net.configured();
+            net.named=get("--title")!="plain";
             job.step(10,net.inWindow?"Sign in to Sketchfab in the Modmee window":"Complete sign-in in your browser");
             until=net.login(job);
         }

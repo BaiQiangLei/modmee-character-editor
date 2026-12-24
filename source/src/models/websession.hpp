@@ -21,6 +21,7 @@ struct Options {
     bool visible = true;                             // the sign-in window; tests keep it hidden
     unsigned timeoutMs = 600000;                     // sign-in: ten minutes
     std::wstring browserFolder;                      // tests only: a fixed runtime folder
+    bool named = true;                               // the title names the site that is open; false = one fixed title (0.42.4)
 };
 
 struct Reply {
@@ -58,6 +59,10 @@ std::vector<Reply> parseReplies(const std::string& value, size_t limit);
 // The navigation guard: https pages anywhere (sign-in providers), about:blank, and the
 // exact test origin when it is a loopback http origin. Everything else is refused.
 bool navigationAllowed(const std::wstring& uri, const std::wstring& origin);
+// The window's title: the host name of the page that is really open, and in plain words when that
+// page is not the site's own. It only tells the player where they are; no page is refused by it
+// (a company sign-in can have any address).
+std::wstring windowTitle(const std::wstring& uri, const std::wstring& origin);
 // JSON string literal for a UTF-8 string.
 std::string jsonQuote(const std::string& s);
 // Which reply to report when several paths were tried.

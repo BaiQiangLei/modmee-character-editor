@@ -901,7 +901,7 @@ def face_flow():
         check("Copy face stand-ins take the teeth slider", False, "FS_CTLS stand-in changed")
         return
     ui = face_ui.replace("bool cc_face_wait();  // (below)", "")
-    code = code.replace("@@WEAR_UI_CHECK@@", check_block).replace("@@OUTFIT_PICK@@", mark).replace("@@FACE_UI@@", ui).replace("@@IMPEX_RECS@@", recs)
+    code = code.replace("@@WEAR_UI_CHECK@@", check_block).replace("@@OUTFIT_PICK@@", mark).replace("@@FACE_UI@@", ui).replace("@@IMPEX_RECS@@", recs).replace("@@CPY_HEAD@@", "")
     code = code.replace("@@SNAP_FACE@@", snap_face + "\n    }")
     code = code.replace("static int pass_n = 0, fail_n = 0;", "static int pass_n = 0, fail_n = 0;")
     code += r'''

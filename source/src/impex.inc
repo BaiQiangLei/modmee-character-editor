@@ -67,7 +67,8 @@ std::filesystem::path ix_dir()
         if (d.empty())
             d = g_dir / L"modmee_characters";
         std::error_code ec;
-        std::filesystem::create_directories(d, ec);  // (once: the page asks for the folder every frame)
+        if (!g_cfg.pages_beside)  // (else the first look at the folder makes it, beside the game: ix_look)
+            std::filesystem::create_directories(d, ec);  // (once: the page asks for the folder every frame)
         logf("impex: shared characters live in %ls%s", d.c_str(), ec ? " (could not be made)" : "");
     }
     return d;
@@ -425,11 +426,8 @@ bool ix_read(const std::wstring& name, std::string& text, std::string& why, cons
     CloseHandle(h);
     return ok;
 }
-bool ix_load(const std::wstring& name, ix::File& f, std::string& why)
+bool ix_parse(const std::wstring& name, const std::string& text, ix::File& f, std::string& why)
 {
-    std::string text;
-    if (!ix_read(name, text, why))
-        return false;
     g_ix_probe_left = 64, g_ix_probe_asked = 0;
     if (!ix::parse(text, f, ix_known))
         return why = f.why, false;
@@ -438,28 +436,36 @@ bool ix_load(const std::wstring& name, ix::File& f, std::string& why)
              static_cast<size_t>(std::count_if(g_ix_probe.begin(), g_ix_probe.end(), [](const auto& e) { return e.second; })));
     return true;
 }
-void ix_scan()
+// One look at the folder (pages_beside: beside the game, nothing of the mod is touched): the files that are as they were
+// keep their card, the text of the others is read. known: the cards as they are now.
+struct IxLook {
+    struct File {
+        IxCard card;
+        std::string text;
+        bool fresh = false;  // read just now: still to be parsed (ix_look_take)
+    };
+    std::vector<File> files;
+    bool link = false;  // the folder itself is a link: nothing is read
+};
+IxLook ix_look(const std::filesystem::path& dir, const std::vector<IxCard>& known)
 {
-    g_ix_cards_at = g_now;
-    const std::filesystem::path dir = ix_dir();
+    IxLook look;
     {
         std::error_code ec;  // (removed while the game runs: made again)
         if (!std::filesystem::exists(dir, ec))
             std::filesystem::create_directories(dir, ec);
     }
-    g_ix_folder_bad.clear();
     const DWORD da = GetFileAttributesW(dir.c_str());
     if (da != INVALID_FILE_ATTRIBUTES && (da & FILE_ATTRIBUTE_REPARSE_POINT)) {
         WIN32_FIND_DATAW fd{};  // (a cloud folder is fine; a link or junction to somewhere else is not)
         const HANDLE fh = FindFirstFileW(dir.c_str(), &fd);
         if (fh != INVALID_HANDLE_VALUE) {
             FindClose(fh);
-            if (fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK || fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT)
-                g_ix_folder_bad = "The Characters folder is a link to somewhere else: Modmee reads only a real folder there.";
+            look.link = fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK || fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT;
         }
     }
-    std::vector<IxCard> now;
-    if (g_ix_folder_bad.empty()) {
+    auto& now = look.files;
+    if (!look.link) {
         std::error_code ec;
         for (auto it = std::filesystem::directory_iterator(dir, ec); !ec && it != std::filesystem::directory_iterator() && now.size() < 200; it.increment(ec)) {
             const std::wstring name = it->path().filename().wstring();
@@ -469,28 +475,41 @@ void ix_scan()
             std::error_code e2;
             if (ext != L".txt" || it->is_directory(e2))
                 continue;
-            IxCard c;
+            IxLook::File one;
+            IxCard& c = one.card;
             c.file = name;
             c.size = it->file_size(e2);
             c.mtime = static_cast<uint64_t>(it->last_write_time(e2).time_since_epoch().count());
             const IxCard* was = nullptr;
-            for (const IxCard& o : g_ix_cards)
+            for (const IxCard& o : known)
                 if (o.file == name && o.size == c.size && o.mtime == c.mtime)
                     was = &o;
             if (was)
                 c = *was;
-            else {
-                ix::File f;
-                c.ok = ix_load(name, f, c.why);
-                c.h = f.h;
-                if (c.why.size() > 70)
-                    c.why.resize(70);
-            }
-            now.push_back(std::move(c));
+            else
+                one.fresh = ix_read(name, one.text, c.why, dir);
+            now.push_back(std::move(one));
         }
     }
-    std::sort(now.begin(), now.end(), [](const IxCard& a, const IxCard& b) { return a.file < b.file; });
-    g_ix_cards = std::move(now);
+    std::sort(now.begin(), now.end(), [](const IxLook::File& a, const IxLook::File& b) { return a.card.file < b.card.file; });
+    return look;
+}
+modmee::LastAnswer<IxLook> g_ix_look;
+void ix_look_take(IxLook look)
+{
+    g_ix_folder_bad = look.link ? "The Characters folder is a link to somewhere else: Modmee reads only a real folder there." : "";
+    g_ix_cards.clear();
+    for (auto& one : look.files) {
+        IxCard& c = one.card;
+        if (one.fresh) {
+            ix::File f;
+            c.ok = ix_parse(c.file, one.text, f, c.why);
+            c.h = f.h;
+        }
+        if (c.why.size() > 70)
+            c.why.resize(70);
+        g_ix_cards.push_back(std::move(c));
+    }
 }
 
 // ---- Import
@@ -843,8 +862,7 @@ void ix_open_folder(bool reveal=false)
 // ---- The page's rows (the 'Saved characters' page of Lucia, Jason or a person) and its presses
 void ix_rows(CcView& v)
 {
-    if (g_now - g_ix_cards_at > 3.0)
-        ix_scan();
+    page_look(g_ix_look, 0, g_ix_cards_at, 3.0, [dir = ix_dir(), known = g_ix_cards] { return ix_look(dir, known); }, ix_look_take);
     cc_row(v, 2, "Shared characters");
     if (!g_ix_folder_bad.empty()) {
         cc_row(v, 4, g_ix_folder_bad);
@@ -864,7 +882,9 @@ void ix_rows(CcView& v)
             what = std::string(c.h.who == "jason" ? "Jason's" : "Lucia's") + " character" + (c.h.sex == "female" ? ", a woman" : c.h.sex == "male" ? ", a man" : "");
         cc_row(v, 6, c.ok ? c.h.name : ix_u8(c.file), A_IX_FILE, static_cast<int>(i), what);
     }
-    if (g_ix_cards.empty())
+    if (page_reading(g_ix_look))
+        cc_row(v, 4, "Reading the folder...");
+    else if (g_ix_cards.empty())
         cc_row(v, 4, "No shared characters in the folder yet.");
 }
 bool ix_press(const CcRow& r, int chip)

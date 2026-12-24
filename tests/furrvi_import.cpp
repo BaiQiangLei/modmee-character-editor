@@ -7,10 +7,13 @@
 #include "furrvi_files.hpp"
 #include "garment_studio/gs_furrvi.hpp"
 #include "garment_studio/gs_wear.hpp"
+#include "core/asker.hpp"
+#include "core/last_answer.hpp"
 #include <cstdarg>
 #include <map>
 
-static struct { int additem = 1; } g_cfg;
+static struct { int additem = 1; bool helper_beside = true; } g_cfg;
+static modmee::Asker& g_folders = *new modmee::Asker;  // (never destroyed, as in the mod: a thread may still wait)
 static fs::path g_dir;
 static std::vector<std::string> logged;
 static std::map<std::string, std::string> kept;
@@ -26,9 +29,26 @@ static void logf(const char* f, ...)
 static void ini_set(const char* k, const std::string& v) { kept[k] = v; }
 static struct { bool open = true; } g_cc;
 static std::string g_cc_note;
+std::function<void()> furrvi_beside(const std::vector<std::string>& args, std::function<void()> after);
 namespace gstudio {
 static struct Host : MockHost {
     fs::path docs;
+    // helper_beside=1: what comes after a run is done on the thread of that run, before poll() says that it is over
+    std::function<void()> after_;
+    bool start_with(const std::function<void()>& before, const std::vector<std::string>& args, std::function<void()> after, std::string& why) override
+    {
+        after_ = {};
+        if (!MockHost::start_with(before, args, after, why)) return false;
+        if (g_cfg.helper_beside) after_ = furrvi_beside(args, std::move(after));
+        return true;
+    }
+    int poll(int& pct, std::string& step, std::string& answer) override
+    {
+        const int done = MockHost::poll(pct, step, answer);
+        if (done == 1 && after_) std::thread(after_).join();
+        if (done) after_ = {};
+        return done;
+    }
     std::vector<std::pair<std::string, fs::path>> places() override
     {
         auto v = MockHost::places();
@@ -48,6 +68,7 @@ static int closed = 0;
 static void close() { ++closed; }
 static void jump(int) {}
 }  // namespace gf
+static const furrvi::Files& furrvi_seen() { return furrvi::files(g_dir); }  // (pages_beside.inc)
 #include "furrvi_workshop.inc"
 
 using mgs::studio::What;
@@ -72,6 +93,15 @@ static std::vector<ui::Row> wait_for()
     }
     frame();
     return frame();
+}
+// Whether Modmee knows the Workshop already is asked beside the game, after the import.
+static bool settled()
+{
+    for (int i = 0; i < 5000 && furrvi_import::known.on_its_way(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        frame();
+    }
+    return !furrvi_import::known.on_its_way();
 }
 static bool says(const std::vector<ui::Row>& r, const std::string& t)
 {
@@ -188,7 +218,7 @@ static int others(const fs::path& shop, const fs::path& plain)
     r = frame();
     press(s, r, find_row(r, ui::Item, "fitted.glb"));
     r = wait_for();
-    CHECK(s.page == ui::Page::Meshes && s.plan.kind == Kind::Top && in_log("studio project: this file is the Garment \"Red Stage Shirt\"") && kept.empty());
+    CHECK(s.page == ui::Page::Meshes && s.plan.kind == Kind::Top && in_log("studio project: this file is the Garment \"Red Stage Shirt\"") && settled() && kept.empty());
     // A Workshop Modmee did not know: remembered.
     furrvi::files(g_dir);
     unsetenv("APPDATA");
@@ -199,7 +229,7 @@ static int others(const fs::path& shop, const fs::path& plain)
     s.items = {{"character.glb", "", shop / "Ada/build/character.glb", false}};
     s.press(ui::Item, 0);
     r = wait_for();
-    CHECK(s.page == ui::Page::Avatar && s.plan.label == "Neon Ada" && kept["furrvi_workshop"] == shop.string());
+    CHECK(s.page == ui::Page::Avatar && s.plan.label == "Neon Ada" && settled() && kept["furrvi_workshop"] == shop.string());
     // A file of nobody's: nothing changes for it, not in the notes and not in the log.
     kept.clear(), logged.clear();
     s.press(ui::Browse, 0);
@@ -322,6 +352,9 @@ int main(int, char** a)
     h.helper = a[1], h.plugins_ = a[2], h.fixtures = a[4], h.game_ = a[4];
     g_dir = a[3];
     const fs::path base = a[4];
-    if (bodies(base / "Workshop", base / "Characters") || garments(base / "Workshop") || exported(base / "Workshop", a[5]) || others(base / "Workshop", base / "plain.glb")) return 1;
+    g_cfg.helper_beside = false;  // the bodies the old way: asked when the page is drawn
+    if (bodies(base / "Workshop", base / "Characters")) return 1;
+    g_cfg.helper_beside = true;
+    if (garments(base / "Workshop") || exported(base / "Workshop", a[5]) || others(base / "Workshop", base / "plain.glb")) return 1;
     printf("PASS FurrVI Studio projects and VicePeds characters through the importer's pages: %d runs of the hidden program\n", h.starts);
 }

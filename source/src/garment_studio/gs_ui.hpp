@@ -5,6 +5,7 @@
 #pragma once
 #include "gs_pipeline.hpp"
 #include "gs_gamefiles.hpp"
+#include "gs_places.hpp"
 
 namespace mgs::ui {
 
@@ -75,6 +76,42 @@ struct Host {
         (void)work;
         return false;
     }
+    // 0.42.5: a question about the player's own folders, files and drives. A drive that sleeps, a network that is gone or a
+    // virus scanner can take seconds to answer, or never answer, so each question gets a thread of its own. The work asks for
+    // files, reference_hints(), game() and check_game_dir(), nothing else; what it found is taken over in a later tick.
+    // false: the studio asks here and now, as until 0.42.4.
+    virtual bool ask(std::function<void()> work)
+    {
+        (void)work;
+        return false;
+    }
+    // The same for Modmee's own files (a saved garment, the folder of a job): a scanner looks at those as well.
+    virtual bool ask_own(std::function<void()> work)
+    {
+        (void)work;
+        return false;
+    }
+    // start() together with the files that go before it (the job's folder, its plan) and the reading of what came out of it. A
+    // host with threads does all three on the thread of that run and never waits, neither here nor in cancel(); what goes
+    // wrong then comes with poll(). Without one the files are written here and now, and the studio reads what came out of it
+    // when poll() says 1, as until 0.42.4.
+    virtual bool start_with(const std::function<void()>& before, const std::vector<std::string>& args, std::function<void()> after, std::string& why)
+    {
+        (void)after;
+        if (before)
+            before();
+        return start(args, why);
+    }
+    // places() never waits for a drive. true: the player's own folders are in it (the first one is where Browse opens).
+    virtual bool places_known() { return true; }
+    // The part of set_game_dir that looks at the disk; asked before it.
+    virtual bool check_game_dir(const fs::path& dir, std::string& why)
+    {
+        (void)dir, (void)why;
+        return true;
+    }
+    // One line for modmee.log.
+    virtual void said(const std::string& line) { (void)line; }
 };
 
 enum class Page { Home, Browse, Meshes, Adjust, Reference, Working, Avatar };
@@ -232,24 +269,25 @@ public:
                    browsing == For::GameFolder ? "Choose the game folder (the one with packs.rpf)" : "Choose a folder of decoded game files");
             if (browsing == For::GameFolder)
                 row(4, "With Vodka it is the folder Vodka runs the game from: the one with packs.rpf and game_scarlett_master.exe.");
-            row(4, u8(folder).empty() ? std::string("Pick a place.") : label_text(u8(folder), 200));
+            row(4, !folder.empty() ? label_text(u8(folder), 200) : first_place_ ? std::string("Looking for your folders and drives...") : std::string("Pick a place."));
             if (!note.empty())
                 row(4, note);
-            const auto places = h_.places();
-            for (size_t i = 0; i < places.size(); ++i)
-                row(0, places[i].first, Place, int(i), label_text(u8(places[i].second), 60));
+            for (const auto& [name, path] : h_.places())
+                row(0, name, Place, place_id(name, path), label_text(u8(path), 60));
             if (!folder.empty() && folder.has_parent_path() && folder.parent_path() != folder)
-                row(0, "Up one folder", Up);
+                row(0, "Up one folder", Up, 0, "Now in " + label_text(u8(folder.filename()), 40));
             if (browsing == For::ReferenceFolder && !folder.empty())
                 row(0, "Use this folder", Item, -1, "Its decoded files are checked");
             if (browsing == For::GameFolder && !folder.empty())
-                row(0, "Use this folder", Item, -1, gamefiles::is_game_dir(folder) ? "It holds packs.rpf" : "It must hold packs.rpf");
+                row(0, "Use this folder", Item, -1, looking_ ? "..." : holds_game_ ? "It holds packs.rpf" : "It must hold packs.rpf");
+            if (looking_)
+                row(4, h_.now() - looking_->at < 5 ? "Reading the folder..." : "Reading the folder... This drive takes its time. You can choose another place or go back.");
             const size_t last = std::min(items.size(), first_item + 120);
             for (size_t i = first_item; i < last; ++i)
                 row(6, (items[i].folder ? "[ ] " : "") + items[i].name, Item, int(i), items[i].what);
             if (last < items.size())
                 row(0, "More", More, 0, std::to_string(items.size() - last) + " more");
-            if (items.empty() && !folder.empty())
+            if (items.empty() && !folder.empty() && !looking_)
                 row(4, browsing == For::Garment ? "No folders or model files here." : "Nothing to choose here.");
             row(0, "Back", Back);
             return;
@@ -273,8 +311,9 @@ public:
         }
         if (page == Page::Meshes) {
             if (!plan.credit.empty()) row(4,plan.credit);
+            if (!note.empty())
+                row(4, note);  // (why the fit failed, above all; until 0.42.4 only a VRM page said it)
             if (inspected.format=="vrm") {
-                if (!note.empty())row(4,note);
                 row(4,"Full VRM avatar. Choose a character slot or select only separate clothing meshes you may modify.");
             }
             if(characterFile())row(0,"Import as character",AvatarReview,0,"Review full model");
@@ -391,30 +430,30 @@ public:
         if (follow_lead())
             return;  // (a press on a page of the lead the editor just left: dropped)
         note.clear(), note_bad = false;
+        step_.reset(), then_ = nullptr;  // (what an earlier press still waited for is no longer wanted)
         const int lead = h_.lead();
         if (act != WearNow)
             wear_now.clear();  // (offered once, right after the save)
         switch (act) {
         case Open: page = Page::Home; break;
         case Browse:
-            pending_credit.clear();expected_hash.clear();characterRoute=false;
+            pending_credit=next_credit_;expected_hash.clear();characterRoute=false;
             browsing = arg == 3 ? For::GameFolder : arg == 2 ? For::Vicerpf : arg == 1 ? For::ReferenceFolder : For::Garment;
             if (browsing == For::GameFolder && !game_.empty())
                 folder = game_;
-            if (folder.empty()) {
-                const auto p = h_.places();
-                if (!p.empty())
-                    folder = p.front().second;
-            }
-            list_folder();
             page = Page::Browse;
+            first_place_ = folder.empty();
+            if (first_place_)
+                to_first_place();
+            else
+                list_folder();
             break;
-        case Place: {
-            const auto p = h_.places();
-            if (arg >= 0 && size_t(arg) < p.size())
-                folder = p[size_t(arg)].second, list_folder();
+        case Place:
+            for (const auto& [name, path] : h_.places())
+                place_id(name, path);
+            if (arg >= 0 && size_t(arg) < places_seen_.size())
+                folder = places_seen_[size_t(arg)].second, first_place_ = false, list_folder();
             break;
-        }
         case Up:
             if (folder.has_parent_path() && folder.parent_path() != folder)
                 folder = folder.parent_path(), list_folder();
@@ -445,9 +484,11 @@ public:
             break;
         case AvatarNew:
             if(page==Page::Avatar && run==Run::None && characterFile() && !job_.empty() && !noSlot() && !tooLarge() && h_.characters_ready()){
-                write_text_atomic(job_/"credit.txt",plan.credit);
-                write_text_atomic(job_/"title.txt",plan.label);
-                start(Run::Avatar,{"avatar","--job",u8(job_),"--plugins",u8(h_.plugins()),"--sha",plan.source_sha256,"--rig-mode",autoRig?"static":"skin"});
+                start(Run::Avatar,{"avatar","--job",u8(job_),"--plugins",u8(h_.plugins()),"--sha",plan.source_sha256,"--rig-mode",autoRig?"static":"skin"},
+                    [job=job_,credit=plan.credit,title=plan.label]{
+                        write_text_atomic(job/"credit.txt",credit);
+                        write_text_atomic(job/"title.txt",title);
+                    });
             }
             break;
         case Back:
@@ -507,7 +548,7 @@ public:
             else if (!inspected.parts.empty())
                 page = Page::Meshes;
             else
-                start(Run::Inspect, {"inspect", "--job", u8(job_)});
+                start(Run::Inspect, {"inspect", "--job", u8(job_)}, make_job(job_, plan.source));
             break;
         case Undo:
             if (!undo_.empty()) {
@@ -536,7 +577,6 @@ public:
                 note = "Wait for the exact fit before saving.";
                 break;
             }
-            write_plan();
             {
                 std::vector<std::string> args{"save", "--job", u8(job_), "--plugins", u8(h_.plugins())};
                 // 0.41.2 (a player's second "cubanchain" row): the id is the name and the fit's shape, so a changed fit
@@ -547,7 +587,7 @@ public:
                     worn |= x.id == editing_ && h_.worn(x);
                 if (!editing_.empty() && !worn)
                     args.insert(args.end(), {"--replace", editing_});
-                start(Run::Save, args);
+                start(Run::Save, args, with_plan());
             }
             break;
         case Saved: expanded = expanded == arg ? -1 : arg; break;
@@ -563,18 +603,23 @@ public:
             check_refs();
             break;
         case ReferenceAuto: {
-            std::vector<std::string> args{"reference", "--plugins", u8(h_.plugins())};
-            for (const auto& hnt : hints_)
-                if (ref::has_carrier_files(hnt)) {
-                    args.insert(args.end(), {"--from", u8(hnt)});
-                    break;
-                }
-            start(Run::Reference, args);
+            go_on<fs::path>("hints", "Looking at the folders...", [hints = hints_](fs::path& with_files) {
+                for (const auto& hnt : hints)
+                    if (ref::has_carrier_files(hnt)) {
+                        with_files = hnt;
+                        break;
+                    }
+            }, [this](fs::path& with_files) {
+                std::vector<std::string> args{"reference", "--plugins", u8(h_.plugins())};
+                if (!with_files.empty())
+                    args.insert(args.end(), {"--from", u8(with_files)});
+                start(Run::Reference, args);
+            });
             break;
         }
         case Retry:
             if (!last_args_.empty())
-                start(last_run_, last_args_);
+                start(last_run_, last_args_, last_before_);
             break;
         case LayeredWear:
         case WearNow: {
@@ -676,10 +721,13 @@ public:
     {
         if (!cleaned_ && run == Run::None) {
             cleaned_ = true;
-            clean_jobs();
+            const auto w = std::make_shared<Work>();
+            read(w, [jobs = lib::jobs_dir(h_.plugins()), keep = job_, now = fs::file_time_type::clock::now()](Work&) { clean_jobs(jobs, keep, now); }, Way::Files);
         }
         follow_lead();
         const int lead = lead_;
+        if (page != Page::Browse)
+            looking_.reset(), first_place_ = false;  // (nobody waits for that folder any more)
         arrived();
         if (h_.now() - refs_at_ > 30)  // (the files are hashed: rarely, and at once after a setup or on the Game files page)
             check_refs();
@@ -730,12 +778,16 @@ public:
     }
     void from_local(const std::string& credit,bool character=false)
     {
+        next_credit_=credit;  // (0.42.5: known before the folder is read, so the first list shows .character files too)
         press(Browse,0);
+        next_credit_.clear();
         characterRoute=character;
         pending_credit=credit;
     }
     const fs::path& job() const { return job_; }
-    bool reading() const { return list_ || refs_; }  // something Host::beside took is on its way
+    bool reading() const { return list_ || refs_ || source_ || looking(); }  // something the host took is on its way
+    bool looking() const { return looking_ || step_ || first_place_; }  // and the page waits for it: a folder, or a press
+    bool waiting() const { return step_ && note == waiting_; }          // the note only says so
     const std::vector<fit::Adjust>& undo_stack() const { return undo_; }
 
 private:
@@ -774,7 +826,19 @@ private:
     struct Work {
         std::string failed;
         std::atomic<bool> done{false};
+        std::string about;  // which question it is (ask_once)
+        double at = 0;      // asked
+        double ms = 0;      // how long the answer took
         virtual ~Work() = default;
+    };
+    struct FolderWork : Work {
+        fs::path folder;
+        For browsing = For::Garment;
+        bool characters = false;  // .character files as well
+        std::vector<Listing> items;
+        std::string note;
+        bool holds_game = false;
+        size_t seen = 0;
     };
     struct ListWork : Work {
         int lead = 0;
@@ -782,14 +846,50 @@ private:
     };
     struct RefWork : Work {
         std::vector<fs::path> hints;
+        std::vector<bool> with_files;  // which of them hold the game files a kit needs
         fs::path game;
         bool ready = false;
         std::string status;
     };
+    // What the converter made of the garment: read on the thread of its run (Host::start_with), or when it is taken over.
+    struct Made {
+        pipe::Inspected inspected;
+        std::string text;  // fit.txt
+        Fitted fit;
+        std::string failed, no_fit;
+        std::atomic<bool> done{false};
+    };
+    // A saved garment, read and laid into a job folder of its own (Edit the fit).
+    struct Opened {
+        Plan plan;
+        Fitted fit;
+        std::string text;  // fit.txt
+        fs::path job;
+        bool picture = false;
+    };
+    struct SourceWork : Work {
+        fs::path job;
+        bool there = false, picture = false;
+    };
+    std::shared_ptr<Made> made_ = std::make_shared<Made>();
+    std::string fit_text_;                          // fit.txt of the last finished fit in the job folder
+    std::function<void()> last_before_;             // the files the last run needed first (Retry)
+    std::shared_ptr<SourceWork> source_;            // is the original file of the opened garment still where it was?
     std::shared_ptr<ListWork> list_;
     std::shared_ptr<RefWork> refs_;
+    std::shared_ptr<FolderWork> looking_;           // the folder on the page, until its answer is here
+    std::shared_ptr<Work> step_;                    // what a press asked before it goes on, and how it goes on
+    std::function<void()> then_;
+    std::string waiting_;                           // the note until then
+    std::vector<std::shared_ptr<Work>> unanswered_; // asked and not answered yet: the same question is not asked twice
+    std::vector<std::pair<std::string, fs::path>> places_seen_;  // a place keeps its number while others come and go
+    bool first_place_ = false;                      // Browse opened before a place was known
+    bool holds_game_ = false;                       // the folder on the page holds packs.rpf
+    unsigned setups_ = 0;                           // game files setups and choices so far: a check after one asks anew
+    std::string next_credit_;
     std::string editing_;  // 0.41.2: the saved garment whose fit is open (Edit the fit): its Save replaces it
     std::vector<fs::path> hints_;  // Host::reference_hints, read with the files' check
+    std::vector<bool> hint_files_; // which of them hold decoded game files
     std::set<std::string> tried_;  // hint folders already offered to the converter this session
     bool auto_ref_ = false;        // the running reference job is the automatic one
     bool cleaned_ = false;         // earlier sessions' job folders removed (first tick)
@@ -817,8 +917,12 @@ private:
             page = Page::Home, note = "The editor changed lead: your unsaved fit was closed.";
             note_bad = false;
         }
-        if (left)
+        if (left) {
             region = -1, dirty_ = false, pending_wear_.clear(), wear_built_ = false, ref_from_ = Page::Home;
+            if (step_ && note == waiting_)
+                note.clear();
+            step_.reset(), then_ = nullptr, source_.reset();  // (a garment on its way was that lead's)
+        }
         lead_ = lead;
         listed_at_ = -100;
         expanded = -1;
@@ -828,9 +932,9 @@ private:
 
     void auto_reference()
     {
-        for (const auto& hnt : hints_) {
-            const std::string key = u8(hnt);
-            if (key.empty() || tried_.count(key) || !ref::has_carrier_files(hnt))
+        for (size_t i = 0; i < hints_.size() && i < hint_files_.size(); ++i) {
+            const std::string key = u8(hints_[i]);
+            if (key.empty() || tried_.count(key) || !hint_files_[i])
                 continue;
             tried_.insert(key);
             auto_ref_ = true;
@@ -864,12 +968,15 @@ private:
         read(list_, [plugins = h_.plugins()](ListWork& w) { w.saved = lib::list(plugins, w.lead); });
         list_arrived();
     }
+    // (the game folder and the converter's can be on a drive that does not answer: Host::ask)
     void check_refs()
     {
         refs_at_ = h_.now();
-        refs_ = std::make_shared<RefWork>();
-        read(refs_, [h = &h_, plugins = h_.plugins(), lead = h_.lead() ? h_.lead() : 2](RefWork& w) {
+        const int body = h_.lead() ? h_.lead() : 2;
+        refs_ = ask_once<RefWork>("game files|" + std::to_string(body) + "|" + std::to_string(setups_), {}, [h = &h_, plugins = h_.plugins(), lead = body](RefWork& w) {
             w.hints = h->reference_hints();
+            for (const auto& hnt : w.hints)
+                w.with_files.push_back(ref::has_carrier_files(hnt));
             w.game = h->game();
             const ref::Set s = ref::load(plugins, fs::path(), lead);
             w.ready = s.has_carrier();
@@ -877,13 +984,15 @@ private:
                                : "Not set up.";
             if (!w.ready && !s.notes.empty())
                 w.status += " " + label_text(s.notes.front(), 120);
-        });
+        }, Way::OwnOrLane);
         refs_arrived();
     }
     // Work that only reads files: on the host's own thread where it has one, else here and now.
-    template <class W, class F> void read(const std::shared_ptr<W>& w, F f)
+    enum class Way { Lane, Own, OwnOrLane, Files };  // Host::beside; Host::ask; Host::ask, else Host::beside; Host::ask_own
+    template <class W, class F> void read(const std::shared_ptr<W>& w, F f, Way way = Way::Lane)
     {
         const auto job = [w, f] {
+            const auto t = std::chrono::steady_clock::now();
             try {
                 f(*w);
             } catch (const std::exception& e) {
@@ -891,16 +1000,90 @@ private:
             } catch (...) {
                 w->failed = "unknown";
             }
+            w->ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
             w->done = true;
         };
-        if (!h_.beside(job))
+        if (way == Way::Files ? !h_.ask_own(job) : !(way != Way::Lane && h_.ask(job)) && !(way != Way::Own && h_.beside(job)))
             job();
+    }
+    // The same for a question that may never be answered: while it is on its way it is not asked a second time, however often
+    // the player presses; the one on its way is given back.
+    template <class W, class F> std::shared_ptr<W> ask_once(const std::string& about, std::function<void(W&)> ready, F f, Way way = Way::Own)
+    {
+        std::erase_if(unanswered_, [](const auto& w) { return w->done.load(); });
+        for (const auto& w : unanswered_)
+            if (w->about == about)
+                return std::static_pointer_cast<W>(w);
+        auto w = std::make_shared<W>();
+        w->about = about, w->at = h_.now();
+        if (ready)
+            ready(*w);
+        read(w, f, way);
+        if (!w->done)
+            unanswered_.push_back(w);
+        return w;
+    }
+    // A press that has to look at the player's files first: `look` beside the game, `then` with its answer in a later tick (at
+    // once where the host has no threads). `about` names the question, and with it the type of its answer.
+    template <class A> void go_on(const std::string& about, const std::string& say, std::function<void(A&)> look, std::function<void(A&)> then, Way way = Way::Own)
+    {
+        struct Of : Work {
+            A a;
+        };
+        const auto w = ask_once<Of>(about, {}, [look](Of& o) { look(o.a); }, way);
+        step_ = w, then_ = [w, then] { then(w->a); };
+        if (!w->done)
+            note = waiting_ = say;
+        else
+            stepped();
+    }
+    void stepped()
+    {
+        if (!step_ || !step_->done)
+            return;
+        const auto w = std::exchange(step_, nullptr);
+        const auto then = std::exchange(then_, nullptr);
+        if (note == waiting_)
+            note.clear();
+        slow(*w, "a look at a folder or a saved garment");
+        if (!w->failed.empty())
+            note = w->failed, note_bad = true;
+        else
+            then();
+        h_.changed();
+    }
+    // Edit the fit: the original file can lie on a drive that answers late, so the garment is open before that is known.
+    void source_arrived()
+    {
+        if (!source_ || !source_->done)
+            return;
+        const auto w = std::exchange(source_, nullptr);
+        if (w->job != job_ || page != Page::Adjust || run != Run::None)
+            return;
+        if (!w->there)
+            note = "The original file was moved: you can recolour and save, not refit.";
+        else if (!w->picture) {
+            // (saved before 0.42.1, or its picture could not be made then: the notes of the new fit say which)
+            note = "This garment has no picture of its own yet, so it is fitted again now. Save as keeps the new fit, Back leaves the old one.";
+            exact = false, dirty_ = true, last_change_ = h_.now() - 1;
+        }
+        h_.changed();
+    }
+    void slow(const Work& w, const std::string& what, double from = 250)
+    {
+        if (w.ms >= from)
+            h_.said(what + " took " + std::to_string(int(w.ms)) + " ms");
     }
     // What was read is taken over on the game's thread. A failure is thrown there, as when it was read there.
     void arrived()
     {
         list_arrived();
         refs_arrived();
+        if (first_place_)
+            to_first_place();
+        folder_arrived();
+        stepped();
+        source_arrived();
     }
     void list_arrived()
     {
@@ -938,13 +1121,14 @@ private:
             return;
         const auto w = std::move(refs_);
         refs_.reset();
+        slow(*w, "the check of the game files", 1000);
         if (!w->failed.empty()) {
             if (std::exchange(reference_done_, false))
                 auto_ref_ = false, page = page == Page::Working ? Page::Home : page;
             fail(w->failed);
         }
         const bool same = refs_known && refs_ready == w->ready && refs_status == w->status && hints_ == w->hints && game_ == w->game;
-        hints_ = std::move(w->hints), game_ = std::move(w->game);
+        hints_ = std::move(w->hints), hint_files_ = std::move(w->with_files), game_ = std::move(w->game);
         refs_ready = w->ready, refs_status = std::move(w->status), refs_known = true;
         if (std::exchange(reference_done_, false)) {
             if (auto_ref_) {
@@ -961,21 +1145,72 @@ private:
         } else if (!same)
             h_.changed();
     }
+    // A place's number on the page. Places come and go while drives answer: a number is never given to another place.
+    int place_id(const std::string& name, const fs::path& path)
+    {
+        for (size_t i = 0; i < places_seen_.size(); ++i)
+            if (places_seen_[i].first == name && places_seen_[i].second == path)
+                return int(i);
+        places_seen_.push_back({name, path});
+        return int(places_seen_.size()) - 1;
+    }
+    // Browse was opened with no folder chosen before: the first place, as soon as it is known.
+    void to_first_place()
+    {
+        if (page != Page::Browse || !h_.places_known())
+            return;
+        first_place_ = false;
+        if (const auto p = h_.places(); !p.empty())
+            folder = p.front().second;
+        list_folder();
+        h_.changed();
+    }
+    // The folder on the page. 0.42.5: it is read beside the game (Host::ask) and its list comes in a later tick; the page can be
+    // left or another folder chosen at any time, only the newest answer is shown.
     void list_folder()
     {
         items.clear();
         first_item = 0;
-        std::error_code ec;
-        if (folder.empty() || !fs::is_directory(folder, ec))
+        holds_game_ = false;
+        looking_.reset();
+        if (folder.empty())
             return;
-        if (is_link(folder)) {
-            note = "That folder is a link to somewhere else: choose the real folder.";
+        const bool characters = !pending_credit.empty();
+        looking_ = ask_once<FolderWork>("folder|" + std::to_string(int(browsing)) + (characters ? "c|" : "|") + u8(folder), [&](FolderWork& w) {
+            w.folder = folder, w.browsing = browsing, w.characters = characters;
+        }, read_folder);
+        folder_arrived();
+    }
+    void folder_arrived()
+    {
+        if (!looking_ || !looking_->done)
+            return;
+        const auto w = std::exchange(looking_, nullptr);
+        // (never the folder's name: the player's own names do not belong into a log that gets shared)
+        const std::string drive = u8(w->folder.root_name());
+        slow(*w, (drive.size() == 2 ? "a folder on " + drive : std::string("a folder")) + " with " + std::to_string(w->seen) + " entries");
+        if (!w->failed.empty())
+            fail(w->failed);
+        items = std::move(w->items);
+        holds_game_ = w->holds_game;
+        if (!w->note.empty())
+            note = w->note;
+        h_.changed();
+    }
+    static void read_folder(FolderWork& w)
+    {
+        std::error_code ec;
+        if (!fs::is_directory(w.folder, ec))
+            return;
+        if (w.browsing == For::GameFolder)
+            w.holds_game = gamefiles::is_game_dir(w.folder);
+        if (is_link(w.folder)) {
+            w.note = "That folder is a link to somewhere else: choose the real folder.";
             return;
         }
         std::vector<Listing> dirs, files;
-        size_t seen = 0;
-        for (auto it = fs::directory_iterator(folder, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
-            if (++seen > 5000)
+        for (auto it = fs::directory_iterator(w.folder, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            if (++w.seen > 5000)
                 break;
             const fs::path p = it->path();
             const std::string name = u8(p.filename());
@@ -989,11 +1224,11 @@ private:
             if (!it->is_regular_file(e2))
                 continue;
             const std::string ext = lower(u8(p.extension()));
-            const bool want = browsing == For::Garment ? (ext == ".glb" || ext == ".gltf" || ext == ".vrm" || ext == ".obj" || ext == ".fbx" || ext == ".stl" || ext == ".ply")
-                            : browsing == For::Vicerpf ? lower(name) == "vicerpf.exe" || ext == ".exe"
-                            : browsing == For::GameFolder ? lower(name) == "packs.rpf"
-                                                       : false;
-            if (!want && !(browsing == For::Garment && ext == ".character" && !pending_credit.empty()))  // (VicePeds: whole characters)
+            const bool want = w.browsing == For::Garment ? (ext == ".glb" || ext == ".gltf" || ext == ".vrm" || ext == ".obj" || ext == ".fbx" || ext == ".stl" || ext == ".ply")
+                            : w.browsing == For::Vicerpf ? lower(name) == "vicerpf.exe" || ext == ".exe"
+                            : w.browsing == For::GameFolder ? lower(name) == "packs.rpf"
+                                                            : false;
+            if (!want && !(w.browsing == For::Garment && ext == ".character" && w.characters))  // (VicePeds: whole characters)
                 continue;
             const uintmax_t size = it->file_size(e2);
             char b[48];
@@ -1003,61 +1238,76 @@ private:
         auto by = [](const Listing& a, const Listing& b) { return lower(a.name) < lower(b.name); };
         std::sort(dirs.begin(), dirs.end(), by);
         std::sort(files.begin(), files.end(), by);
-        items = std::move(files);
-        items.insert(items.begin(), dirs.begin(), dirs.end());
+        w.items = std::move(files);
+        w.items.insert(w.items.begin(), dirs.begin(), dirs.end());
     }
     // old job folders of earlier sessions go (only inside our jobs folder). Called on the studio's first tick, before
     // it has started any converter, so it never removes the folder of a running job.
-    void clean_jobs()
+    // The folders of earlier sessions. `keep` is open; one that changed since `now` belongs to a job begun meanwhile.
+    static void clean_jobs(const fs::path& jobs, const fs::path& keep, fs::file_time_type now)
     {
         std::error_code ec;
-        const fs::path jobs = lib::jobs_dir(h_.plugins());
         if (!fs::is_directory(jobs, ec) || is_link(jobs))
             return;
         std::vector<fs::path> old;
-        for (auto it = fs::directory_iterator(jobs, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
-            if (it->is_directory(ec) && !is_link(it->path()) && it->path() != job_)
+        for (auto it = fs::directory_iterator(jobs, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            std::error_code e2;
+            if (it->is_directory(e2) && !is_link(it->path()) && it->path() != keep && fs::last_write_time(it->path(), e2) <= now && !e2)
                 old.push_back(it->path());
+        }
         for (const auto& p : old)
             if (inside(jobs, p))
                 fs::remove_all(p, ec);
     }
-    void new_job()
+    fs::path new_job() const { return lib::jobs_dir(h_.plugins()) / ("j" + lib::stamp()); }
+    // a job folder with the file it is about: made before the converter starts, on the thread of that run
+    static std::function<void()> make_job(const fs::path& job, const fs::path& source)
     {
-        std::error_code ec;
-        const fs::path jobs = lib::jobs_dir(h_.plugins());
-        fs::create_directories(jobs, ec);
-        job_ = jobs / ("j" + lib::stamp());
-        fs::create_directories(job_, ec);
+        return [job, source] {
+            std::error_code ec;
+            fs::create_directories(job, ec);
+            write_text_atomic(job / "source.txt", u8(source) + "\n");
+        };
     }
     // The game folder the player chose: checked for packs.rpf, then kept (modmee.ini game_dir=).
+    struct Chosen {
+        fs::path game;
+        bool ok = false;
+        std::string why;
+    };
     void choose_game(const fs::path& dir)
     {
-        const fs::path g = gamefiles::chosen_game_dir(dir);
-        if (g.empty()) {
-            note = "That folder has no packs.rpf. Choose the folder the game runs from (with Vodka, the folder Vodka runs the game from).";
-            note_bad = true;
-            return;
-        }
-        std::string why;
-        if (!h_.set_game_dir(g, why)) {
-            note = "Game folder not saved: " + why, note_bad = true;
-            return;
-        }
-        check_refs();
-        note = "Game folder saved: " + label_text(u8(g), 120) + ". Now choose Read them with my vicerpf.exe.";
-        page = Page::Reference;
+        go_on<Chosen>("game folder|" + u8(dir), "Looking at that folder...", [h = &h_, dir](Chosen& c) {
+            c.game = gamefiles::chosen_game_dir(dir);
+            c.ok = !c.game.empty() && h->check_game_dir(c.game, c.why);
+        }, [this](Chosen& c) {
+            if (c.game.empty()) {
+                note = "That folder has no packs.rpf. Choose the folder the game runs from (with Vodka, the folder Vodka runs the game from).";
+                note_bad = true;
+                return;
+            }
+            if (!c.ok || !h_.set_game_dir(c.game, c.why)) {
+                note = "Game folder not saved: " + c.why, note_bad = true;
+                return;
+            }
+            ++setups_;
+            check_refs();
+            note = "Game folder saved: " + label_text(u8(c.game), 120) + ". Now choose Read them with my vicerpf.exe.";
+            page = Page::Reference;
+        });
     }
     void picked(const fs::path& p)
     {
         if (browsing == For::Vicerpf) {
-            game_ = h_.game();
-            if (game_.empty()) {
-                note = gamefiles::NOT_FOUND, note_bad = true;
-                page = Page::Reference;
-                return;
-            }
-            start(Run::Reference, {"reference", "--plugins", u8(h_.plugins()), "--vicerpf", u8(p), "--game", u8(game_)});
+            go_on<fs::path>("the game's folder", "Looking for the game folder...", [h = &h_](fs::path& game) { game = h->game(); }, [this, p](fs::path& game) {
+                game_ = game;
+                if (game_.empty()) {
+                    note = gamefiles::NOT_FOUND, note_bad = true;
+                    page = Page::Reference;
+                    return;
+                }
+                start(Run::Reference, {"reference", "--plugins", u8(h_.plugins()), "--vicerpf", u8(p), "--game", u8(game_)});
+            });
             return;
         }
         if (browsing == For::GameFolder) {
@@ -1066,8 +1316,8 @@ private:
         }
         if (browsing != For::Garment)
             return;
-        new_job();
-        write_text_atomic(job_ / "source.txt", u8(p) + "\n");
+        job_ = new_job();
+        fit_text_.clear();
         plan = Plan{};
         plan.source = p;
         plan.credit=pending_credit;
@@ -1083,59 +1333,80 @@ private:
             note="Choose a permitted GLB, glTF or VRM character.";return;
         }
         if(characterFile())
-            start(Run::Inspect,{"inspect","--job",u8(job_),"--avatar-preview","yes","--plugins",u8(h_.plugins())});
-        else start(Run::Inspect, {"inspect", "--job", u8(job_)});
+            start(Run::Inspect,{"inspect","--job",u8(job_),"--avatar-preview","yes","--plugins",u8(h_.plugins())},make_job(job_,p));
+        else start(Run::Inspect, {"inspect", "--job", u8(job_)}, make_job(job_, p));
     }
-    void write_plan()
+    std::function<void()> with_plan() const
     {
         if (job_.empty())  // (never a plan.txt outside a job folder of our own)
             fail("no garment is open: pick its file again");
-        write_text_atomic(job_ / "plan.txt", plan.text());
+        return [job = job_, text = plan.text()] { write_text_atomic(job / "plan.txt", text); };
     }
     // Edit opens a saved garment in a new job folder: its fit, its picture and its preview go along, because Save takes
     // them from there. (Up to 0.42.0 they stayed behind: a new colour could only be saved after a slider had moved, and
-    // not at all once the original file was gone.)
-    void take_along(const fs::path& from)
+    // not at all once the original file was gone.) Returns the fit.txt it wrote.
+    static std::string take_along(const fs::path& from, const fs::path& job, const Plan& plan)
     {
         std::error_code ec;
         for (const char* name : {"fit.mgf", "preview.png", picnote::PICTURE_NAME})
             if (fs::is_regular_file(from / name, ec))
-                write_file_atomic(job_ / name, read_file(from / name, 64 << 20, "saved garment"));
+                write_file_atomic(job / name, read_file(from / name, 64 << 20, "saved garment"));
         const std::string line = "shape_key " + plan.shape_key() + "\n";
         std::string t = fs::is_regular_file(from / "fit.txt", ec) ? read_text(from / "fit.txt", 1 << 20) : std::string();
         if (t.find(line) == std::string::npos)  // (a saved plan and its fit belong together: lib::save)
             t = line + t;
-        write_text_atomic(job_ / "fit.txt", t);
+        write_text_atomic(job / "fit.txt", t);
+        return t;
     }
     // does the last finished fit in the job folder belong to the plan as it stands? (after a fit that failed or was cancelled)
-    bool fit_is_of_plan() const
-    {
-        try {
-            return !job_.empty() && read_text(job_ / "fit.txt", 1 << 20).find("shape_key " + plan.shape_key() + "\n") != std::string::npos;
-        } catch (const Error&) {
-            return false;
-        }
-    }
+    bool fit_is_of_plan() const { return fit_text_.find("shape_key " + plan.shape_key() + "\n") != std::string::npos; }
     void start_fit(bool show = true)
     {
-        write_plan();
+        const std::vector<std::string> args{"fit", "--job", u8(job_), "--plugins", u8(h_.plugins())};
         if (show)
-            start(Run::Fit, {"fit", "--job", u8(job_), "--plugins", u8(h_.plugins())});
+            start(Run::Fit, args, with_plan());
         else {
             std::string why;
-            if (run == Run::None && h_.start({"fit", "--job", u8(job_), "--plugins", u8(h_.plugins())}, why))
+            if (run == Run::None && begin(Run::Fit, args, with_plan(), why))
                 run = Run::Fit, back_ = Page::Adjust, pct = 0, step.clear();
         }
     }
-    void start(Run r, const std::vector<std::string>& args)
+    static void read_made(Made& m, Run r, const fs::path& job)
+    {
+        try {
+            if (r == Run::Inspect)
+                m.inspected = pipe::parse_inspect(read_text(job / "inspect.txt", 1 << 20));
+            else {
+                m.text = read_text(job / "fit.txt", 1 << 20);
+                try {
+                    m.fit = mgf_read(read_file(job / "fit.mgf", 64 << 20, "fitted garment"));
+                } catch (const std::exception& e) {
+                    m.no_fit = e.what();
+                }
+            }
+        } catch (const std::exception& e) {
+            m.failed = e.what();
+        }
+        m.done = true;
+    }
+    bool begin(Run r, const std::vector<std::string>& args, const std::function<void()>& before, std::string& why)
+    {
+        made_ = std::make_shared<Made>();
+        std::function<void()> after;
+        if (r == Run::Inspect || r == Run::Fit)
+            after = [m = made_, r, job = job_] { read_made(*m, r, job); };
+        return h_.start_with(before, args, after, why);
+    }
+    // before: the files the converter needs first (with_plan, make_job)
+    void start(Run r, const std::vector<std::string>& args, const std::function<void()>& before = {})
     {
         if (run != Run::None) {
             note = "One thing at a time: wait or cancel first.";
             return;
         }
         std::string why;
-        last_run_ = r, last_args_ = args;
-        if (!h_.start(args, why)) {
+        last_run_ = r, last_args_ = args, last_before_ = before;
+        if (!begin(r, args, before, why)) {
             note = "The converter did not start: " + why;
             note_bad = true;
             return;
@@ -1154,7 +1425,11 @@ private:
         case Run::Inspect:
             editing_.clear();  // (a new file: a new garment)
             try {
-                inspected = pipe::parse_inspect(read_text(job_ / "inspect.txt", 1 << 20));
+                if (!made_->done)
+                    read_made(*made_, was, job_);
+                if (!made_->failed.empty())
+                    fail(made_->failed);
+                inspected = std::move(made_->inspected);
                 if (!expected_hash.empty() && expected_hash!=inspected.sha256)
                     fail("Downloaded file changed. Search again.");
                 expected_hash.clear();
@@ -1174,13 +1449,19 @@ private:
             break;
         case Run::Fit:
             try {
-                const auto txt = read_text(job_ / "fit.txt", 1 << 20);
-                if (txt.find("shape_key " + plan.shape_key() + "\n") == std::string::npos) {
+                if (!made_->done)
+                    read_made(*made_, was, job_);
+                if (!made_->failed.empty())
+                    fail(made_->failed);
+                const std::string& txt = fit_text_ = std::move(made_->text);
+                if (!fit_is_of_plan()) {
                     dirty_ = true;  // (the sliders moved on while it ran: fit again)
                     page = Page::Adjust;
                     break;
                 }
-                Fitted f = mgf_read(read_file(job_ / "fit.mgf", 64 << 20, "fitted garment"));
+                if (!made_->no_fit.empty())
+                    fail(made_->no_fit);
+                Fitted f = std::move(made_->fit);
                 for (size_t r = 0; r < f.colours.size(); ++r)
                     if (plan.region_rgb[r] >= 0)
                         f.colours[r] = {uint8_t(plan.region_rgb[r] >> 16), uint8_t(plan.region_rgb[r] >> 8), uint8_t(plan.region_rgb[r])};
@@ -1227,6 +1508,7 @@ private:
             break;
         case Run::Reference:
             reference_done_ = true;  // (the note and the page follow with the check: refs_arrived)
+            ++setups_;
             check_refs();
             break;
         case Run::Remove:
@@ -1289,10 +1571,18 @@ private:
             return;
         }
         if (act == Edit) {
-            try {
+            go_on<Opened>("edit|" + u8(e.dir), "Opening " + e.label + "...", [from = e.dir, job = new_job()](Opened& o) {
+                o.plan = parse_plan(read_text(from / "plan.txt", 1 << 16));
+                o.fit = mgf_read(read_file(from / "fit.mgf", 64 << 20, "fitted garment"));
+                make_job(job, o.plan.source)();
+                o.text = take_along(from, job, o.plan);
+                std::error_code ec;
+                o.picture = fs::is_regular_file(job / picnote::PICTURE_NAME, ec);
+                o.job = job;
+            }, [this, id = e.id](Opened& o) {
                 expected_hash.clear();characterRoute=false;reviewSource=false;
-                plan = parse_plan(read_text(e.dir / "plan.txt", 1 << 16));
-                fit = mgf_read(read_file(e.dir / "fit.mgf", 64 << 20, "fitted garment"));
+                plan = std::move(o.plan), fit = std::move(o.fit);
+                job_ = o.job, fit_text_ = std::move(o.text);
                 shown = fit.pos;
                 fitted = exact = true;
                 dirty_ = false;
@@ -1300,24 +1590,15 @@ private:
                 undo_.clear();
                 region = -1;
                 inspected = {};
-                new_job();
-                write_text_atomic(job_ / "source.txt", u8(plan.source) + "\n");
-                take_along(e.dir);
-                std::error_code ec;
-                const bool source = fs::is_regular_file(plan.source, ec);
-                if (!source)
-                    note = "The original file was moved: you can recolour and save, not refit.";
-                else if (!fs::is_regular_file(job_ / picnote::PICTURE_NAME, ec)) {
-                    // (saved before 0.42.1, or its picture could not be made then: the notes of the new fit say which)
-                    note = "This garment has no picture of its own yet, so it is fitted again now. Save as keeps the new fit, Back leaves the old one.";
-                    exact = false, dirty_ = true, last_change_ = h_.now() - 1;
-                }
-                editing_ = e.id;
+                editing_ = id;
                 ++preview_version;
                 page = Page::Adjust;
-            } catch (const Error& x) {
-                note = x.what(), note_bad = true;
-            }
+                source_ = ask_once<SourceWork>("source|" + u8(o.job), [&](SourceWork& w) { w.job = o.job, w.picture = o.picture; }, [file = plan.source](SourceWork& w) {
+                    std::error_code ec;
+                    w.there = fs::is_regular_file(file, ec);
+                }, Way::Files);
+                source_arrived();
+            }, Way::Files);
             return;
         }
         // Wear: only on the lead it was made for, in the same session state, with its kit

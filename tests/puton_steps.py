@@ -135,7 +135,7 @@ void logf(const char* f, ...)
 }
 bool logged(const char* s) { return std::any_of(g_log.begin(), g_log.end(), [&](const std::string& l) { return l.find(s) != std::string::npos; }); }
 fs::path g_dir;
-struct { bool additem = true, additem_host = true, additem_host_joaat = true, garment_picture = true, import_steps = true, one_budget = true; } g_cfg;
+struct { bool additem = true, additem_host = true, additem_host_joaat = true, garment_picture = true, import_steps = true, one_budget = true, garment_seen = true; } g_cfg;
 double tick_spent() { return 0; }  // (tests/long_ticks.py has the shared budget)
 double tick_room(double want, double, bool) { return want; }
 struct { bool open = false; } g_cc;
@@ -201,6 +201,7 @@ std::map<std::string, uint64_t> g_names;      // file stem -> the name the game 
 std::map<uint32_t, uint32_t> g_handles;       // slot -> handle
 std::vector<std::string> g_binds;             // the files it was given, in order
 std::string g_worn;                           // a host someone wears now
+bool g_unseen = false;                        // the game does not see our files: any name gets a number, but no model stands behind it
 fs::path kit_dir() { return g_dir / "modmee_conv" / "kit"; }
 bool build_ok(std::string&) { return true; }
 uintptr_t raw_streamer(uintptr_t& vt) { vt = 1; return 1; }
@@ -209,7 +210,7 @@ bool seh_bind(uintptr_t, uintptr_t, const char* path, Meta* m)
     g_binds.push_back(path);
     const std::string stem = fs::path(path).stem().string();
     if (!fs::exists(path)) return true;
-    m->raw = uint16_t(g_binds.size()), m->type = 5, m->h64 = g_names[stem], m->rsc = 1;
+    m->raw = uint16_t(g_binds.size()), m->type = 5, m->h64 = g_names[stem], m->rsc = g_unseen ? 0 : 1;
     return true;
 }
 bool seh_slot(uint32_t, uint32_t, uint64_t h64, uint32_t* local, uint32_t* str) { *local = 1, *str = uint32_t(h64 & 0xFFFFFF); return true; }
@@ -505,7 +506,24 @@ int main(int, char** v)
         CHECK(p && p->ok && p->file.filename() == mgs::hex64((uint64_t(k.item) << 16) + 'k' * 8 + 4) + ".ttpf");
         CHECK(live_folders() == 1 && r.most.ms == 0);
     }
-    {   // 9. switched off, and without a thread: at once, as in 0.42.2
+    {   // 9. the game does not see the files (garment_seen, 0.42.5): refused in words after one look, nothing of the game's touched
+        world(at);
+        imp::g_unseen = true;
+        const auto k = kit("gown", 'n');
+        const Run r = wear(k);
+        CHECK(!r.on && ai::g_puts == 0 && imp::g_handles.empty() && imp::g_binds.size() == 1);
+        CHECK(ai::g_add_why.find("the game cannot see its model file") == 0 && logged("the game does not see the file (garment_seen=1)"));
+        lane_done();
+        CHECK(live_folders() == 1);  // (the game was given a name in it: it stays, as every live folder)
+        imp::g_unseen = false;  // (the folder was moved, or a copy is seen after all: the same garment goes on)
+        CHECK(wear(k).on && live_right(k, host_stem(41)));
+        world(at);
+        g_cfg.garment_seen = false, imp::g_unseen = true;  // as in 0.42.4: on, whatever the game sees
+        const auto k2 = kit("gown2", 'o');
+        CHECK(wear(k2).on && live_right(k2, host_stem(41)));
+        imp::g_unseen = false;
+    }
+    {   // 10. switched off, and without a thread: at once, as in 0.42.2
         world(at);
         g_cfg.import_steps = false;
         const auto k = kit("cap", 'l');

@@ -5,6 +5,7 @@
 //   models --provider sf|hub --mode search  --query TEXT --sort N --cursor TEXT --plugins DIR
 //   models --provider sf|hub --mode load    --id ID --check TEXT --plugins DIR
 //   models --provider sf     --mode login   opens Modmee's Sketchfab window (websession.hpp); only with F5's pipes
+//                                           (--title plain: one fixed title, as in 0.42.4)
 //   models --provider sf     --mode session | logout
 // It converts nothing and reads no file the player picked: that is modmee_garment.exe, which has no network code.
 #include <windows.h>

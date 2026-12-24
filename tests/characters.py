@@ -173,6 +173,29 @@ with TemporaryDirectory() as tmp:
     else:raise AssertionError('Wrong game resources accepted')
 print('PASS eight import slots, 32 incomplete catalogues, 64 distinct keys, rollback, occupied slots, 48 changed assets, 40 invalid mesh fields, selection and rig guards')
 
+# The character tools are a download of their own and bring their own character.bin (tests/character_tools.py)
+with TemporaryDirectory() as tmp:
+    base=Path(tmp)
+    home,plugins=base/'any folder',base/'plugins'
+    (home/'tools/characters').mkdir(parents=True)
+    (plugins/'modmee_core').mkdir(parents=True)
+    own,installed=home/'character.bin',plugins/'modmee_core/character.bin'
+    with patch.object(pack,'ROOT',home/'tools/characters'):
+        try:pack.module_template(plugins)
+        except ValueError as e:said=str(e)
+        else:raise AssertionError('A module out of nowhere')
+        assert 'character.bin is missing' in said and len('Import failed - '+said)<=180 and '/' not in said and '\\' not in said,said
+        installed.write_bytes(b'installed')
+        assert pack.module_template(plugins)==installed
+        own.write_bytes(b'own')
+        assert pack.module_template(plugins)==own
+        own.unlink()
+        own.mkdir()  # a folder of that name is no module
+        assert pack.module_template(plugins)==installed
+    for shallow in (Path('/pack'),Path('/')):
+        with patch.object(pack,'ROOT',shallow):assert pack.module_template(plugins)==installed
+print('PASS the module of the character tools: their own first, the installed one second, a plain sentence without any')
+
 assert pack.joint_map(["root=Hips", "Body:chest=Chest"]) == {"root": "Hips", "Body:chest": "Chest"}
 for bad in [["root=other"], ["root=Hips", "hip=Hips"], ["root=Hips", "root=Neck"], ["=Head"]]:
     try:

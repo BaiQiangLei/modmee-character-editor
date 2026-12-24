@@ -16,12 +16,14 @@ RUNTIME = (
     "plugins/vise-menu.asi", "plugins/vise-vfs.asi", "plugins/vise-luau.asi",
 )
 ROOT = Path(__file__).resolve().parents[1]
+# modmee_online.exe is built from the same source and is in neither package: Microsoft Defender deletes many downloads that have it
+# in them (#132). The search and the downloads of F5 > Models move into modmee_core.dll with the version after 0.42.5.
+# character.bin is in neither package either: only the tools for importing a whole character use it, and Defender deleted it on 1 of 24
+# fresh machines. It comes with those tools, as a download of its own (package_characters.py).
 BINARIES = {
     "modmee.asi": "modmee.asi",
     "modmee_core.dll": "modmee_core/modmee_core.dll",
-    "character.bin": "modmee_core/character.bin",
     "modmee_garment.exe": "modmee_core/modmee_garment.exe",
-    "modmee_online.exe": "modmee_core/modmee_online.exe",
 }
 # Shipped data beside the core: Garment Studio's list of spare host slots (names and hashes, no game data).
 CORE_DATA = {"tools/clothing/app/additem-hosts.txt": "modmee_core/additem-hosts.txt"}

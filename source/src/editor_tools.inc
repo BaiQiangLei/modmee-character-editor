@@ -137,6 +137,9 @@ bool cc_prepare_items(const modmee::Document& doc,int part,WearSet& selected)
                         for (const auto& picked:picks)
                             if ((wd_alternatives(k)&wd_bit(other)) ||
                                 (!wd_layers(k,other) && wd_share_place(wd_places(item.h),wd_places(picked.h)))) return false;
+            } else if (const auto* p=wd_find(item.h)) {  // saved on the other body: glasses in this body's cut (own_cut)
+                const int arg=int(p-wd::PIECES), own=wd_own_cut(arg,wd_clothing_body());
+                if (own!=arg) item=wd_arg_item(own);
             }
             out.push_back(item);
         }

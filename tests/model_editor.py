@@ -37,7 +37,7 @@ struct CcKey{} g_story_key;
 int key=0;
 bool cc_key(int n,CcKey&,bool){if(n==key){key=0;return true;}return false;}
 std::atomic<int> g_cc_wnd{0};
-struct {std::mutex mx;std::vector<CcEv> ev;CcView view;} g_ccui;
+struct {std::mutex mx,vx;std::vector<CcEv> ev;CcView view;} g_ccui;
 struct {int editor_vk=7;}g_cfg;
 constexpr int VK_PRIOR=9,VK_NEXT=10,VK_DELETE=11,A_NONE=0;
 bool g_import_panel=false;

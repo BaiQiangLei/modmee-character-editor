@@ -10,8 +10,8 @@ using System.Windows.Forms;
 [assembly:System.Reflection.AssemblyCompany("Modmee open source project")]
 [assembly:System.Reflection.AssemblyCopyright("Copyright (C) Modmee contributors. License: GPL-3.0-or-later")]
 [assembly:System.Reflection.AssemblyProduct("Modmee Character Editor")]
-[assembly:System.Reflection.AssemblyInformationalVersion("0.42.4")]
-[assembly:System.Reflection.AssemblyVersion("0.42.4.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.42.5")]
+[assembly:System.Reflection.AssemblyVersion("0.42.5.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace Modmee.Setup
@@ -21,7 +21,6 @@ namespace Modmee.Setup
         readonly Payload package;
         readonly ComboBox targets = new ComboBox();
         readonly TextBox path = new TextBox();
-        readonly CheckBox upgrade = new CheckBox();
         readonly Label summary = new Label(), detail = new Label(), note = new Label();
         readonly Button shapes = new Button {Text="Import shapes"};
         readonly Button pictures = new Button {Text="Build pictures"};
@@ -45,7 +44,7 @@ namespace Modmee.Setup
             AllowDrop=true;
             var heading = new Label { Text="Install Modmee", Font=new Font(Font.FontFamily,23,FontStyle.Bold) };
             Add(heading,30,18,400,54);
-            var tag=new Label {Text="0.42.4", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
+            var tag=new Label {Text="0.42.5", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
             Add(tag,395,21,257,42);
             Add(new Label { Text="Choose a runner or VISE folder. You can also drop the folder here.",ForeColor=muted },34,83,620,30);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;
@@ -60,9 +59,7 @@ namespace Modmee.Setup
             summary.Font=new Font(Font.FontFamily,12,FontStyle.Bold);
             Add(summary,34,174,622,32);
             detail.ForeColor=muted; Add(detail,34,210,622,45);
-            upgrade.Text="Also update VISE to "+Installation.Upgrade;
-            Add(upgrade,34,253,610,32);
-            note.ForeColor=muted; Add(note,34,297,623,93);
+            note.ForeColor=muted; Add(note,34,261,623,137);
             Style(install,true); Style(undo,false);
             Style(pictures,false); Add(pictures,258,401,151,47);
             Style(shapes,false); Add(shapes,34,462,180,40);
@@ -77,8 +74,7 @@ namespace Modmee.Setup
             };
             DragEnter+=(s,e)=>{ if(e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect=DragDropEffects.Copy; };
             DragDrop+=(s,e)=>{var paths=(string[])e.Data.GetData(DataFormats.FileDrop); if(paths.Length==1) Locate(paths[0]);};
-            targets.SelectedIndexChanged+=delegate { upgrade.Checked=false; Preview(); };
-            upgrade.CheckedChanged+=delegate { Preview(); };
+            targets.SelectedIndexChanged+=delegate { Preview(); };
             install.Click+=delegate { Apply(false); };
             undo.Click+=delegate { Apply(true); };
             if(String.IsNullOrEmpty(folder))
@@ -117,7 +113,6 @@ namespace Modmee.Setup
             path.Text=Selected==null?"  No installation selected":Selected.Root;
             path.SelectionStart=path.TextLength;
             path.ScrollToCaret();
-            upgrade.Checked=false;
             Preview();
             if(targets.Items.Count==0 && error!=null) detail.Text=error;
         }
@@ -125,8 +120,8 @@ namespace Modmee.Setup
         void Preview()
         {
             var selected=Selected;
-            shapes.Enabled=pictures.Enabled=install.Enabled=undo.Enabled=upgrade.Enabled=false;
-            undo.Visible=upgrade.Visible=false;
+            shapes.Enabled=pictures.Enabled=install.Enabled=undo.Enabled=false;
+            undo.Visible=false;
             undo.Text="Undo last install"; install.Text="Install Modmee";
             note.Text="Close the game before installing. Keep a separate backup of your saves.";
             summary.Text=targets.Items.Count>1?"Select one of the detected installations":"Waiting for a VISE installation";
@@ -138,22 +133,27 @@ namespace Modmee.Setup
                 last=tx.Last(); pending=tx.Interrupted();
                 undo.Visible=undo.Enabled=last!=null;
                 undo.Text=pending?"Recover interrupted install":"Undo last install";
-                upgrade.Visible=upgrade.Enabled=selected.CanUpgrade && !pending;
                 var config=pending?null:LmbConfig.Inspect(new Installation(selected.Root));
-                var count=package.Select(selected,upgrade.Checked).Count;
+                var count=package.Select(selected).Count;
                 if(config!=null && config.Changed) count++;
                 summary.Text=selected.Kind+"    /    VISE "+selected.VersionText;
                 detail.Text=selected.Note;
-                note.Text=(upgrade.Checked?"Updates the runtime, profiles and existing VISE plugins. ":"Keeps your installed VISE version. ")+
-                    "Settings, input files and saves stay in place. Close the game first.\r\n"+
+                note.Text="Keeps your installed VISE version. Settings, input files and saves stay in place. Close the game first.\r\n"+
                     (selected.HasSlots?"Existing models are kept. See tools/README.md to update a slot loader.":
-                    "Changed files are backed up in Modmee-backups.");
+                    "Changed files are backed up in Modmee-backups"+(count>0?tx.Except():"")+".");
                 if(config!=null && config.Notice!=null) note.Text=config.Notice;
+                var missing=tx.Missing(count>0,true);
+                // The label holds seven lines. The question before the installation has the whole notice about LMB.
+                if(missing!=null) note.Text=missing+"\r\n"+
+                    (config==null || config.Notice==null?"Settings, input files and saves stay in place. Close the game first.":
+                    config.Changed?"Close LMB and the game first. Setup also changes LMB settings, and names them before it starts.":config.Notice);
+                var dropped=tx.Dropped();
+                if(dropped!=null) note.Text+="\r\n"+dropped;
                 if(pending) note.Text="An earlier operation stopped. Close the game and use Recover to restore the previous files.";
                 install.Enabled=!pending && count>0;
                 pictures.Enabled=!pending && File.Exists(Files.At(selected.Root,"plugins/modmee.asi"));
-                shapes.Enabled=pictures.Enabled && package.Select(selected,false).Count==0;
-                install.Text=count==0?"Already up to date":upgrade.Checked?"Install with VISE update":"Install Modmee";
+                shapes.Enabled=pictures.Enabled && package.Select(selected).Count==0;
+                install.Text=count==0?"Already up to date":"Install Modmee";
             }
             catch(Exception e){ detail.Text=e.Message; }
         }
@@ -206,10 +206,11 @@ namespace Modmee.Setup
             {
                 var tx=new Transaction(package,selected.Root);
                 var config=restore?null:LmbConfig.Inspect(new Installation(selected.Root));
+                string unkept=restore?null:tx.Unkept(), missing=restore?null:tx.Missing(true,false), dropped=restore?null:tx.Dropped();
                 string prompt=restore?"Restore the previous files? Later launcher settings edits will be kept.\n\n"+last:
                     "Apply these changes to "+selected.Root+"?\n\n"+
-                    String.Join("\n",package.Select(selected,upgrade.Checked).Select(Payload.Relative))+
-                    (config.Notice==null?"":"\n\n"+config.Notice);
+                    String.Join("\n",package.Select(selected).Select(Payload.Relative))+
+                    (missing==null?"":"\n\n"+missing)+(dropped==null?"":"\n\n"+dropped)+(config.Notice==null?"":"\n\n"+config.Notice)+(unkept==null?"":"\n\n"+unkept);
                 if(MessageBox.Show(this,prompt,Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
                 UseWaitCursor=true;
@@ -220,11 +221,13 @@ namespace Modmee.Setup
                     result=tx.KeptConfig==null?"Previous files restored.":
                         "Restored the installation. Kept later changes in "+tx.KeptConfig+
                         ".\nCheck LARP_TTAS_SPINFIX and LARP_RECOMP_SYNC manually. Original settings, if present, are in "+last+@"\0.bak";
+                    if(tx.Note!=null) result+="\n\n"+tx.Note;
                 }
                 else
                 {
-                    string dir=tx.Install(upgrade.Checked,config);
-                    result=dir==null?"Already up to date.":"Modmee installed. Use Build pictures here for local previews before launching, or open F5 in free roam.\n\nBackup\n"+dir;
+                    string dir=tx.Install(config);
+                    result=dir==null?(tx.Note==null?"Already up to date.":"Nothing was changed."):"Modmee installed. Use Build pictures here for local previews before launching, or open F5 in free roam.\n\nBackup\n"+dir;
+                    if(tx.Note!=null) result+="\n\n"+tx.Note;
                 }
                 MessageBox.Show(this,result,Text,MessageBoxButtons.OK,MessageBoxIcon.Information);
             }
@@ -238,8 +241,9 @@ namespace Modmee.Setup
             try
             {
                 var files=new Payload(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"payload"));
-                files.Verify();
-                if(args.Length==1 && args[0]=="--verify") return 0;
+                bool look=args.Length==1 && args[0]=="--verify";
+                files.Verify(!look);
+                if(look) return 0;
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new Window(files,args.Length==1?args[0]:null));

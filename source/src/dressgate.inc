@@ -614,7 +614,30 @@ bool companion_available(uint32_t h, int resident)
     if (!h || resident != 2) return false;
     return nk_def_type(h) != 0;
 }
+// other_head (0.42.5, GUESS, #80): their copied head on this actor. Nothing else waits for it. What came to nothing (the game
+// refuses it, puts their own back within 30 s, or does not show it) is tried again after 10 s, three times at most.
+struct CompanionHead {
+    bool in=false;     // its owner is in memory and nothing speaks against it
+    bool asked=false;  // the last outfit put on had it
+    int goes=0;
+    bool counted=false;  // the last one was counted already
+    double rest=-1, at=-100;
+    bool look(bool owner, double now) {  // true: it can go on now and could not before - one look at the actor
+        const bool ok=owner && goes<3 && now>=rest, edge=ok && !in;
+        in=ok;
+        return edge;
+    }
+    void nothing(double now) { ++goes; counted=true; rest=now+10; in=asked=false; }
+    void put(bool with, double now) {
+        asked=with;
+        if (!with) return;
+        if (!counted) goes=now-at<30 ? goes+1 : 0;
+        counted=false;
+        at=now;
+    }
+};
 struct CompanionActor {
+    CompanionHead head;
     modmee::SettledControls controls;
     RefusedPiece refused;
     vise::NativeHandle h{};
@@ -2552,6 +2575,16 @@ bool gt_lock_wait()
         SwitchToThread();
     }
 }
+// The owner of their copied head is asked for while their set has it (as wd_hold_set does for the one you play).
+bool companion_head_owner(const facecopy::Face& f)
+{
+    if (!f.on()) return false;
+    static WearSet only;
+    if (only.face!=f) only.face=f;
+    wd_hold_set(only);
+    const auto it=g_wd_owner.find(f.model);
+    return it!=g_wd_owner.end() && it->second.in;
+}
 // The game's own outfit of a re-dress of the played one the gate cannot answer (raw: no C++ objects; called from gt_cb
 // on the game's thread, without the gate's lock - nothing of the mod's state is read or written but the buffer above)
 void gt_miss_note(uintptr_t ped, const uint8_t* look, uint32_t event)
@@ -2580,20 +2613,29 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     const uint64_t lucia=g_cfg.enabled && g_stage==Stage::Ready && g_src_active==g_cfg.src_model ? g_src_active:0;
     const auto& profile=cc_mirror(who);
     const auto slot=who==PERSCHAR_JASON ? 1u : 0u;
-    if (choice.who!=who || choice.load!=g_load_over_gen ||
+    const bool heads=g_cfg.other_head && g_cfg.custom_looks;
+    if (choice.who!=who || choice.load!=g_load_over_gen || choice.heads!=heads ||
         g_companion_revision!=g_character_revision[slot] || g_companion_serial!=profile.serial ||
         (who==PERSCHAR_JASON ? choice.file!=g_ol_file_generation : (choice.model!=lucia || (lucia && choice.source!=g_src_items)))) {
+        const auto worn=choice.who==who && choice.load==g_load_over_gen ? (choice.face.on() ? choice.face : choice.left) : facecopy::Face{};
         choice=read_companion(who);
         g_companion_revision=g_character_revision[slot];
         g_companion_serial=profile.serial;
         g_companion_style.read(profile.document);
         g_companion_style.body=slot ? 2 : 1;
         g_companion_actors.clear();
+        // GUESS (0.42.5, other_head): the head copied onto them, under the same check as on the one you play (adults only)
+        choice.heads=heads;
+        if (heads && fc_checked_on(g_companion_style.face,slot ? 2 : 1))
+            choice.face=g_companion_style.face;
+        if (worn!=choice.face) choice.left=worn;
+        choice.drop_part=wd_face_drop_part();
     }
     // A stock protagonist has no donor snapshot. Only overlay a verified
     // matching live body, never reconstruct one from a saved wardrobe.
     choice.native=!choice.model && choice.source.empty() && g_cfg.custom_looks &&
-        (!g_companion_style.picks.kinds.empty() || !profile.values.empty()) && (slot || !g_cfg.enabled);
+        (!g_companion_style.picks.kinds.empty() || !profile.values.empty() || choice.face.on() || choice.left.on()) &&
+        (slot || !g_cfg.enabled);
     // GUESS LMB-J (companion_hair=1): the look's own hair stays; a saved or cleared salon cut decides, as in 0.41.1.
     choice.keep_hair=g_cfg.companion_hair && !(g_cfg.custom_looks && g_companion_style.picks.has(story_style::cut));
     if (!choice.native && (!choice.model || choice.source.empty())) return false;
@@ -2608,6 +2650,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     const int resident = choice.native ? 2 : hold_outfit(choice.model);
     auto& a=g_companion_actors[p];
     if (a.h.lo!=h.lo || a.h.hi!=h.hi) { a={}; a.h=h; }
+    if (a.head.look(choice.native && companion_head_owner(choice.face),g_now)) a.seen=false;
     if (!resident || (g_cfg.custom_looks && !g_companion_style.picks.kinds.empty() &&
         !g_companion_style.resident())) {
         // Do not substitute a fallback haircut while the owner is loading.
@@ -2647,6 +2690,12 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
         logf("companion: %08x actor=%llu load=%u event=%llu cut=%d model %016llx confirmed=%d garments=%d pieces=%zu",
              who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,int(cut),
              (unsigned long long)choice.model,a.confirmed(),garments,shown.size());
+        if (!a.confirmed() && a.head.asked && a.seq==seq) {  // once more without it: hair, beard and tattoos never wait for the head
+            logf("companion: %08x actor=%llu the game does not show their copied head (%08x), once more without it (try %d of 3)",
+                 who,(unsigned long long)actor,choice.face.on() ? choice.face.pieces.front().h : 0u,a.head.goes+1);
+            a.head.nothing(g_now);
+            a.seen=false;
+        }
         if (!a.confirmed() && a.seq==seq) return true;
     }
     // The damaged portrait and the healthy world copy can arrive in
@@ -2712,8 +2761,8 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     // arrive while the selected body is streaming with identical clothing.
     const bool style=!repair && g_cfg.custom_looks;
     const bool valid=choice.complete(now);  // GUESS LMB-J: the look's head with their own stock cut is not the look yet
-    const auto styled=style ? g_companion_style.companion(valid ? now : choice.source,choice.style_native(now),
-        story_body::own(who,story_body::inspect(now))) : std::vector<Item>{};
+    const auto styled=style ? choice.headed(g_companion_style.companion(valid ? now : choice.source,choice.style_native(now),
+        story_body::own(who,story_body::inspect(choice.beneath(now)))),a.head.in) : std::vector<Item>{};
     if (a.pending() && (a.seq!=seq || !wd_exact_same(a.before,now) || a.style_row!=styled || clothes!=a.clothes ||
         repair!=(!a.repair_row.empty()) || (repair && (a.repair_row!=now || a.queued_switch!=entry.from_switch))))
         a.discard();
@@ -2726,9 +2775,11 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
         auto want=repair ? entry.restore(identity,now) : choice.native ? styled : ShowerOutfit::combine(style ? styled : choice.source,now,gt_preview_piece);
         if (repair) gt_say("copy repair: %08x stored body matched on companion, using selected appearance and %zu wardrobe pieces",who,now.size()-entry.bad.size());
         const bool same=repair ? CopyAppearance::keeps(want,clothes) : companion_clothes(want)==clothes;
+        const bool headed=choice.head_on(want) && !choice.head_on(now);
         if (want.size()>GT_MAX || !choice.valid(want) || !same) {
             logf("companion: %08x actor=%llu load=%u event=%llu cut=%d selected identity incomplete, keeping game outfit",
                  who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,int(cut));
+            if (headed) a.head.nothing(g_now), a.seen=false;  // (the next look goes without the copied head)
             return true;
         }
         a.index=-1;
@@ -2739,6 +2790,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
             a.refused.ready = companion_available(a.refused.item, resident);
             logf("companion: %08x actor=%llu load=%u event=%llu cut=%d outfit unavailable: %s, ready=%d",
                  who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,int(cut),why.c_str(),a.refused.ready);
+            if (headed) a.refused={}, a.head.nothing(g_now), a.seen=false;  // (as above)
             return true;
         }
         a.repair_row=repair ? now : std::vector<Item>{};
@@ -2762,8 +2814,11 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
         entry.restore(identity,now)!=o.want)) { a.discard(); return true; }
     std::pair<uint64_t,uint64_t> req{};
     memcpy(&req.first,o.look,8); memcpy(&req.second,o.look+8,4);
-    if (apply_request(h,req)) { a.accepted(seq); a.repairs.note(g_now); }
+    const bool headed=choice.head_on(o.want) && !choice.head_on(now);
+    if (apply_request(h,req)) { a.accepted(seq); a.repairs.note(g_now); a.head.put(headed,g_now); }
     else a.discard();
+    if (headed) logf("companion: %08x actor=%llu their copied head (%08x of model %016llx) goes on with it (GUESS, other_head=1)",
+                     who,(unsigned long long)actor,choice.face.pieces.front().h,(unsigned long long)choice.face.model);
     logf("companion: %08x actor=%llu load=%u event=%llu selected %016llx with %zu game garments, accepted=%d cut=%d",
          who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,
          (unsigned long long)choice.model,a.clothes.size(),a.verifying(),cut);

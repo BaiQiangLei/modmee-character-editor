@@ -2,98 +2,7 @@
 
 [AutoFit setup](clothing/README.md) enables **Clothes → Import clothing** for regular leads. Open **TattooStudio.html** from the extracted tools folder to layer PNGs on a texture or an imported character’s embedded GLB material.
 
-
-This experimental importer fits a whole model to the FR1 skeleton and builds a separate texture pack for it. Start as Lucia or Jason on game build 1.0.2.1 with VISE hooks, natives and script ticks available. Leave any earlier test importer out of this installation. Save a backup before testing. Use only your own trusted files.
-
-## Set up
-
-1. Extract the Universal ZIP and run **Install Modmee.exe**. To install manually, merge `payload\editor\plugins` into the VISE folder. Keep `character.bin` beside `modmee_core.dll`. The regular editor runs independently of the optional importer.
-2. Install 64-bit Python 3.12 with NumPy, SciPy and Pillow. Run these commands in the extracted release folder. Use the actual paths to your plugins and reference files.
-
-```powershell
-py -3.12 -m pip install "numpy>=2" "scipy>=1.13" "Pillow>=12"
-$plugins = "D:\Games\VISE\plugins"
-$rig = "D:\Models\FR1"
-```
-
-3. Put these six decoded 1.0.2.1 resources from your local installation into the rig folder. Use raw system and graphics blocks concatenated without an RSC8 header. The importer checks the SHA-256 values in [autofit.py](characters/gta6imp/autofit.py) before using them. No game files, reference meshes, models or extraction tools are distributed here.
-
-```text
-feet_fr1_000_nude_cull+hi.zdd
-hand_fr1_000_nude_cull+hi.zdd
-player_story000_00_head_fr1_lat_000_m+hi.zdd
-giletlifevest_mr1_000_regular_c_full_ws20.zdd
-giletlifevest_mr1_000_regular_c_full_ws20+hi.zdd
-giletlifevest_mr1_000_regular_c_full_ws20+lo.zdd
-```
-
-## Fit and play
-
-If your model uses a different name for a joint, add an explicit mapping such as `--joint root=Hips` when that joint is the pelvis. Repeat for other joints. See `pack.py --help` for target names. You can also test a replacement texture without installing a slot using `--check --texture 2=shirt.png`.
-
-
-Use a rigged humanoid GLB, glTF with local resources, or compatible VRM. Keep the mesh under 65,536 usable triangles and within the vertex budget. Use opaque base colours and textures. Transparent hair, unsupported shaders, unusual joint names, poses or texture layouts can fail or need changes in the source model. For a neutral, unskinned mesh try `--static`. All playable imports use the same FR1 profile.
-
-```powershell
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --check
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins
-```
-
-The first command verifies the fit, mesh readback and texture pack in a temporary folder. The second installs a fresh numbered slot. In free roam as Lucia or Jason, open **F5 → Character → Imported characters**, pick an entry, then choose **Play as [name]**. Stay still and keep the game in focus during both camera views. Use **Cancel** or Esc to cancel. After loading the regular F5 controls open on **Body**.
-
-- **Body** includes height, weight, fat and muscle. Adjust a region in its own tab. Overall fat and muscle set all corresponding regions together and display their average. **Proportions** includes independent left and right adjustments. **Fit** adds torso depth, shoulder width, arm length and seven rig adjustments. Missing bones are dimmed.
-- **Face** uses the model’s landmarks for local edits. This requires compatible geometry and orientation. Iris size, pupil size and the three teeth sliders require dedicated geometry with separate materials named `Iris`, `Pupil` or `Teeth`. Side names such as `Iris.L` and `Teeth upper` work. A single painted texture does not contain that geometry. Native skin effects are unavailable on imports. Face edits and changes to the body can also move attached clothing, hair and accessories. Check for distortion. The editor refuses unverified meshes.
-- **Clothes → Game wardrobe** previews game items on the visual copy. Clear them with **Remove game layers**. These items are temporary and can clip through the imported outfit. The [multi-material experiment](characters/MATERIALS.md) runs offline only.
-- Drag or use the arrows to adjust a slider. Right-click or press Delete to reset it. On first use the editor reads the active lead’s body values. **Use Lucia body** or **Use Jason body** copies height, fat, muscle and proportions again, keeping your face, weight, depth and rig settings. Mesh edits use the original positions with displacement limited by the packed bounds.
-- **Character → Save fit** stores `body-lucia-v2.txt` or `body-jason-v2.txt` in the slot with a manifest fingerprint. Each model and lead has a separate fit. Press F5 or Esc to play with the model active, then F5 to resume editing. **Character → Return to Lucia** or **Return to Jason** ends the session. A replacement model needs its own fit.
-- Refresh existing numbered modules for 0.38.0 retries and Jason support. Close the game and run `py -3.12 -IB tools/characters/pack.py --plugins $plugins --refresh-slot 0` for slot 0, substituting the installed slot number. This backs up the module and keeps the existing mesh and texture files.
-
-If a save or a nearby outfit change interrupts a preview, wait for the checks to finish. After the preview is safely removed, the editor can retry the same character once. **Retry [name]** keeps that selection for a manual retry. **Unavailable** means the editor could not confirm that it is safe to continue with that character. You can still choose another ready character. Check `modmee.log` in the plugin folder and the slot folder. The module declines unsupported game versions and waits through saves and transitions.
-
-Each installation writes a numbered folder under `plugins/modmee_characters` and a matching `plugins/modmee_character_N.asi`. Choose a name in **Imported characters** to select an installed character, or select one with `py -3.12 -IB tools/characters/pack.py --plugins $plugins --select 0`. Up to eight slots can coexist. To free one, open **F5 → Models → Your imported characters**, pick it and press **Remove** twice (the Character page list has the same Remove). Both files move to `plugins/modmee_characters/removed/<stamp>-slotN`; a slot the game has loaded frees at the next game start. By hand: close the game and move both the numbered folder and its matching module to a backup outside the plugins folder. Keep each slot intact while the game is running. The model and textures can stay resident for the session.
-
-## Fit clothing and accessories
-
-Begin with `--check`. These examples use local files and leave the installation unchanged.
-
-```powershell
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --check --fit-clothing jacket.glb --accessory Head=cap.glb --overlay 0=patch.png
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --check --fit-native 3056,0=vest.zdd --native-texture 0=vest.png
-```
-
-- Use `--clothing` for a piece already aligned with the model in its rest pose. A rigged piece must share the skeleton. Static clothing inherits weights from nearby triangles. Use `--fit-clothing` for an aligned static piece or to map another compatible humanoid rig onto this one. Large differences in pose and proportions need manual preparation.
-- Use `--accessory Hand_R=watch.glb` for a static attachment. Put its origin on the attachment point in the base model’s units and orientation. Run `--help` for joint names.
-- `--fit-native` takes the decoded virtual block size in bytes, a zero-based geometry number and the path to one local decoded ZDD in game bind space. The numbers in the example apply only to that example file. Supply the correct metadata for each item. This tool does not open game archives. Supply an optional opaque base PNG with `--native-texture` or the item uses grey. For rigid pieces use e.g. `--native-anchor 0=Head` to pin the first native item to its joint. Only compatible body-space meshes are supported.
-- Use `--overlay INDEX=ART.png` for a same-size RGBA overlay on an existing base material. Repeat for up to sixteen overlays. The finished atlas is opaque.
-- For independent garment edits run the updated converter with your clothing layers. It writes `regions.bin` next to the meshes when it can identify separate editable surfaces. Refreshing an old slot module alone does not create this map. Use **Play as [name] → Clothes** to set how much the layers follow body edits, adjust six overall fit regions and edit six offsets per garment. Only sliders that overlap a garment can move it. The original unedited positions return on reset. A mismatched map leaves only the standard geometry controls available.
-- Up to eight pieces share the character’s vertex, triangle and atlas budgets. Aligned pieces are processed first, then decoded items, fitted custom garments and rigid accessories. Fitting checks crossings against the model and earlier layers, and keeps the lowest crossing count among the tested adjustments. Rigid attachments retain their binding. A nonzero count means some surfaces intersect. Even zero crossings cannot guarantee a fit during movement.
-- `--smooth-weights` optionally softens sharp weight changes along short connected edges. Check movement before keeping a repair.
-
-After checking the fit, close the game. Replace `--check` with `--plugins $plugins` for a fresh installation. To reuse an existing number, first upgrade the module if needed, then specify `--replace-slot N`. The original directory stays in a separate backup under `modmee_characters`. Replacements are selected only after verification. Do not launch the game during these operations.
-
-```powershell
-py -3.12 -IB tools/characters/pack.py --plugins $plugins --refresh-slot 2
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --fit-clothing jacket.glb --plugins $plugins --replace-slot 2
-```
-
-F5 fit edits reuse the active model. Changing meshes, attachments or the baked atlas requires conversion and a new game session.
-
-## Change colours and textures
-
-To edit an existing model, use its source file again. Imports use a new slot by default. The following commands illustrate different ways to edit it. Replace the indices with the ones in your model.
-
-```powershell
-py -3.12 tools/material_colours.py hero.glb
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --set 1=4C73ED --set 4=0B1220
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --texture 2=shirt.png
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --edit hero-edited.glb --region 2:Shirt=shirt-mask.png --region 3:Iris=iris-mask.png
-```
-
-The last command waits for **F5 → Character → Imported materials**. Use the wheel or RGB sliders and choose **Export colours**. A region or material named **Iris** or **Irises** is also accessible under **Face**. The command writes a new GLB and fits it automatically. The original file stays intact. Use **Play as [name]** to see the result after conversion. This works on imported textures only.
-
-New imports share identical colour sources and allocate larger tiles according to surface area and texture resolution. For a full replacement use `--atlas diffuse.png` with the exact layout of the slot's baked atlas. Add `--legacy-layout` for atlases painted on the previous fixed grid. The atlas is stored at 2048² with BC1 compression, including when the supplied PNG is 4096². Small features can lose detail.
-
-The importer uses fitted mesh normals, preserves matching smoothing groups across UV seams and suppresses the carrier garment's bump and wrinkle detail. All surfaces still share one shader with reduced specular strength. Source normal, metallic and roughness maps and unlit effects are not imported.
+**The tools for importing a whole character are a download of their own.** They are `character.bin`, `tools/characters` and `tools/prepare_character.py`, and this package has none of them since 0.42.5. Microsoft Defender can delete `character.bin`: it did on 1 of 24 fresh Windows machines, where we handed the file over alone. **Import as character** in F5 needs the optional Python setup and that second download, everything else in F5 works without it. The [page of 0.42.5](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.5) says where the tools are. [Their guide](https://github.com/Modmee/modmee-character-editor/blob/v0.42.5/tools/characters/README.md) has the setup, all commands and how to update an older slot with `--refresh-slot`.
 
 # Shared colours in F5
 
@@ -223,17 +132,4 @@ python tools/material_colours.py model.glb new-texture.glb --texture 0=custom.pn
 
 # Prepare a character for offline fitting
 
-This experimental command makes a new rest-pose GLB for a single humanoid. It supports embedded GLB 2.0 files with one scene, one skeleton and unique joints named Head and Chest. It was tested with the Mage and Knight from [Kay Lousberg's CC0 Adventurers pack](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0).
-
-Use Python 3 with NumPy and SciPy installed. Choose an output filename that does not exist.
-
-```sh
-python tools/prepare_character.py Mage.glb Mage-rest.glb
-python tests/prepare_character.py
-```
-
-- If the head connects directly to the chest and the rig has no neck, the tool splits that segment to add a neck. It keeps the existing bind pose and joint indices.
-- It binds rigid meshes attached directly to Head or Chest, such as hats, helmets and capes. Accessories attached to HandSlot.L and HandSlot.R are left out of the scene. Check the printed list of changes.
-- The prepared copy omits animations. Keep the original for animation work. The tool refuses to overwrite files and does not access the game.
-
-This step prepares geometry only. The result still needs fitting, motion checks and an in-game importer. F5's character import accepts saved character text files. It cannot load the GLB.
+This command belongs to the tools for importing a whole character. See [their guide](https://github.com/Modmee/modmee-character-editor/blob/v0.42.5/tools/characters/README.md#prepare-a-character-for-offline-fitting).

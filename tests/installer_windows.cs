@@ -4,6 +4,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
 using System.Windows.Forms;
 using Modmee.Setup;
 
@@ -12,6 +13,7 @@ class InstallerTests
     static int checks;
     static string fixtures, work;
     static Payload files;
+    static string[] ours;    // the files of the package as they lie in the game: plugins\modmee.asi
 
     static void Expect(bool ok, string label)
     {
@@ -57,7 +59,7 @@ class InstallerTests
         using(var bitmap=new Bitmap(form.Width,form.Height))
         {
             Expect(form.Controls.OfType<Button>().Any(b=>b.Enabled && b.Text=="Install Modmee"),"install button");
-            Expect(!form.Controls.OfType<CheckBox>().Single().Checked,"no default change to VISE");
+            Expect(!form.Controls.OfType<CheckBox>().Any(),"an offer to change VISE");
             Expect(form.Controls.OfType<TextBox>().Single().Text==Path.Combine(folder,@"bin\vise"),"destination text");
             var handle=form.Handle;
             foreach(Control control in form.Controls) handle=control.Handle;
@@ -70,46 +72,36 @@ class InstallerTests
         }
     }
 
-    static void Exercise(string location,string label,string version,bool update)
+    // The files of the editor are the only ones that an installation may touch: VISE, its settings, input files, launchers and
+    // everything else that lies there stay as they are
+    static bool Ours(string shot)
+    {
+        return ours.Any(name=>shot.EndsWith("\\"+name));
+    }
+
+    static void Exercise(string location,string label,string version)
     {
         string error;
         var target=Installation.Find(location,out error).Single();
         string dir=target.Root;
         Expect(target.Kind==label && target.VersionText==version, "wrong target: "+target);
         Expect(Installation.Find(Path.Combine(dir,"plugins"),out error).Single().Root==dir,"plugins picker");
-        Expect(target.CanUpgrade==update,"upgrade offer");
         var p=Path.Combine(dir,"plugins");
         foreach (string file in new[]{"modmee.ini","modmee_character_2.asi","modmee.asi","profile.txt","modmee_people.txt"})
             File.WriteAllText(Path.Combine(p,file),"existing");
         var original=Snapshot(location);
-        string core=Files.Hash(Path.Combine(dir,"vise_core.dll"));
         var tx=new Transaction(files,dir);
-        string first=tx.Install(false);
+        string first=tx.Install();
         Expect(first!=null && tx.Last()==first,"backup");
-        Expect(files.Select(target,false).Count==0,"editor files");
-        Expect(tx.Install(false)==null && tx.Last()==first,"reinstall");
-        Expect(Files.Hash(Path.Combine(dir,"vise_core.dll"))==core,"editor upgrade by default");
-        if (update)
-        {
-            var before=Snapshot(location);
-            string second=tx.Install(true);
-            var changed=new Installation(dir);
-            Expect(changed.VersionText==Installation.Upgrade && !changed.CanUpgrade,"runtime version");
-            Expect(files.Select(changed,false).Count==0,"upgrade changed editor");
-            Expect(!target.IsLmb || !File.Exists(Path.Combine(dir,"xinput1_4.dll")),"proxy added");
-            Expect(!target.IsLmb || !File.Exists(Path.Combine(p,"vise-mnk.asi")),"mouse plugin added");
-            var upgraded=Snapshot(location);
-            Expect(original.Where(s=>s.EndsWith(".ini")||s.EndsWith("launcher.cmd")||s.EndsWith("vise_loader.dll")||
-                s.EndsWith("xinput1_4.dll")||s.EndsWith("modmee_character_2.asi")||s.EndsWith("profile.txt"))
-                .All(s=>upgraded.Contains(s)),"user or launcher files changed");
-            Reject(()=>tx.Install(true),"duplicate upgrade");
-            tx.Undo(second);
-            Expect(Snapshot(location).SequenceEqual(before),"upgrade rollback");
-        }
-        else Reject(()=>tx.Install(true),"downgrade");
+        Expect(files.Select(target).Count==0,"editor files");
+        Expect(tx.Install()==null && tx.Last()==first,"reinstall");
+        var now=Snapshot(location);
+        Expect(now.Where(s=>!Ours(s)).SequenceEqual(original.Where(s=>!Ours(s))) && now.Count(Ours)==ours.Length,
+            "a file that is not the editor's changed");
+        Expect(new Installation(dir).VersionText==version,"another VISE after the installation");
         tx.Undo(first);
         Expect(Snapshot(location).SequenceEqual(original),"restore exact original");
-        Console.WriteLine("PASS "+label+" "+version+" editor, repeat, upgrade policy and rollback");
+        Console.WriteLine("PASS "+label+" "+version+" editor, repeat, VISE as it was and rollback");
     }
 
     [STAThread]
@@ -162,6 +154,199 @@ class InstallerTests
         Console.WriteLine("PASS shape schema, gender, deduplication, partial data, limits, malformed input and existing files");
     }
 
+    const System.Reflection.BindingFlags Hidden=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+
+    // The grey text of the window. It has to fit above the buttons, whatever it says.
+    static string Grey(Payload package,string root)
+    {
+        using(var form=new Window(package,root))
+        {
+            var note=(Label)typeof(Window).GetField("note",Hidden).GetValue(form);
+            int height=TextRenderer.MeasureText(note.Text,note.Font,new Size(note.ClientSize.Width,0),TextFormatFlags.WordBreak).Height;
+            Expect(height<=note.ClientSize.Height && form.Controls.OfType<Button>().All(b=>!b.Bounds.IntersectsWith(note.Bounds)),
+                "the text of the window needs "+height+" of "+note.ClientSize.Height+": "+note.Text);
+            Expect(form.Controls.OfType<Button>().Any(b=>b.Text=="Install Modmee" && b.Enabled)==(package.Select(new Installation(root)).Count>0),"install button");
+            return note.Text;
+        }
+    }
+
+    // The real package over an old one of the two programs that a scanner may block (#132): a line of text that stands on the
+    // list for the time of this test. The second one is not part of this version, so the old one goes and nothing takes its place.
+    static void ProgramChecks(string name,int count)
+    {
+        var rules=typeof(Payload).Assembly.GetType("Modmee.Setup.Helper");
+        var known=(System.Collections.Generic.Dictionary<string,long>)rules.GetField("Known",Hidden)
+            .GetValue(rules.GetMethod("Of",Hidden).Invoke(null,new object[]{"editor/plugins/modmee_core/"+name}));
+        Expect(known.Count==count,"list of old programs: "+name);
+        bool part=ours.Contains(@"plugins\modmee_core\"+name);
+        Expect(part==(name!="modmee_online.exe"),"is it a part of this version: "+name);
+        const string Not="modmee_online.exe is not part of this version", Later="come back inside the editor with the next version.";
+        string root=Fresh("old "+name,"stock052"), core=Path.Combine(root,"plugins","modmee_core"), place=Path.Combine(core,name);
+        Directory.CreateDirectory(core);
+        File.WriteAllText(place,"stands in for an old "+name);
+        File.WriteAllText(Path.Combine(core,"modmee_core.dll"),"old core");
+        string hash=Files.Hash(place);
+        known.Add(hash,new FileInfo(place).Length);
+        try
+        {
+            string older=Path.Combine(root,"Modmee-backups","202612211020301234567-"+new string('a',32));
+            Directory.CreateDirectory(older);
+            File.Copy(place,Path.Combine(older,"1.bak"));
+            File.WriteAllText(Path.Combine(older,"0.bak"),"another file");
+            File.WriteAllLines(Path.Combine(older,"installed.txt"),new[]{"editor/plugins/modmee.asi "+Files.Hash(Path.Combine(older,"0.bak"))+" "+hash,
+                "editor/plugins/modmee_core/"+name+" "+hash+" "+hash},System.Text.Encoding.UTF8);
+            var before=Snapshot(root);
+            string first=Grey(files,root);
+            Expect(first.Contains("except the old "+name+".") && first.Contains(Not+", so the old one goes.")==!part && first.Contains(Later)==!part,
+                "the window before the update: "+first);
+            var tx=new Transaction(files,root);
+            string dir=tx.Install();
+            Expect(files.Select(new Installation(root)).Count==0 && File.Exists(place)==part,"update over an old "+name);
+            Expect(File.ReadAllLines(Path.Combine(dir,"installed.txt")).Reverse().Take(2).Any(l=>l.StartsWith("editor/plugins/modmee_core/"+name+" "+hash+" "+(part?"":new string('f',64)))),"the two programs are the last files");
+            Expect(!Directory.GetFiles(Path.Combine(root,"Modmee-backups"),"*",SearchOption.AllDirectories).Any(f=>Files.Hash(f)==hash),"a copy of the old "+name);
+            Expect(File.Exists(Path.Combine(older,"0.bak")) && File.Exists(Path.Combine(older,"installed.txt")),"another file of an older backup");
+            Expect(tx.Note.Contains("was not kept in the backup") && tx.Note.Contains("deleted 1 older copy") &&
+                tx.Note.Contains(Not+", so the old one went.")==!part && tx.Note.Contains(Later)==!part,"what setup says after the update: "+tx.Note);
+            tx.Undo(dir);
+            Expect(Snapshot(root).SequenceEqual(before.Where(s=>!s.EndsWith(place))),"undo without the old "+name);
+            Expect(tx.Note.Contains("F5 says that this file is missing"),"what setup says after undo: "+tx.Note);
+            string text=Grey(files,root);
+            Expect(text.Contains("backed up in Modmee-backups.") && !text.Contains("except the old") && !text.Contains(Not),"the window without an old "+name);
+        }
+        finally { known.Remove(hash); }
+        Console.WriteLine("PASS old "+name+": no copy, older copy deleted, everything else restored");
+    }
+
+    // What some scanners answer (error 5), here from Windows itself: a rule that forbids this user something
+    static void Forbid(string path,FileSystemRights what,bool yes)
+    {
+        var no=new FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User,what,AccessControlType.Deny);
+        bool folder=Directory.Exists(path);
+        var rules=folder?(FileSystemSecurity)Directory.GetAccessControl(path):File.GetAccessControl(path);
+        if(yes) rules.AddAccessRule(no); else rules.RemoveAccessRule(no);
+        if(folder) Directory.SetAccessControl(path,(DirectorySecurity)rules); else File.SetAccessControl(path,(FileSecurity)rules);
+    }
+
+    // The old program in the game is blocked, and Windows does not let setup delete it either: it stays, all the rest is installed
+    static void StuckChecks(string name)
+    {
+        string root=Fresh("stuck "+name,"stock052"), core=Path.Combine(root,"plugins","modmee_core"), place=Path.Combine(core,name);
+        Directory.CreateDirectory(core);
+        File.WriteAllText(place,"stands in for an old "+name);
+        File.WriteAllText(Path.Combine(core,"modmee_core.dll"),"old core");
+        var before=Snapshot(root);
+        var tx=new Transaction(files,root);
+        Forbid(place,FileSystemRights.ReadData|FileSystemRights.Delete,true);
+        Forbid(core,FileSystemRights.DeleteSubdirectoriesAndFiles,true);
+        try
+        {
+            string dir=tx.Install();
+            bool part=name!="modmee_online.exe";
+            Expect(dir!=null && tx.Note.Contains("Everything else is installed.")==part && tx.Note.Contains(part?"The "+name+" in your game is blocked, and setup left it there.":
+                name+" is not part of this version. The one in your game is blocked, and setup left it there."),"what setup says about an old program that it cannot delete: "+tx.Note);
+            Expect(files.Select(new Installation(root)).SequenceEqual(part?new[]{"editor/plugins/modmee_core/"+name}:new string[0]),"everything else is installed beside "+name);
+            tx.Undo(dir);
+        }
+        finally
+        {
+            Forbid(core,FileSystemRights.DeleteSubdirectoriesAndFiles,false);
+            Forbid(place,FileSystemRights.ReadData|FileSystemRights.Delete,false);
+        }
+        Expect(Snapshot(root).SequenceEqual(before),"undo beside an old "+name+" that cannot be deleted");
+        Console.WriteLine("PASS old "+name+" that cannot be deleted: it stays, everything else is installed and undone");
+    }
+
+    // The longest text of the window: the converter is missing in the package, a modmee_online.exe that setup does not know is in the
+    // game, and beside it is an LMB whose settings setup has to change
+    static void LmbText()
+    {
+        string home=Path.Combine(work,"an LMB folder with a long name, as after unpacking a download"), root=Path.Combine(home,"bin","vise");
+        Directory.CreateDirectory(Path.Combine(root,"plugins"));
+        Directory.CreateDirectory(Path.Combine(home,"bin","mods"));
+        foreach(var n in new[]{"larp-launcher.exe","bin/larp.exe","bin/mods/vise_loader.dll","bin/vise/vise_core.dll","bin/vise/plugins/vise-menu.asi"})
+            File.WriteAllText(Path.Combine(home,n),"marker");
+        File.WriteAllText(Path.Combine(home,"bin","version.json"),"{\"version\":\"0.7.0-hotfix2\",\"config_schema\":1}");
+        Directory.CreateDirectory(Path.Combine(root,"plugins","modmee_core"));
+        string own=Path.Combine(root,"plugins","modmee_core","modmee_online.exe");
+        File.WriteAllText(own,"somebody's own");
+        string text=Grey(new Payload(Path.Combine(work,"package modmee_garment.exe")),root);
+        Expect(text.Contains("modmee_garment.exe is not in this package.") && text.Contains("Close LMB and the game first.") &&
+            text.Contains("Setup does not know the one in your game and leaves it there."),"the window beside LMB: "+text);
+        File.Delete(own);
+        Expect(Grey(files,root).StartsWith("Close LMB. Setup will back up settings and set "),"the window beside LMB with a complete package");
+        Console.WriteLine("PASS the longest text of the window fits, beside LMB too");
+    }
+
+    // The real package after a scanner took the converter out of it, or does not let anybody read it
+    static void LackChecks(string data,string label,bool blocked,params string[] gone)
+    {
+        string folder=Copy("package "+label,data), root=Fresh("game "+label,"stock052");
+        var lost=gone.Select(n=>Path.Combine(folder,"editor","plugins","modmee_core",n)).ToArray();
+        Action<bool> shut=yes=>{ foreach(var f in lost) Forbid(f,FileSystemRights.ReadData,yes); };
+        var before=Snapshot(root);
+        var package=new Payload(folder);
+        if(blocked) shut(true); else foreach(var f in lost) File.Delete(f);
+        try
+        {
+            Reject(()=>package.Verify(),"--verify without "+label);
+            Expect(package.Verify(true)==ours.Length,"setup starts without "+label);
+            string text=Grey(package,root), names=String.Join(" and ",gone.OrderBy(n=>n,StringComparer.Ordinal));
+            Expect(text.Contains(names) && text.Contains(blocked?"does not let setup read":"not in this package") && text.Contains("Everything else gets installed.") &&
+                text.Contains("Close the game first."),"the window without "+label+": "+text);
+            var tx=new Transaction(package,root);
+            string dir=tx.Install();
+            Expect(dir!=null && tx.Note.Contains(names) && tx.Note.Contains("Everything else is installed."),"what setup says after it: "+tx.Note);
+            Expect(files.Select(new Installation(root)).OrderBy(k=>k,StringComparer.Ordinal).SequenceEqual(
+                gone.OrderBy(n=>n,StringComparer.Ordinal).Select(n=>"editor/plugins/modmee_core/"+n)),"everything else is installed without "+label);
+            Expect(package.Select(new Installation(root)).Count==0 && Grey(package,root).Contains("Everything else is up to date."),"the window after it");
+            var now=Snapshot(root);
+            string more=new Transaction(files,root).Install();
+            Expect(files.Select(new Installation(root)).Count==0 && File.ReadAllLines(Path.Combine(more,"installed.txt")).Length==gone.Length,"the complete package adds what is missing");
+            tx.Undo(more);
+            Expect(Snapshot(root).SequenceEqual(now),"undo of the second one");
+            tx.Undo(dir);
+            Expect(Snapshot(root).SequenceEqual(before) && tx.Note==null,"undo of the first one");
+        }
+        finally { if(blocked) shut(false); }
+        Console.WriteLine("PASS package without "+label+": everything else installed, completed later and undone");
+    }
+
+    // Up to 0.42.4 setup could also bring VISE 0.8.0. This one has none of its files, and it still takes such an update back. The files
+    // here are lines of text; for the time of this test they stand on the list of what an older setup put in place.
+    static void OldUpdate(bool stopped)
+    {
+        var known=(System.Collections.Generic.Dictionary<string,string>)typeof(Payload).GetField("OldRuntime",Hidden).GetValue(null);
+        Expect(known.Count==12 && known.Keys.All(k=>k.StartsWith("runtime/")),"the list of the old VISE update");
+        string root=Fresh(stopped?"old update, stopped":"old update","stock052"), dir=Path.Combine(root,"Modmee-backups","202612201020301234567-"+new string('b',32));
+        var before=Snapshot(root);
+        var real=known.ToDictionary(f=>f.Key,f=>f.Value);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var rows=new System.Collections.Generic.List<string>();
+            foreach(string key in new[]{"runtime/plugins/vise-menu.asi","runtime/vise-bundle.json","runtime/vise_core.dll"})
+            {
+                string place=Path.Combine(root,key.Substring(8).Replace('/','\\')), old=Files.Hash(place), next;
+                File.Copy(place,Path.Combine(dir,rows.Count+".bak"));
+                if(stopped && key.EndsWith("vise_core.dll")) next=known[key];    // it stopped before the last file
+                else
+                {
+                    File.WriteAllText(place,key.EndsWith(".json")?File.ReadAllText(place).Replace("0.5.2","0.8.0"):"stands in for "+key);
+                    known[key]=next=Files.Hash(place);
+                }
+                rows.Add(key+" "+old+" "+next);
+            }
+            File.WriteAllLines(Path.Combine(dir,stopped?"pending.txt":"installed.txt"),rows,System.Text.Encoding.UTF8);
+            Expect(new Installation(root).VersionText=="0.8.0","the VISE of the old update");
+            var tx=new Transaction(files,root);
+            Expect(tx.Last()==dir && tx.Interrupted()==stopped,"the journal of the old update");
+            tx.Undo(dir);
+            Expect(Snapshot(root).SequenceEqual(before) && new Installation(root).VersionText=="0.5.2","the VISE from before the old update");
+        }
+        finally { foreach(var f in real) known[f.Key]=f.Value; }
+        Console.WriteLine("PASS "+(stopped?"interrupted ":"")+"VISE update of an older setup taken back");
+    }
+
     static void Run(string[] args)
     {
         fixtures=Path.GetFullPath(args[0]);
@@ -169,8 +354,18 @@ class InstallerTests
         Directory.CreateDirectory(work);
         string data=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"payload");
         files=new Payload(data);
-        Expect(files.Verify()==25,"payload count");
+        ours=Directory.GetFiles(data,"*",SearchOption.AllDirectories).Where(f=>!f.EndsWith("files.sha256")).Select(f=>f.Substring(data.Length+1)).ToArray();
+        Expect(files.Verify()==11 && ours.Length==11 && ours.All(f=>f.StartsWith(@"editor\plugins\modmee")) && !ours.Any(f=>f.Contains("modmee_online") || f.Contains("character")),
+            "payload count, no file of VISE, no download program and no character.bin");
+        ours=ours.Select(f=>f.Substring(7)).ToArray();
         ShapeChecks();
+        ProgramChecks("modmee_garment.exe",10);
+        ProgramChecks("modmee_online.exe",1);
+        LackChecks(data,"modmee_garment.exe",false,"modmee_garment.exe");
+        LackChecks(data,"a blocked modmee_garment.exe",true,"modmee_garment.exe");
+        LmbText();
+        StuckChecks("modmee_garment.exe");
+        StuckChecks("modmee_online.exe");
         var channel=System.Net.WebExceptionStatus.SecureChannelFailure;
         var trust=System.Net.WebExceptionStatus.TrustFailure;
         Expect(Pictures.FirstAttempt((System.Net.SecurityProtocolType)0)==0,"keep system TLS defaults");
@@ -189,13 +384,18 @@ class InstallerTests
         string c=Fresh("lmb1","lmb051"), d=Fresh("lmb2","lmb053");
         string e=Fresh("Vodka test","stock052");
         File.WriteAllText(Path.Combine(e,"vodka.exe"),"layout marker");
-        string recent=Copy("current",Path.Combine(data,"runtime"));
+        string recent=Fresh("current","stock052"), newest=Fresh("newest","stock052");
+        foreach(var v in new[]{new[]{recent,"0.8.0"},new[]{newest,"0.9.10"}})
+        {
+            string about=Path.Combine(v[0],"vise-bundle.json");
+            File.WriteAllText(about,File.ReadAllText(about).Replace("0.5.2",v[1]));
+        }
         Application.EnableVisualStyles();
         Preview(c);
-        Exercise(a,"VISE","0.3.1",true);
-        Exercise(Path.GetDirectoryName(b),"VISE","0.5.2",true);
-        Exercise(c,"LMB","0.3.1",true); Exercise(d,"LMB","0.3.1",true);
-        Exercise(e,"Vodka","0.5.2",true); Exercise(recent,"VISE",Installation.Upgrade,false);
+        Exercise(a,"VISE","0.3.1");
+        Exercise(Path.GetDirectoryName(b),"VISE","0.5.2");
+        Exercise(c,"LMB","0.3.1"); Exercise(d,"LMB","0.3.1");
+        Exercise(e,"Vodka","0.5.2"); Exercise(recent,"VISE","0.8.0"); Exercise(newest,"VISE","0.9.10");
         var custom=Fresh("custom-input","lmb053");
         var customRoot=Path.Combine(custom,@"bin\vise");
         File.WriteAllText(Path.Combine(customRoot,@"plugins\vise-mnk.asi"),"custom input");
@@ -203,15 +403,11 @@ class InstallerTests
         File.WriteAllText(Path.Combine(customRoot,@"plugins\vise-menu-settings.json"),"{}");
         var originalCustom=Snapshot(custom);
         var transaction=new Transaction(files,customRoot);
-        string saved=transaction.Install(true);
+        string saved=transaction.Install();
         var after=Snapshot(custom);
-        Expect(originalCustom.Where(s=>s.EndsWith("vise-mnk.asi") || s.EndsWith(".ini") ||
-            s.EndsWith("vise-menu-settings.json") || s.EndsWith("vise_loader.dll") ||
-            s.EndsWith("launcher.cmd")).All(s=>after.Contains(s)), "LMB input changed");
+        Expect(originalCustom.All(s=>after.Contains(s)), "LMB input changed");
         transaction.Undo(saved);
         Expect(Snapshot(custom).SequenceEqual(originalCustom),"LMB custom input rollback");
-
-        if(args.Length>1) Exercise(Copy("external",Path.GetFullPath(args[1])),"VISE","0.8.0",false);
 
         string error;
         Expect(Installation.Find(work,out error).Count==0 && error!=null && error.Contains("vise_core.dll"),
@@ -231,39 +427,44 @@ class InstallerTests
         string plugin=Path.Combine(test,"plugins","modmee.asi"), file=Path.Combine(test,"plugins","modmee_core");
         File.WriteAllText(file,"blocking directory");
         var original=Snapshot(test);
-        Reject(()=>tx.Install(false),"partial editor install");
+        Reject(()=>tx.Install(),"partial editor install");
         Expect(!File.Exists(plugin)&&Snapshot(test).SequenceEqual(original),"partial rollback");
         Expect(Directory.GetFiles(Path.Combine(test,"Modmee-backups"),"restored.txt",SearchOption.AllDirectories).Length==1,"did not reach rollback");
         File.Move(file,Path.Combine(test,"kept.txt"));
         using(File.Open(Path.Combine(test,"vise_core.dll"),FileMode.Open,FileAccess.Read,FileShare.None))
-            Reject(()=>tx.Install(true),"locked VISE");
-        string backup=tx.Install(false);
+            Reject(()=>tx.Install(),"locked VISE");
+        string backup=tx.Install();
         File.Move(Path.Combine(backup,"installed.txt"),Path.Combine(backup,"pending.txt"));
         Expect(tx.Interrupted(),"interrupted state");
-        Reject(()=>tx.Install(false),"ignored pending restore");
+        Reject(()=>tx.Install(),"ignored pending restore");
         tx.Undo(backup);
         Expect(!tx.Interrupted() && !File.Exists(plugin),"interrupted recovery");
-        backup=tx.Install(false);
+        backup=tx.Install();
         File.WriteAllText(plugin,"later edit");
         Reject(()=>tx.Undo(backup),"overwrite later edit");
         Expect(File.ReadAllText(plugin)=="later edit","edit lost");
         string tmp=Copy("bad",data);
         File.AppendAllText(Path.Combine(tmp,"editor","plugins","modmee.asi"),"tamper");
         var untouched=Snapshot(b);
-        Reject(()=>new Transaction(new Payload(tmp),b).Install(false),"changed payload");
+        Reject(()=>new Transaction(new Payload(tmp),b).Install(),"changed payload");
         Expect(Snapshot(b).SequenceEqual(untouched),"changed target");
-        var future=Fresh("future","stock052");
-        string manifest=Path.Combine(future,"vise-bundle.json");
-        File.WriteAllText(manifest,File.ReadAllText(manifest).Replace("0.5.2","1.0.0"));
-        Reject(()=>new Transaction(files,future).Install(true),"newer VISE");
-        File.WriteAllText(manifest,File.ReadAllText(manifest).Replace("1.0.0","0.3.1").Replace("1.0.2.1","2.0.0.1"));
-        Reject(()=>new Transaction(files,future).Install(true),"other target build");
+        // A VISE that is newer than setup knows, or one for another game build: the editor is installed, and VISE stays as it is
+        foreach(var change in new[]{new[]{"0.5.2","1.0.0"},new[]{"1.0.2.1","2.0.0.1"}})
+        {
+            string future=Fresh("future "+change[1],"stock052"), manifest=Path.Combine(future,"vise-bundle.json");
+            File.WriteAllText(manifest,File.ReadAllText(manifest).Replace(change[0],change[1]));
+            var was=Snapshot(future);
+            var step=new Transaction(files,future);
+            string made=step.Install();
+            var then=Snapshot(future);
+            Expect(made!=null && was.All(s=>then.Contains(s)) && files.Select(new Installation(future)).Count==0,"the editor beside "+change[1]);
+            step.Undo(made);
+            Expect(Snapshot(future).SequenceEqual(was),"undo beside "+change[1]);
+        }
         var clean=Fresh("clean","stock031");
-        string cleanBackup=new Transaction(files,clean).Install(true);
-        Expect(File.Exists(Path.Combine(clean,"plugins","modmee.asi")) && cleanBackup!=null,"clean installation");
-        Console.WriteLine("Clean standalone 0.3.1 upgraded for diagnostics: "+clean);
-        var standard=Fresh("standard","stock052");
-        Expect(new Transaction(files,standard).Install(true)!=null,"stock 0.5.2 upgrade");
+        Expect(new Transaction(files,clean).Install()!=null && File.Exists(Path.Combine(clean,"plugins","modmee.asi")),"clean installation");
+        OldUpdate(false);
+        OldUpdate(true);
         Console.WriteLine("PASS "+checks+" installer checks including partial writes, cancellation recovery, locks, later changes and tampering");
     }
 }

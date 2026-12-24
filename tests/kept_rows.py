@@ -49,7 +49,7 @@ code = r'''
 #endif
 std::filesystem::path g_dir;
 void logf(const char* f,...){va_list a;va_start(a,f);printf("log ");vprintf(f,a);printf("\n");va_end(a);}
-struct {bool body_meshes=true,favorite_rows=true,one_budget=true;int dress_v2=1;} g_cfg;
+struct {bool body_meshes=true,favorite_rows=true,one_budget=true,brow_place=true;int dress_v2=1;} g_cfg;
 double tick_spent(){return 0;}  // (tests/long_ticks.py has the shared budget)
 double tick_room(double want,double,bool){return want;}
 ''' + part('plugin.cpp', 'struct Item {', 'bool g_pool_ok') + part(

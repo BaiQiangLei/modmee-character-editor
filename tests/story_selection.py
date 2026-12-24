@@ -36,7 +36,7 @@ fixture = fixture.replace(state, r"""
 struct SpawnTask {};
 struct IdOut {};
 constexpr uint32_t INVALID_MODEL_ID=0, OL_JASON=PERSCHAR_JASON;
-""" + redress + section(plugin, 'struct Config {', 'bool src_default()') + section(plugin, 'struct SteadyKey {', 'int wd_sex_of_model(') +
+""" + redress + section(plugin, 'struct Config {', 'bool src_default()').replace('bool settings_beside = true;','bool settings_beside = false;') + section(plugin, 'struct SteadyKey {', 'int wd_sex_of_model(') +
     section(other, 'struct OlState {', 'void ol_word_drop('))
 fixture = fixture.replace(section(fixture, 'void ol_ask(', 'bool hv_on('), '')
 fixture = fixture.replace(section(fixture, 'int cc_look_now()', 'bool story_collection_ok('), '')
@@ -79,7 +79,8 @@ uint64_t g_ol_real_model,g_ol_real_cloth_model,g_bc_head_next,g_full_model;
 List g_ol_real_own,g_ol_real_own_cloth,g_ol_base_own;
 bool g_ol_own_asked, g_ol_kick, g_ol_kick_real, g_ol_kick_force, g_ol_picked_in_subj;
 bool g_ct_off = false;
-bool g_wd_wear_any = true;
+bool g_wd_wear_any = true, g_wd_own_cut = true;
+struct { void most(uint64_t) {} } g_log_limit;
 bool g_stack_clothes = true, g_solo_preview = false;
 void ol_base_load(){}
 std::string hv_status(){return {};}
@@ -95,6 +96,7 @@ std::vector<std::pair<std::string,std::string>> g_people;
 namespace vise::game { uint64_t model_hash64(const char*){return 0;} }
 void hollow_fix_set(int level,bool cut,bool both){story_body::g_hollow_fix=level;story_body::g_hollow_cut=cut;story_body::g_both_leads=both;}  // plugin.cpp (after story_body.inc)
 """ + section(plugin, 'std::string trim(std::string s)', '// editor_key=') + \
+    'using FILETIME=int;struct{bool give(auto){return false;}}g_disk;bool ini_writing(){return false;}\n#include "settings_beside.inc"\n' + \
     function(plugin, 'FILE* open_held(') + function(plugin, 'void load_cfg(bool force)') + \
     section(plugin, 'std::map<std::string, std::string> g_ini_wait;', 'void ini_set(const char* key, const std::string& value)\n{') + \
     function(plugin, 'void ini_set(const char* key, const std::string& value)\n{') + \

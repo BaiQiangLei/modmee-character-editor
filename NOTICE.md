@@ -8,7 +8,8 @@ definition look-up. Credit: **KLVS and Z-ROX**. Z-ROX is GPL-3.0-or-later; its a
 kept in `NOTICE-Z-ROX.md` and applies to this mod and to anything made from it.
 
 It runs as a plugin of **VISE** (VI Script Extender, by letilav0, MIT licence) and adds its pages to
-the VISE trainer menu.
+the VISE trainer menu. `modmee.asi`, `modmee_core.dll` and `character.bin` are compiled with the headers of its SDK.
+The licence text is in `NOTICE-wardrobe.md`. Since 0.42.5 the package has no file of VISE itself.
 
 Modmee reads files of **FurrVI Studio** and of **VicePeds** (FrosttysBots, MIT licence) and saves its own imports as files
 for FurrVI Studio. What was learned from them, and the licence text, are in `NOTICE-furrvi-viceped.md`. No code or files of
@@ -52,7 +53,7 @@ The drawable and texture readers in `tools/characters` follow SixNG (holdmysocks
 
 ## Microsoft Edge WebView2
 
-`modmee_online.exe` links the Microsoft Edge WebView2 loader (Microsoft.Web.WebView2 1.0.4402.50, static x64 loader) for the Sketchfab sign-in window. Its licence:
+The program `modmee_online.exe` is not in the package of 0.42.5. Its source is in `source/`. It links the Microsoft Edge WebView2 loader (Microsoft.Web.WebView2 1.0.4402.50, static x64 loader) for the Sketchfab sign-in window. Its licence:
 
 ```
 Copyright (C) Microsoft Corporation. All rights reserved.

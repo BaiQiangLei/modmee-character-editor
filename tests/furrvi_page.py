@@ -69,9 +69,12 @@ std::string studioImport(const mgs::studio::Project* p){imported.push_back(p?p->
 std::vector<std::string> folders{"Downloads","Documents","Desktop"},sent;
 int saving=-1,stopped=0;
 std::vector<std::string> studioPlaces(){return folders;}
+bool looking=false;
+bool studioLooking(){return looking;}
 std::string studioExport(const std::string& name,const std::string& what,const std::string& id,const std::string& place){sent.push_back(name+"|"+what+"|"+id+"|"+place);saving=40;return "Saving "+name+"...";}
 int studioExporting(std::string& name){name="Stage shirt";return saving;}
 void studioExportStop(){++stopped;saving=-1;}
+double g_furrvi_at=0;const furrvi::Files& furrvi_seen(){return furrvi::files(g_dir);}  // (pages_beside.inc)
 #include "furrvi_studio.inc"
 """ + section('gtafits_ui.inc', 'bool rows(CcView& v)', None) + r"""
 using namespace gf;
@@ -350,6 +353,9 @@ int run(){
     }
     // Windows names no such folder: said, and nothing can be sent.
     folders.clear();CHECK(click(Refresh) && says("there is no place to save to") && find(Filter,2)<0 && click(Select,studio::kOwn) && sent.size()==3);
+    // Windows is asked beside the game (0.42.5): the page says so, and the folders are there as soon as they are known
+    looking=true;build();CHECK(says("Looking for your Documents folder...") && !says("there is no place to save to"));
+    looking=false;folders={"Downloads","Documents"};build();CHECK(find(Filter,2)>=0 && !says("Looking for your Documents folder"));
     folders={"Desktop"};CHECK(click(Refresh) && v.rows[size_t(find(Filter,2))].value=="1" && click(Select,studio::kOwn) && sent.back()=="Stage shirt|--garment|lucia/"+hers.id+"|Desktop");
     CHECK(click(Paste,3));folders={"Downloads","Documents","Desktop"};
     slot(6,"\xe5\x90\x8d");CHECK(click(Refresh) && says("Character 7"));  // a name without a letter F5 can draw

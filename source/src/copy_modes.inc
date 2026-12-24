@@ -31,6 +31,15 @@ bool cpy_wd_mode(int m) { return m == CPY_CLOTHES || m == CPY_HAIR || m == CPY_M
 std::string cpy_who() { return g_cc_who == PERSCHAR_JASON ? "Jason" : "Lucia"; }
 std::string cpy_his() { return g_cc_who == PERSCHAR_JASON ? "his" : "her"; }
 std::string cpy_undo_what;  // set by a copy for cc_press's Undo step: "Alicia's clothes"
+// The steps in the Undo list before a copy, to see afterwards whether it made one. The list holds 60, and a full one keeps its
+// length with every new step: up to 0.42.4 a head copied after 60 steps was not matched to the skin, and a body took two steps.
+// So a full list lets its oldest step go first.
+size_t cpy_steps()
+{
+    if (g_cfg.head_copy_stays && g_cc_undo.size() >= 60)
+        g_cc_undo.erase(g_cc_undo.begin());
+    return g_cc_undo.size();
+}
 void cpy_name_step(std::vector<CcSnap>& undo, size_t before, const std::string& what)  // the step a copy made gets its name
 {
     if (undo.size() > before || (!undo.empty() && undo.size() == 60))
@@ -422,27 +431,45 @@ void cpy_body(const CcRow& r)
         g_cc_note = why;
         return;
     }
-    const size_t before = g_cc_undo.size();
+    const size_t before = cpy_steps();
+    const uint64_t had = body_preset::saved.who == g_cc_who ? body_preset::saved.body : 0;  // whose body is on until now
     if (const std::string why = body_preset::take(donor.model, name); !why.empty()) {
+        // their body is on already, with the shape of their head from a copy of 0.42.4 or older (body_keeps_face): it comes off
+        if (g_cfg.body_keeps_face && had == donor.model && body_preset::shape_values(had, true, false)) {
+            cc_mark(0x5B0D);
+            const int n = body_preset::shape_values(had, true, true);
+            cc_touch();
+            cpy_name_step(g_cc_undo, before, cpy_who() + "'s own head shape");
+            g_cc_note = cpy_who() + "'s own head shape is back: " + name + "'s had come with the body in an older version. The body stays. Undo (Ctrl+Z) goes back.";
+            logf("copy modes: %d values of %s's head, written with the body by an older version, taken off %s", n, name.c_str(), cpy_who().c_str());
+            return;
+        }
         g_cc_note = why;
         logf("copy modes: body from %s refused - %s", name.c_str(), why.c_str());
         return;
     }
+    if (g_cfg.body_keeps_face && had != donor.model && body_preset::shape_values(had, false, true))
+        cc_touch();  // the shape of the body before goes with it, in the step take() made (its head's from an older version too)
     // 12-15 live: the body pieces alone carry little of a body's
     // shape - the shape is the person's body controls (their record's dofs, the same values their whole look writes:
-    // "shape: wrote N body controls (game value -> the person's)"). The game has no face controls (the face is the head
-    // piece), so all of them are the body's: they become the editor's body sliders, in the same Undo step as the body.
+    // "shape: wrote N body controls (game value -> the person's)"): they become the editor's body sliders, in the same Undo
+    // step as the body.
+    // 0.42.5 (#140, body_keeps_face): only the ones that belong to a body. The record's list also holds the shape of the
+    // person's head (jaw, eyes, teeth, tongue, ears, the size of the head: about half of it), and with those the character's
+    // own head took on the other person's proportions. The rule of the body presets (body_presets.inc check).
     // bodysteal GUESS (body_align, T-BS5/T-BS6): a body of the other sex - its controls laid on this rig (shape_for), its
     // size with it (a man's height on Lucia), the rest of the alignment in the body machine (body_presets.inc check)
     const bool cross = body_preset::cross_of(donor.model);
     const auto dofs = body_preset::shape_for(donor.model, donor.dofs);
     const float size = body_preset::size_of(donor.model, donor);  // their height (0: the size stays as it is)
-    int shaped = 0;
+    int shaped = 0, of_head = 0;
     if (!dofs.empty() || size > 0 || (cross && g_cfg.body_align)) {
         if (g_cc_undo.size() == before)
             cc_mark(0x5B0D);  // (take() made no step of its own: one for the shape)
         for (const auto& [id, v] : dofs)
-            if (std::isfinite(v) && g_cc_over.size() < 2000) {
+            if (g_cfg.body_keeps_face && !body_preset::goes_with_body(id))
+                ++of_head;  // stays the character's own
+            else if (std::isfinite(v) && g_cc_over.size() < 2000) {
                 g_cc_over[id] = std::clamp(v, CC_MIN_CTL, CC_MAX_CTL);
                 ++shaped;
             }
@@ -459,10 +486,10 @@ void cpy_body(const CcRow& r)
                                     : " (their shape is not read yet: 'Read everyone once')";
     g_cc_note = "Putting " + name + "'s body on " + cpy_who() + with + " - " + cpy_his() + " head, hair and clothes stay." +
                 (less ? cpy_small_note() : g_cfg.copy_height && !tall ? CPY_NO_HEIGHT : "") + (skin.empty() ? "" : " " + skin) + " Undo (Ctrl+Z) goes back.";
-    logf("copy modes: body from %s (model %016llx) asked for on %s - %d of their body controls become the sliders%s%s", name.c_str(),
+    logf("copy modes: body from %s (model %016llx) asked for on %s - %d of their body controls become the sliders%s%s; %d values that are not the body's left out%s", name.c_str(),
          static_cast<unsigned long long>(donor.model), cpy_who().c_str(), shaped,
          cross ? (g_cfg.body_align ? " (the other sex: laid on this rig, body_align)" : " (the other sex: as read, body_align=0)") : "",
-         size > 0 ? " and their size" : "");
+         size > 0 ? " and their size" : "", of_head, g_cfg.body_keeps_face ? "" : " (body_keeps_face=0)");
 }
 
 // ---- Head: Copy face (face_copy_ui.inc) applied at once (its preview kept in the same press: one Undo step). Lucia in a
@@ -485,7 +512,7 @@ void cpy_head(const CcRow& r)
                 logf("copy modes: head - %s", why.c_str());
                 return;
             }
-            const size_t before = g_cc_undo.size();
+            const size_t before = cpy_steps();
             cc_mark(-40);
             cpy_name_step(g_cc_undo, before, g_people[r.arg].second + "'s head");
             if (!g_cc_undo.empty())
@@ -513,7 +540,11 @@ void cpy_head(const CcRow& r)
     // head_bones (12-15): the own head size, ear and teeth sliders rest under the copied head, the teeth go into its mouth
     // (face_copy_ui.inc fc_head_bones_note, read before Keep takes the preview's snapshot)
     const std::string bones = fc_head_bones_note(cpy_his());
-    fc_keep();
+    fc_keep(0, true);
+    if (fc_pending()) {  // head_copy_stays=0: a preview as in 0.42.4, and said so (its Keep row waits for the head)
+        logf("copy modes: %s's head on %s is a preview until Keep (head_copy_stays=0)", name.c_str(), who.c_str());
+        return;
+    }
     if (!g_cc_undo.empty())
         g_cc_undo.back().what = name + "'s head";
     g_cc_note = "Copied " + name + "'s head onto " + who + " - " + cpy_his() + " hair, makeup, body and clothes stay." +
@@ -582,7 +613,7 @@ void cpy_press_person(const CcRow& r)
         cpy_body(r);
         break;
     case CPY_HEAD: {
-        const size_t before = g_cc_undo.size();
+        const size_t before = cpy_steps();
         cpy_head(r);
         if (g_cc_undo.size() != before)  // bodysteal skin match: a head went on (in the head's own Undo step)
             body_preset::match_skin(("head of " + r.text).c_str());
@@ -604,6 +635,88 @@ void cpy_press_person(const CcRow& r)
         break;
     }
     }
+}
+// ---- "Lucia's own head" while a person's whole look is worn (0.42.5, #140, own_head_back). The look is one piece, head and
+// body; up to 0.42.4 the row only said that it has to come off. Now it does what the player had to do by hand: the look off,
+// then that person's body and clothes back on, once the own look is really worn. One Undo step brings the whole look back.
+// GUESS: the order is the one of the three clicks, nobody has seen it in the game.
+struct OwnHead {
+    bool on = false;
+    CcRow row;  // the person whose whole look it was
+    uint32_t who = 0, load = 0;
+    double at = 0, ready = 0;
+    std::string note;  // what F5 said at the press
+} g_own_head;
+constexpr double OWN_HEAD_CALM = 0.8, OWN_HEAD_MAX = 15.0;
+void own_head_stop(const char* why)
+{
+    logf("copy modes: own head back: stopped - %s", why);
+    if (g_cc_note == g_own_head.note)
+        g_cc_note = g_own_head.row.text + "'s body and clothes did not follow: " + why + ". Copy: Body and Copy: Clothes bring them.";
+    g_own_head = {};
+}
+// false: not possible for this look (the row says how it is done by hand)
+bool own_head_ask(int look)
+{
+    if (!g_cfg.own_head_back || look < 0 || static_cast<size_t>(look) >= g_people.size())
+        return false;
+    CcRow row;
+    row.act = A_PERSON, row.arg = look, row.text = g_people[look].second;
+    PersonRead donor;
+    std::string name;
+    if (!cpy_donor(row, donor, name).empty() || !body_preset::fits_own(donor.model))
+        return false;  // no checked record, a body of the other sex, bodies switched off: as before
+    if (!g_wd_slots_done || !g_wd_extra_done || ol_busy() || g_bc_want.load() != -1) {
+        g_cc_note = "Still loading the look or wardrobe. Try again in a moment.";
+        return true;
+    }
+    g_cc_undo_key = 0;  // a step of its own, never merged with the one before
+    if (!cc_mark(-41))
+        return false;
+    full_snapshot(g_cc_undo.back());
+    g_cc_undo.back().what = cpy_who() + "'s own head back";
+    logf("copy modes: own head back on %s - the whole look of %s goes off, their body and clothes follow", cpy_who().c_str(), name.c_str());
+    cc_pick_person(-1);
+    g_cc_note = "Putting " + cpy_who() + "'s own head back. " + name + "'s body and clothes follow in a moment.";
+    g_own_head = {true, row, g_cc_who, g_load_over_gen, g_now, 0, g_cc_note};
+    return true;
+}
+void own_head_tick()  // cc_tick, F5 open or closed
+{
+    OwnHead& s = g_own_head;
+    if (!s.on)
+        return;
+    if (g_cc_who != s.who || g_pe.on || s.load != g_load_over_gen)
+        return own_head_stop("the character changed, or a save was loaded");
+    if (lc_unconfirmed() || g_cc_undo.empty() || g_cc_undo.back().what != cpy_who() + "'s own head back")
+        return own_head_stop("something else was chosen meanwhile");  // (Undo too: the whole look is on its way back)
+    const bool late = g_now - s.at > OWN_HEAD_MAX;
+    if (!late && (ol_busy() || g_bc_want.load() != -1 || cc_look_now() != -1 || !g_wd_slots_done || !g_wd_extra_done)) {
+        s.ready = 0;
+        return;
+    }
+    if (!s.ready)
+        s.ready = g_now + OWN_HEAD_CALM;  // the game takes a moment more to build the pieces
+    if (!late && g_now < s.ready)
+        return;
+    const CcRow row = s.row;
+    if (late && cc_look_now() != -1) {
+        own_head_stop("the look did not come off in time");
+        g_cc_note = row.text + "'s whole look did not come off. Choose Everything, then '" + cpy_who() + "'s own look'.";
+        return;
+    }
+    s = {};
+    std::vector<CcSnap> steps;
+    steps.swap(g_cc_undo);  // the two copies make steps of their own; the player pressed once, so theirs go
+    cpy_body(row);
+    const bool body = body_preset::saved.who == g_cc_who && body_preset::saved.body == vise::game::model_hash64(g_people[row.arg].first.c_str());
+    const std::string said = g_cc_note;
+    cpy_clothes(row);
+    g_cc_undo.swap(steps);
+    g_cc_undo_key = 0;
+    g_cc_note = body ? cpy_who() + "'s own head is back, with " + cpy_his() + " own hair and makeup. " + row.text + "'s body and clothes stay. Undo (Ctrl+Z) brings the whole look back."
+                     : cpy_who() + "'s own head is back, but " + row.text + "'s body did not go on: " + said;
+    logf("copy modes: own head back on %s - %s's body %s, clothes copied", cpy_who().c_str(), row.text.c_str(), body ? "asked for" : "refused");
 }
 // a part back to the character's own: the own row of every mode but Everything (that one is "Back to the original")
 void cpy_own()
@@ -650,7 +763,7 @@ void cpy_own()
         return;
     }
     if (mode == CPY_BODY) {
-        const size_t before = g_cc_undo.size();
+        const size_t before = cpy_steps();
         const uint64_t had = body_preset::saved.body;
         if (const std::string why = body_preset::take_own(); !why.empty()) {
             g_cc_note = why;
@@ -665,7 +778,7 @@ void cpy_own()
     }
     if (mode == CPY_HEAD) {
         if (g_wear.face.on()) {
-            const size_t before = g_cc_undo.size();
+            const size_t before = cpy_steps();
             fc_restore();
             cpy_name_step(g_cc_undo, before, who + "'s own head back");
             if (g_cc_undo.size() != before)
@@ -673,7 +786,7 @@ void cpy_own()
             return;
         }
         if (!cc_other() && cc_head_now() != -1) {  // the old "head from" on Lucia's whole look
-            const size_t before = g_cc_undo.size();
+            const size_t before = cpy_steps();
             cc_mark(-40);
             cpy_name_step(g_cc_undo, before, "the whole look's own head back");
             if (!g_cc_undo.empty())
@@ -681,6 +794,8 @@ void cpy_own()
             cc_head_off();
             return;
         }
+        if (own_head_ask(cc_look_now()))
+            return;
         g_cc_note = cc_look_now() != -1 ? who + "'s head is part of the whole look worn: choose Everything, then '" + who +
                                               "'s own look' (or 'Back to the original') to take it off."
                                         : who + " has " + his + " own head already.";
@@ -743,7 +858,7 @@ void cpy_log(const char* when)
 void cpy_height_press(int chip)
 {
     const bool on = chip >= 0 && chip < 2 ? chip == 1 : !g_cfg.copy_height;
-    const size_t before = g_cc_undo.size();
+    const size_t before = cpy_steps();
     std::string whose;
     bool read = false;
     const bool changed = body_preset::height_switch(on, whose, read);
@@ -777,7 +892,7 @@ void cpy_gain_press(int chip)
     const int pick = chip >= 0 && chip < 4 ? chip : (cpy_gain_chip() + 1) % 4;
     g_cfg.skin_match_gain = CPY_GAINS[pick];
     ini_set("skin_match_gain", std::to_string(CPY_GAINS[pick]));
-    const size_t before = g_cc_undo.size();
+    const size_t before = cpy_steps();
     cc_mark(0x5B0F);
     body_preset::match_skin("the Match strength row");
     body_preset::rematch();
@@ -817,7 +932,7 @@ void cpy_skin_press(int chip)
     const int mode = pick == 0 ? 1 : pick == 1 ? 2 : 0;
     g_cfg.skin_match = mode;
     ini_set("skin_match", std::to_string(mode));
-    const size_t before = g_cc_undo.size();
+    const size_t before = cpy_steps();
     cc_mark(0x5B0E);
     const std::string note = body_preset::match_skin("the Skin match row");
     body_preset::rematch();  // bodyback: then from the head and body worn (the next tick)

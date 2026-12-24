@@ -271,15 +271,15 @@ bool saveProfile(const std::filesystem::path& folder, Session& edit)
     return false;
 }
 
+modmee::LastAnswer<Session> filesLook;
+double filesAt = -1e9;
 void rows(CcView& view)
 {
-    static uint64_t due = 0;
-    if (GetTickCount64() >= due) {
-        due = GetTickCount64() + 500;
-        auto fresh = load(g_dir);
-        if (fresh.ticket.empty()) fresh = shared(g_dir);
-        if (fresh.ticket != session.ticket) session = std::move(fresh);
-    }
+    page_look(filesLook, 0, filesAt, .5, [folder = g_dir] {
+        auto fresh = load(folder);
+        if (fresh.ticket.empty()) fresh = shared(folder);
+        return fresh;
+    }, [](Session fresh) { if (fresh.ticket != session.ticket) session = std::move(fresh); });
     if (session.sent || session.entries.empty()) return;
     const bool eyes = g_cc.page == P_FACE;
     if (g_pe.on || g_cc.cmp || garmentActive()) return;
@@ -315,6 +315,7 @@ void press(int action)
 {
     if (!materialPage() || g_pe.on || g_cc.cmp || session.sent || session.entries.empty()) return;
     if (action == save) {
+        filesAt = -1e9;  // (a look on its way is older than what is written here)
         if (session.profile) {
             g_cc_note = saveProfile(g_dir, session) ? "Profile saved. Apply before launching again." : "Profile changed or busy. Check the file.";
             return;

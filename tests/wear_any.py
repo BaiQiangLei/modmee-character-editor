@@ -72,6 +72,8 @@ std::vector<WdExtra> g_wd_extra = {{0x500, 1}, {0x501, 2}};
 constexpr int WD_XARG = 100000;
 bool g_wd_wear_any = true;
 bool wd_garment(int k) { return k >= 0 && k <= 16; }
+bool g_wd_own_cut = true;                       // accessories: tests/own_cut.py
+bool wd_fitted(int k) { return k >= 17 && k <= 25; }
 bool wd_arg_ok(int a) { return (a >= 0 && a < int(wd::N)) || (a >= WD_XARG && a < WD_XARG + int(g_wd_extra.size())); }
 bool wd_arg_extra(int a) { return a >= WD_XARG; }
 int wd_arg_kind(int a) { return a >= WD_XARG ? 1 : wd::PIECES[a].cat; }
@@ -189,6 +191,7 @@ void load_cfg(bool){
     g_cfg=c;
 ''' + '\n'.join(line for line in plugin.splitlines() if 'g_wd_wear_any = g_cfg.wear_any;' in line or ' = g_cfg.layered_clothing ==' in line) + r'''
 }
+bool g_ini_known=false;std::string g_ini_text;int g_ini_time=0;uint64_t g_ini_nr=0,g_ini_jobs=0;bool ini_when(const std::filesystem::path&,int&){return true;}  // settings_beside.inc
 ''' + (plugin[plugin.index('std::map<std::string, std::string> g_ini_wait;'):plugin.index('void ini_set(const char* key, const std::string& value)\n{')] + fn(plugin,'void ini_set(const char* key, const std::string& value)\n{')).replace('MM_BASE L".ini','MM_BASE ".ini') + '\n' + fn(plugin,'void lk_write(const char* key, bool on) {') + r'''
 bool un_manual_on(){return false;}
 struct Language {struct Pack{std::string name,code;};std::vector<Pack> packs;std::string code;

@@ -66,16 +66,27 @@ bool dataFor(const Card& c,std::string& data)
     }
     return true;
 }
-void scan()
+// The files of the page's folders (pages_beside: read beside the game, nothing of the mod is touched). What is in them is
+// judged on the script thread (take): that needs the mod's own tables of people.
+struct Folder { Path dir; bool external=false; };
+struct Seen {
+    struct File {
+        Path path,ext;
+        std::string bytes;
+        uint32_t who=0;
+        bool external=false,read=false;
+    };
+    std::vector<File> files;
+    int invalid=0;
+};
+Seen look(const std::vector<Folder>& folders,uint32_t who,bool world)
 {
-    cards.clear();
-    invalid=0;
-    scanned=g_now;
-    auto collect=[](Path dir,bool external) {
+    Seen seen;
+    for (const auto& [dir,external]:folders) {
         std::error_code ec;
-        if (!std::filesystem::exists(dir,ec)) { if(ec) ++invalid; return; }
+        if (!std::filesystem::exists(dir,ec)) { if(ec) ++seen.invalid; continue; }
         for (auto it=std::filesystem::directory_iterator(dir,ec); !ec && it!=std::filesystem::directory_iterator(); it.increment(ec)) {
-            Card c;
+            Seen::File c;
             c.path=it->path();
             c.external=external;
             auto ext=c.path.extension();
@@ -87,11 +98,31 @@ void scan()
             }
             if (ext==L".slot" && !external) {
                 c.who=c.path.filename().wstring().starts_with(L"Jason-")?PERSCHAR_JASON:PERSCHAR_LUCIA;
-                if (c.who!=g_cc_who || g_pe.on) continue;
+                if (c.who!=who || world) continue;
             } else if (ext!=L".mmchar" && ext!=L".mmnpc" && (external || ext!=L".txt")) continue;
-            std::string bytes,why;
-            if (!(external?ix_read(c.path.filename().wstring(),bytes,why,dir):
-                  read(c.path,bytes,c.who?modmee::Document::max_bytes:ix::MAX_BYTES))) { ++invalid; continue; }
+            c.ext=ext;
+            std::string why;
+            c.read=external?ix_read(c.path.filename().wstring(),c.bytes,why,dir):
+                read(c.path,c.bytes,c.who?modmee::Document::max_bytes:ix::MAX_BYTES);
+            seen.files.push_back(std::move(c));
+        }
+        if (ec) ++seen.invalid;
+    }
+    return seen;
+}
+modmee::LastAnswer<Seen> seen;
+void take(const Seen& got)
+{
+    cards.clear();
+    invalid=got.invalid;
+    for (const auto& file:got.files) {
+            if (!file.read) { ++invalid; continue; }
+            Card c;
+            c.path=file.path;
+            c.external=file.external;
+            c.who=file.who;
+            const auto& bytes=file.bytes;
+            const auto& ext=file.ext;
             c.key=digest(bytes);
             if (c.who) {
                 modmee::Document doc;
@@ -111,26 +142,31 @@ void scan()
             }
             c.label+="  ["+hex(c.key).substr(0,6)+"]";
             cards.push_back(std::move(c));
-        }
-        if (ec) ++invalid;
-    };
-    if (history) collect(recovery(),false);
-    else {
-        collect(library(),false);
-        collect(variants::folder("saved"),false);
-        collect(variants::folder("import"),true);
-        collect(ix_dir(),true);
     }
     std::sort(cards.begin(),cards.end(),[](const auto& a,const auto& b){
         return std::tie(a.external,a.label,a.path)<std::tie(b.external,b.label,b.path);
     });
 }
+std::vector<Folder> folders()
+{
+    if (history) return {{recovery(),false}};
+    return {{library(),false},{variants::folder("saved"),false},{variants::folder("import"),true},{ix_dir(),true}};
+}
+// Whose cards they are: another character's, or the recovery copies, are another question.
+uint64_t about() { return uint64_t(history)<<32 | (g_pe.on?0u:g_cc_who); }
+void scan()  // here and now
+{
+    scanned=g_now;
+    seen.own(about());
+    take(look(folders(),g_cc_who,g_pe.on));
+}
 void rows(CcView& v)
 {
-    static uint32_t previous=0;
-    const auto owner=g_pe.on?0u:g_cc_who;
-    if (g_now-scanned>5 || owner!=previous) scan();
-    previous=owner;
+    static uint64_t previous=0;
+    if (about()!=previous) scanned=-1e9;
+    previous=about();
+    if (page_reading(seen,about())) cards.clear(),invalid=0;
+    page_look(seen,about(),scanned,5,[all=folders(),who=g_cc_who,world=bool(g_pe.on)]{ return look(all,who,world); },take);
     if (!retry.empty()) cc_row(v,0,"Retry unsaved NPC backups",Retry,0,"Memory only until exit");
     if (g_pe.on) cc_row(v,0,"Save current character",SaveNPC,g_pe.session,"Private NPC copy");
     cc_row(v,0,"Import copied file",A_IX_PASTE,0,"Ctrl+V");
@@ -142,6 +178,7 @@ void rows(CcView& v)
         cc_row(v,4,history?"Story backups appear on their own character. Restore keeps current edits.":
             "Partial appearance. Colours, height and hidden details may differ. F2 saves a named copy.");
     }
+    if (page_reading(seen,about())) cc_row(v,4,"Reading the folder...");
     if (invalid) cc_row(v,4,std::to_string(invalid)+" unreadable entries. Check file version and folder access.");
     for (size_t i=0;i<cards.size();++i) {
         const auto& c=cards[i];

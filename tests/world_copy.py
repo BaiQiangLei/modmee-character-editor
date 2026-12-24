@@ -31,6 +31,8 @@ code = fixture[:fixture.index("namespace vise {")] + r'''
 #include "core/snapshot.hpp"
 #include "core/settle.hpp"
 #include "core/redress.hpp"  // CompanionChoice (GUESS LMB-J companion_hair)
+#include "face_copy.inc"      // ... and their copied head (tests/other_head.py)
+#include "face_pick.inc"
 #ifndef HOLLOW_LEVEL
 #define HOLLOW_LEVEL 1  // hollow_fix default for the harness's other users (world_authority.py)
 #endif
@@ -47,7 +49,7 @@ using H=vise::NativeHandle;
 using namespace story_body;
 double g_now;
 uint32_t g_load_over_gen=1, g_ol_file_generation=0;
-struct { bool custom_looks=true, enabled=true, body_meshes=true, stand=false, companion_hair=true; uint64_t src_model=123; std::set<uint32_t> remove; } g_cfg;
+struct { bool custom_looks=true, enabled=true, body_meshes=true, stand=false, companion_hair=true, other_head=true; uint64_t src_model=123; std::set<uint32_t> remove; } g_cfg;
 struct { uint32_t who=0; List items; } g_ol;
 struct { bool on=false, open=false; uintptr_t ptr=0; } g_cc,g_pe,g_subj;
 enum class Stage { Ready };
@@ -96,11 +98,13 @@ std::vector<uint64_t> cc_people_hashes(){return {123};}
     gate, 'bool gt_preview_piece(const Item& i)\n{', 'bool gt_copy_activity('
 ) + section(gate, 'std::vector<Item> companion_clothes(', '// Keep the selected face/body.') + r'''
 CompanionChoice g_companion;
+bool fc_checked_on(const facecopy::Face&,int){return false;}
+bool wd_face_drop_part(){return false;}
 uint32_t g_companion_revision=0,g_character_revision[2]{};
 uint64_t g_companion_serial=0;
 struct Mirror { uint64_t serial=1; int document=0; std::vector<float> values; } mirror;
 const Mirror& cc_mirror(uint32_t who){assert(who==PERSCHAR_LUCIA || who==PERSCHAR_JASON);return mirror;}
-struct {int body=0;struct {std::vector<int> kinds; bool has(int k) const {return std::count(kinds.begin(),kinds.end(),k)!=0;}}picks; void read(int document){assert(!document);}} g_companion_style;
+struct {int body=0;facecopy::Face face;struct {std::vector<int> kinds; bool has(int k) const {return std::count(kinds.begin(),kinds.end(),k)!=0;}}picks; void read(int document){assert(!document);}} g_companion_style;
 namespace story_style { constexpr int cut=31; }
 std::map<int,int> g_companion_actors;
 ''' + section(gate, 'bool companion_tick(', '    const int resident = choice.native') + r'''

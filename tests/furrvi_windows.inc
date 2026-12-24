@@ -16,11 +16,13 @@ static int furrvi_test(){
         CcEv e{editor_input::Press,i};if(!e.bind(v)||!e.matches_row(v))return false;
         auto row=v.rows[i];g_cc.sel=i;cc_press(row,chip);build();return true;
     };
+    // The files were changed by hand: the pages are to ask for them anew (pages_beside.inc).
+    auto reread=[&]{furrvi::files(g_dir,true);g_furrvi_at=-1e9;};
     // No launcher in this profile, no line in modmee.ini: the Clothes page is as it always was.
     const auto profile=g_dir/L"profile",ini=g_dir/L"modmee.ini",looks=g_dir/L"studio-looks.txt";
     std::filesystem::create_directories(profile);std::filesystem::remove(ini);std::filesystem::remove(looks);
     SetEnvironmentVariableW(L"APPDATA",profile.c_str());
-    furrvi::files(g_dir,true);
+    reread();
     build();CHECK_STUDIO(find(gf::Open,0)>=0&&find(gf::Open,1)<0&&!says("FurrVI"));
     const auto plain=v.rows.size();
     // The looks file named in modmee.ini, with pieces of the game's own wardrobe (hashes only).
@@ -31,7 +33,7 @@ static int furrvi_test(){
         "look\ta\r\nname\tHarbour night\r\nwho\te472b687\tLucia\r\non\t1ac4682c:0,0767b679:0,b4ced8ed:0,154503dc:0,45d40b48:0\r\nend\r\n"
         "look\tb\r\nname\tWorkshop jacket\r\nwho\te472b687\tLucia\r\non\t45d40b48:0,0badf00d:0\r\ncalled\t0badf00d\tVarsity jacket\r\nneeds\tx\tVarsity jacket\r\nend\r\n"
         "look\tc\r\nname\tHis shorts\r\nwho\tae2449ef\tJason\r\non\t8243f047:0\r\nend\r\n";
-    furrvi::files(g_dir,true);
+    reread();
     build();CHECK_STUDIO(find(gf::Open,1)>=0&&says("Saved looks and projects")&&v.rows.size()==plain+1);
     const auto original=g_wear.kinds;const auto undo=g_cc_undo.size();
     CHECK_STUDIO(click(gf::Open,1)&&gf::ui.studio&&says("2 looks")&&says("Harbour night")&&!says("His shorts")&&draw(L"furrvi-looks.png"));
@@ -64,7 +66,7 @@ static int furrvi_test(){
     put(L"Later\\project.json","{\"workflow\":\"body\",\"version\":1,\"name\":\"Later\",\"character\":\"jason\"}");
     const auto folder=shop.u8string();
     std::ofstream(ini,std::ios::binary|std::ios::app)<<"furrvi_workshop="<<std::string(folder.begin(),folder.end())<<"\r\n";
-    furrvi::files(g_dir,true);
+    reread();
     CHECK_STUDIO(furrvi::files(g_dir).workshop==shop&&click(gf::Open,1)&&click(gf::Filter,1,1)&&says("3 projects"));
     for(int i=0;i<3;++i)build();
     CHECK_STUDIO(says("Neon Ada")&&says("Body for Lucia   /   Open in the importer")&&says("Garment for Lucia   /   Open in the importer")&&says("Body for Jason  /  Not built yet")&&draw(L"furrvi-projects.png"));
@@ -80,6 +82,8 @@ static int furrvi_test(){
     std::ofstream(slot/L"custom.txt",std::ios::binary)<<"Harbour Ada\r\n";
     CHECK_STUDIO(click(gf::Open,1)&&click(gf::Filter,1,2)&&says("FurrVI Studio   /   Export")&&says("Harbour Ada")&&says("Character   /   Save as a file")&&draw(L"furrvi-export.png"));
     ada=-1;for(auto& r:v.rows)if(r.text=="Harbour Ada")ada=r.arg;
+    for(int i=0;i<1000&&gf::studioLooking();++i){Sleep(5);build();}  // (Windows is asked for the folders beside the game)
+    CHECK_STUDIO(!gf::studioLooking());build();
     if(gf::studio::st.places.empty())CHECK_STUDIO(says("there is no place to save to"));
     else{
         CHECK_STUDIO(says("Save to")&&click(gf::Select,ada));
@@ -91,14 +95,14 @@ static int furrvi_test(){
     // A path in the PC's own code page, or in none: Windows' library throws at it, the page must not.
     for(const char* bad:{"C:\\caf\xE9\\looks.txt","C:\\\x81\x8D\xFF\\looks.txt","C:\\\xC3","C:\\\xED\xA0\x80\\x"}){
         std::ofstream(ini,std::ios::binary)<<"furrvi_looks_file="<<bad<<"\r\nfurrvi_workshop="<<bad<<"\r\n";
-        furrvi::files(g_dir,true);build();
+        reread();build();
         CHECK_STUDIO(!furrvi::files(g_dir).saved&&furrvi::files(g_dir).workshop.empty()&&v.rows.size()==plain);
     }
     std::filesystem::remove_all(shop);
     // The switch, and a looks file that is gone.
-    std::ofstream(ini,std::ios::binary|std::ios::app)<<"furrvi_studio=0\r\n";furrvi::files(g_dir,true);
+    std::ofstream(ini,std::ios::binary|std::ios::app)<<"furrvi_studio=0\r\n";reread();
     build();CHECK_STUDIO(find(gf::Open,1)<0&&v.rows.size()==plain);
-    std::filesystem::remove(ini);std::filesystem::remove(looks);furrvi::files(g_dir,true);
+    std::filesystem::remove(ini);std::filesystem::remove(looks);reread();
     build();CHECK_STUDIO(find(gf::Open,1)<0&&v.rows.size()==plain);
     puts("PASS FurrVI Studio looks and projects: row, list, search, review, try on, undo, missing piece named, other character, projects, a project opened in the importer, the export page, odd paths, off switch, nothing without the files");
     return 0;

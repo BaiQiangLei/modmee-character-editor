@@ -84,38 +84,24 @@ struct Files {
     std::filesystem::path workshop;    // the folder with the Workshop projects (empty: not known)
     std::filesystem::path characters;  // the folder with the .character files (empty: there are none)
 };
-// Asked at most every five seconds; modmee.ini is read again only when it changed. `mod`: the folder modmee.ini is in.
-inline const Files& files(const std::filesystem::path& mod, bool now = false) {
-    using Clock = std::chrono::steady_clock;
-    static Files f;
-    static std::string looks, workshop;
-    static std::filesystem::path from;
-    static std::filesystem::file_time_type changed{};
-    static Clock::time_point next{};
-    const auto t = Clock::now();
-    if (!now && from == mod && t < next) return f;
-    next = t + std::chrono::seconds(5);
+// What modmee.ini says about them.
+struct Keys {
+    bool on = true;
+    std::string looks, workshop;
+};
+inline Keys keys(const std::string& text) { return {ini(text, "furrvi_studio") != "0", ini(text, "furrvi_looks_file"), ini(text, "furrvi_workshop")}; }
+inline Files find(const std::filesystem::path& mod, const Keys& k) {
     std::error_code e;
-    const auto at = std::filesystem::last_write_time(mod / "modmee.ini", e);
-    bool on = f.on;
-    if (now || from != mod || e || at != changed) {
-        const auto text = e ? std::string() : whole(mod / "modmee.ini", kMaxBytes);
-        changed = e ? std::filesystem::file_time_type{} : at;
-        from = mod;
-        on = ini(text, "furrvi_studio") != "0";
-        looks = ini(text, "furrvi_looks_file");
-        workshop = ini(text, "furrvi_workshop");
-    }
-    f = {};
-    f.on = on;
-    f.own = !looks.empty();
+    Files f;
+    f.on = k.on;
+    f.own = !k.looks.empty();
     if (!f.on) return f;
     const auto dir = config();
-    if (f.own) f.looks = own_drive(looks) ? utf8(looks) : std::filesystem::path();
+    if (f.own) f.looks = own_drive(k.looks) ? utf8(k.looks) : std::filesystem::path();
     else if (!dir.empty()) f.looks = dir / "studio" / "looks" / "looks.txt";
     f.saved = !f.looks.empty() && std::filesystem::is_regular_file(f.looks, e);
     // The launcher does not write down where the Workshop is. The project of the body it wears lies in it.
-    std::string project = workshop;
+    std::string project = k.workshop;
     if (project.empty() && !dir.empty()) {
         const auto active = whole(dir / "studio" / "body" / "active.txt", 4096);
         project = trim(std::string_view(active).substr(0, active.find('\n')));
@@ -128,6 +114,30 @@ inline const Files& files(const std::filesystem::path& mod, bool now = false) {
     if (f.characters.empty()) f.characters = mod / "Custom Characters";
     if (!any_character(f.characters)) f.characters.clear();
     f.there = f.studio || !f.characters.empty();
+    return f;
+}
+// Everything asked now, nothing remembered: for a thread beside the game (pages_beside.inc).
+inline Files look(const std::filesystem::path& mod) { return find(mod, keys(whole(mod / "modmee.ini", kMaxBytes))); }
+// Asked at most every five seconds; modmee.ini is read again only when it changed. `mod`: the folder modmee.ini is in.
+inline const Files& files(const std::filesystem::path& mod, bool now = false) {
+    using Clock = std::chrono::steady_clock;
+    static Files f;
+    static Keys said;
+    static std::filesystem::path from;
+    static std::filesystem::file_time_type changed{};
+    static Clock::time_point next{};
+    const auto t = Clock::now();
+    if (!now && from == mod && t < next) return f;
+    next = t + std::chrono::seconds(5);
+    std::error_code e;
+    const auto at = std::filesystem::last_write_time(mod / "modmee.ini", e);
+    if (now || from != mod || e || at != changed) {
+        const auto text = e ? std::string() : whole(mod / "modmee.ini", kMaxBytes);
+        changed = e ? std::filesystem::file_time_type{} : at;
+        from = mod;
+        said = keys(text);
+    }
+    f = find(mod, said);
     return f;
 }
 }  // namespace furrvi

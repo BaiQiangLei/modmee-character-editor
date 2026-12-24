@@ -231,6 +231,20 @@ bool body_of(uint32_t who, int& sex, uint64_t& model)
     sex = active.sex, model = storySex(active.id.body) ? 0 : active.id.body;
     return true;
 }
+// A person's body controls hold more than their body: the jaw, the eyes, the teeth, the tongue, the ears and the size of the
+// head stand in the same list. A body's are the ones that carry a body's name (CC_NAMES without its group "Neck and head").
+bool of_body(uint32_t id)
+{
+    return std::any_of(std::begin(CC_NAMES), std::end(CC_NAMES), [&](const CcName& n) { return n.id == id && strcmp(n.group, "Neck and head"); });
+}
+// What Copy: Body brings: these and six more that have no name here. A measurement in pull request #139 puts the six at the
+// upper back and the upper arm, 61 of 376 recorded people use one, and Copy: Body always brought them. Not measured by us;
+// the body presets (check, below) leave them out as before.
+bool goes_with_body(uint32_t id)
+{
+    static constexpr uint32_t BACK_AND_ARM[] = {0x1187f132u, 0x19810841u, 0x3acf6854u, 0x4afd8355u, 0x7e6cea33u, 0xd1bfe59bu};
+    return of_body(id) || std::find(std::begin(BACK_AND_ARM), std::end(BACK_AND_ARM), id) != std::end(BACK_AND_ARM);
+}
 // Re-read each source at the point of use. Never trust a UI row or slot to
 // certify eligibility. The current head must match the actual selected head.
 bool check(Choice id, Checked& out)
@@ -281,10 +295,7 @@ bool check(Choice id, Checked& out)
     // Never take a donor's head, neck, expression, age, or unidentified
     // control. Existing explicit slider edits stay above the new base.
     std::erase_if(out.controls,[](const auto& p) {
-        return !std::isfinite(p.second) || p.second < CC_MIN_CTL || p.second > CC_MAX_CTL ||
-            std::none_of(std::begin(CC_NAMES),std::end(CC_NAMES),[&](const CcName& n){
-                return p.first == n.id && strcmp(n.group,"Neck and head");
-            });
+        return !std::isfinite(p.second) || p.second < CC_MIN_CTL || p.second > CC_MAX_CTL || !of_body(p.first);
     });
     if (id.body != original && !storySex(id.body)) {  // NPC shape alignment
         out.sex = wd_sex_of_model(id.body);
@@ -316,7 +327,8 @@ bool slot_ok(const modmee::Document& document)
     auto source = [&](uint64_t m, const std::string& key, bool base) {
         if (!m) return key.empty();
         const int k = index_of(m);
-        if (k < 0 || key != g_people[k].first || !read(m,sex,record)) return false;
+        const bool street = base && k < 0 && key == "?" && g_cfg.street_looks;  // somebody who is not on the list (street_look.inc)
+        if ((!street && (k < 0 || key != g_people[k].first)) || !read(m,sex,record)) return false;
         if (base) complete_look_legs(m,record.items);
         return story_body::inspect(record.items).h.h && (!base || complete(record.items));
     };
@@ -1288,6 +1300,26 @@ bool height_switch(bool on, std::string& who, bool& read)
     cc_touch();
     return true;
 }
+// The sliders that still stand at person m's values, as a Copy -> Body wrote them: how many. head_only: just the ones of
+// their head, which only 0.42.4 and older wrote (#140). off: they come off.
+int shape_values(uint64_t m, const PersonRead& r, bool head_only, bool off)
+{
+    int n = 0;
+    for (const auto& [id, v] : shape_for(m, r.dofs)) {
+        const auto it = g_cc_over.find(id);
+        if (it == g_cc_over.end() || (head_only && goes_with_body(id)) || !(std::fabs(it->second - std::clamp(v, CC_MIN_CTL, CC_MAX_CTL)) < 1e-4f))
+            continue;
+        ++n;
+        if (off)
+            g_cc_over.erase(it);
+    }
+    return n;
+}
+int shape_values(uint64_t m, bool head_only, bool off)
+{
+    PersonRead r;
+    return m && m != original && !storySex(m) && person_load(m, r) ? shape_values(m, r, head_only, off) : 0;
+}
 // bodysteal: the body controls a Copy -> Body wrote come off with "own body" (those still at that person's values) - the
 // record read again, so it works after a restart too; the size their body brought (size_of) too
 void own_shape(uint64_t m)
@@ -1297,12 +1329,7 @@ void own_shape(uint64_t m)
     PersonRead r;
     if (!person_load(m, r))
         return;
-    int n = 0;
-    for (const auto& [id, v] : shape_for(m, r.dofs)) {
-        const auto it = g_cc_over.find(id);
-        if (it != g_cc_over.end() && std::fabs(it->second - std::clamp(v, CC_MIN_CTL, CC_MAX_CTL)) < 1e-4f)
-            g_cc_over.erase(it), ++n;
-    }
+    const int n = shape_values(m, r, false, true);
     const bool sized = size_is(size_of(m, r));
     if (sized)
         g_cc_size = 0;
@@ -1318,6 +1345,16 @@ void commit(Choice id)
     transfer = {real_player_ptr(),g_load_over_gen,id};
     cc_touch();
     g_cc_note = "Body selected. Ctrl+Z to undo.";
+}
+// A body kept in the list here takes the place of the one worn. When that one came from Copy: Body, its shape stands among
+// the sliders and goes with it, in the same Undo step (0.42.5, #140, body_keeps_face). Up to 0.42.4 it stayed on the new body,
+// and with "Restore original body" on the character's own: the own body was back, and nothing could take the shape off again.
+void keep(Choice id)
+{
+    const uint64_t had = saved.who == g_cc_who ? saved.body : 0;
+    commit(id);
+    if (g_cfg.body_keeps_face && had != id.body)
+        own_shape(had);
 }
 // copy modes (12-15): the People page's Body chip - a person's body straight from their row (no preview list), checked
 // as a pick of the list is (donor: the adults-only record, a complete body, no story character's parts; check: the head
@@ -1345,6 +1382,15 @@ std::string take(uint64_t m, const std::string& who)
         return (g_cc_who == PERSCHAR_JASON ? "Jason" : "Lucia") + std::string(" has ") + who + "'s body already.";
     commit(id);
     return {};
+}
+// own_head_back (copy_modes.inc): could person m's body stand under the character's own head? (take() without the head and
+// look worn now: the own ones are not back yet when this is asked)
+bool fits_own(uint64_t m)
+{
+    PersonRead b;
+    const int sex = g_cc_who == PERSCHAR_JASON ? 2 : 1;
+    return !cc_people_edit() && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON) && g_cfg.body_meshes && !g_bs_on && !g_subj.cross &&
+           wd_sex_of_model(m) == sex && donor(m,sex,b);
 }
 std::string take_own()  // copy modes: the Body chip's own row - the body of the look worn (or the character's own) back
 {
@@ -1375,9 +1421,13 @@ void press(int act, int k)
         g_cc_note = "Wait for the played character's F5 copy and current outfit to finish loading.";
         return;
     }
-    if (act == A_BP_BASE && saved.body && current(0).look) { commit({}); return; }
+    if (act == A_BP_BASE && saved.body && current(0).look) { keep({}); return; }
     if (act == A_BP_APPLY) {
         Checked fresh;
+        if (g_cfg.clear_words && preview.body && !session.verified()) {  // (0.42.5, #140: up to 0.42.4 a click on this row did nothing and said nothing)
+            g_cc_note = "Still loading " + name(preview.body) + ". Click again once this row says Apply body.";
+            return;
+        }
         if (!session.verified() || !preview.body || k != index_of(preview.body)) return;
         if (!session.current(preview_owner()) || !g_cc.open || preview != current(preview.body) ||
             active.id != preview || !check(preview,fresh) ||
@@ -1388,7 +1438,7 @@ void press(int act, int k)
         }
         const bool native = preview.body == original && !preview.look;
         kept = native ? Checked{} : active;
-        commit(native ? Choice{} : preview);
+        keep(native ? Choice{} : preview);
         if (native) active = {};
         return;
     }

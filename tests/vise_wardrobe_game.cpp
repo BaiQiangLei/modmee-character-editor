@@ -212,8 +212,10 @@ struct {
 } g_subj;
 bool g_bs_on = false, g_stack_clothes = true, g_dress_soft = false;
 struct {
-    bool additem = true;
+    bool additem = true, settings_beside = true, ini_once = true;
 } g_cfg;
+bool g_ini_known = false;  // (settings_beside.inc: is the text of modmee.ini in memory?)
+std::string g_ini_text;
 FILETIME g_cfg_time;
 std::map<std::string, std::string> g_ini_wait;
 std::vector<Item> capture(Ped p) { return ++g_game->captures, g_game->body[p.h]; }
@@ -728,6 +730,14 @@ void off()
         s.run(10);
         CHECK(s.game.natives == 0 && g_log.empty() && vw::g_set.back == 2);
     });
+    for (const bool beside : {true, false})
+        start(beside ? "off: the text of modmee.ini is in memory, the file is not opened" : "off: settings_beside=0 opens the file as before", [beside] {
+            mgs::write_text_atomic(ini(), "game_wardrobe=0\ngame_wardrobe_back=2\n");
+            g_cfg.settings_beside = beside, g_ini_known = true, g_ini_text = "game_wardrobe=0\ngame_wardrobe_back=1\n";
+            Start s;
+            s.run(10);
+            CHECK(g_ini_reads == !beside && s.game.natives == 0 && vw::g_set.back == (beside ? 1 : 2));
+        });
 }
 
 // the whole life: listed with its name, worn from the game's wardrobe, saved, back on after a load, gone without Modmee, back again

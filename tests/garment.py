@@ -1,6 +1,7 @@
 """Replay wardrobe repairs and editor preview cancellation against a fake game."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import re
 import subprocess
 
 src=Path(__file__).resolve().parents[1]/'source/src'
@@ -8,6 +9,13 @@ def section(file,start,stop):
     text=(src/file).read_text()
     index=text.index(start)
     return text[index:text.index(stop,index) if stop is not None else None]+'\n'
+
+# The shops sell no eyebrows (up to 0.42.4 five toenail polishes stood in the catalogue as such): five of its other nails
+# stand in for them here, as a kind with one piece at a time that has no None.
+catalogue=(src/'wardrobe.inc').read_text()
+nails=re.findall(r'\{0x[0-9A-F]{8}U, 37, \d+, \d+, \d+\}',catalogue)
+for nail in [n for n in nails if not re.search("87DC3486|C5853363|3FB391E1|FE41A91E|299E5342",n)][-5:]:
+    catalogue=catalogue.replace(nail,nail.replace('U, 37,','U, 35,'))
 
 code=r"""
 #include <algorithm>
@@ -27,7 +35,7 @@ code=r"""
 #include <vector>
 #include "core/layer_repair.hpp"
 """ + section('plugin.cpp','struct Item {','bool g_pool_ok') + section(
-    'wear.inc','#include "wardrobe.inc"','struct WdKit {') + section(
+    'wear.inc','#include "wardrobe.inc"','struct WdKit {').replace('#include "wardrobe.inc"',catalogue) + section(
     'wear.inc','struct WdExtra {','// The game takes a put-on') + section(
     'wear.inc','constexpr int WD_XARG','// fits the body:') + r"""
 namespace zt { constexpr uint32_t CHILD_ITEMS[]={0xffffffffu}; }
@@ -161,7 +169,7 @@ struct Handle {int lo=1,hi=2;bool valid() const{return lo!=0;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
 const WearSet* wd_confirmed_for_save(const WearSet*);
-struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false,refused_outfit=true,f5_close_sure=true,look_stays=true;}g_cfg;
+struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false,refused_outfit=true,f5_close_sure=true,look_stays=true,game_jewels=true,pages_beside=false;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;Handle h;}g_subj;
@@ -366,6 +374,8 @@ uint32_t wd_slot(uint32_t x){return !simulateSlot?0:(x==0xedb94a31?0x3f50f104:x=
     default:assert(false);
     }
 }
+constexpr int CR_GAME=1000;  // the card "In the game" (tests/game_jewels.py): no whole look here, so it is never there
+const std::vector<Item>* salon_look(uint32_t){return nullptr;}
 #include "cat_reset.inc"
 #include "garment_rgb.hpp"
 namespace clothing_rgb { std::vector<Choice> choices; }
@@ -378,7 +388,8 @@ bool cc_ui3_on(){return false;}  // ui3 (12-19): the 0.40 layout and words (test
 // A hover can finish before the copy's second wardrobe sample. Exercise the
 // first mask on a clean copy, both as a try-on and as a temporary card photo.
 void first_preview(){
-    const Item cap{0xe7cf39d5,WD_BASE};
+    // The cap of these cases exists in one cut only, so both bodies wear the very same piece (two cuts: tests/own_cut.py).
+    const Item cap{0x6e2a9db7,WD_BASE};
     int unsafe=0,missed=0,failedPhotos=0;
     g_subj.on=true;gate=keep=g_wear_cross=false;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
@@ -444,7 +455,7 @@ void first_preview(){
 // mask after the game applies it but before a later read settles the copy:
 // right away, after one read, and while the readback still shows the old look.
 void dressed_preview(){
-    const Item cap{0xe7cf39d5,WD_BASE},other{0x5a1c0e77,WD_BASE};
+    const Item cap{0x6e2a9db7,WD_BASE},other{0x5a1c0e77,WD_BASE};
     int unsafe=0,missed=0,kept=0,switched=0,photos=0;
     g_subj.on=true;gate=keep=g_wear_cross=false;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
@@ -552,7 +563,7 @@ void dressed_preview(){
 // readback is late. The copy had not settled yet, or settled under the set
 // from before the change. Cancel, a second hover, keep and a new copy.
 void pending_real(){
-    const Item cap{0xe7cf39d5,WD_BASE},other{0x5a1c0e77,WD_BASE};
+    const Item cap{0x6e2a9db7,WD_BASE},other{0x5a1c0e77,WD_BASE};
     int unsafe=0,missed=0,kept=0,copies=0,closes=0,ends=0;
     g_subj.on=true;gate=keep=g_wear_cross=false;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
@@ -624,7 +635,7 @@ void pending_real(){
 // or 0.9 s later. A cap taken off (its own request) is the control. Guards: a
 // copy that changed since it settled, a refused change, another character.
 void quiet_change(){
-    const Item cap{0xe7cf39d5,WD_BASE},other{0x5a1c0e77,WD_BASE},jw{0xafd953d3,0x06ab1945};
+    const Item cap{0x6e2a9db7,WD_BASE},other{0x5a1c0e77,WD_BASE},jw{0xafd953d3,0x06ab1945};
     const double F=1/60.;
     int unsafe=0,missed=0,kept=0,closes=0,ends=0,guards=0;
     g_subj.on=true;gate=keep=g_wear_cross=false;
@@ -705,7 +716,7 @@ void quiet_change(){
 }
 
 void preview_restore(){
-    const Item cap{0xe7cf39d5,WD_BASE};
+    const Item cap{0x6e2a9db7,WD_BASE};
     const Outfit base={{33,7},cap,{11,9},{0xafd953d3,0x06ab1945}};
     int unsafe=0,missed=0,exhausted=0,late=0;
     g_sup={};g_subj.on=true;gate=keep=g_wear_cross=false;
@@ -770,7 +781,7 @@ void preview_restore(){
 // The saved style is the undercut even while its fitted mesh is on the copy.
 // Hover a cap after the normal dwell, or take its thumbnail, before the next quiet read.
 void hair_preview(){
-    const Item cut{hairwear::undercut,WD_BASE},fit{hairwear::choppy,WD_BASE},cap{0xe7cf39d5,WD_BASE};
+    const Item cut{hairwear::undercut,WD_BASE},fit{hairwear::choppy,WD_BASE},cap{0x6e2a9db7,WD_BASE};
     int unsafe=0,missed=0,photos=0,kept=0,refused=0;
     g_subj.on=true;gate=keep=false;sex=1;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
@@ -846,7 +857,7 @@ void hair_preview(){
 // The copy may still be wearing that cap when the fit changes or the editor closes.
 void switch_during_preview(){
     const Item cut{hairwear::undercut,WD_BASE},fit{hairwear::choppy,WD_BASE};
-    const Item cap{0xe7cf39d5,WD_BASE},other{0x938996b3,WD_BASE},chain{0xafd953d3,0x06ab1945};
+    const Item cap{0x6e2a9db7,WD_BASE},other{0x938996b3,WD_BASE},chain{0xafd953d3,0x06ab1945};
     int immediate=0,close=0,restore=0,second=0,kept=0,guards=0;
     g_subj.on=true;gate=keep=false;sex=1;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
@@ -968,7 +979,7 @@ void kept_hair(){
 // the requested fit is still loading, has failed, or has a late readback.
 void pending_cap(){
     const Item cut{hairwear::undercut,WD_BASE},fit{hairwear::choppy,WD_BASE};
-    const Item cap{0xe7cf39d5,WD_BASE},chain{0xafd953d3,0x06ab1945};
+    const Item cap{0x6e2a9db7,WD_BASE},chain{0xafd953d3,0x06ab1945};
     const auto* piece=wd_find(cap.h);
     assert(piece && piece->cat==17);
     const int row=int(piece-wd::PIECES);
@@ -1286,7 +1297,7 @@ void pending_cap(){
 }
 
 void floating_hair(){
-    const Item cut{0x30d31103,WD_BASE}, fit{0x5063c02a,WD_BASE}, cap{0xe7cf39d5,WD_BASE};
+    const Item cut{0x30d31103,WD_BASE}, fit{0x5063c02a,WD_BASE}, cap{0x6e2a9db7,WD_BASE};
     const Item tint{0x1234,WD_BASE};
     unsigned wrong=0, missed=0;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(sex=1;sex<=2;++sex)
@@ -1473,7 +1484,7 @@ void remove_watch_with_bracelet(){
     const int arg=int(wd_find(watch.h)-wd::PIECES);
     assert(wd_arg_kind(arg)==23 && wd_kind_of(left.h)==23);
     assert(!wd_share_place(wd_places(left.h),wd_places(watch.h)));
-    const Item cap{0xe7cf39d5,WD_BASE};
+    const Item cap{0x6e2a9db7,WD_BASE};
     const int hatArg=int(wd_find(cap.h)-wd::PIECES);
     assert(wd_arg_kind(hatArg)==17);
     auto first=[](int kind,int body){
@@ -1726,7 +1737,7 @@ void later_wrist_choice(){
 // A cancelled preview must leave the bracelet alone, even at immediate close.
 void wrist_preview_after_removal(){
     const Item original{0xc4b12183,WD_BASE},watch{0x4fe62ba4,WD_BASE};
-    const Item alternate{0x3ca00518,WD_BASE},left{0x0aad7ffb,WD_BASE},cap{0xe7cf39d5,WD_BASE};
+    const Item alternate{0x3ca00518,WD_BASE},left{0x0aad7ffb,WD_BASE},cap{0x6e2a9db7,WD_BASE};
     auto row=[](Item x){return int(wd_find(x.h)-wd::PIECES);};
     assert(wd_arg_kind(row(alternate))==23);
     unsigned cases=0,staleCopy=0,staleClose=0;
@@ -1925,7 +1936,7 @@ void wrist_defaults(){
         response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
         const Item old{sex==1?0x4a5c93b6u:0xddaa75d6u,WD_BASE},watch{sex==1?0x5bee36d9u:0x4fe62ba4u,WD_BASE};
         const Item bracelet{sex==1?0x4275e4afu:0x0aad7ffbu,WD_BASE};
-        const Item hat{sex==1?0xe7cf39d5u:0xa630830fu,WD_BASE},original{sex==1?0x938996b3u:0x4bfbc724u,WD_BASE};
+        const Item hat{sex==1?0x6e2a9db7u:0xa630830fu,WD_BASE},original{sex==1?0x938996b3u:0x4bfbc724u,WD_BASE};
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
         auto click=[&](Item x){wd_press(A_WD_PIECE,row(x),-1);};
         Outfit expected={{who,7},{0x95955ccb,WD_BASE}};
@@ -2151,7 +2162,7 @@ void wrist_undo(){
                 put(after);
                 if(step==RedoOff){frames(85);put(off);}
             }else{
-                press({0xe7cf39d5,WD_BASE});frames(1);put(off);
+                press({0x6e2a9db7,WD_BASE});frames(1);put(off);
                 if(step==PickAgain){frames(85);press(pick);}
             }
         }
@@ -3170,7 +3181,7 @@ void cap_history(bool helmets=false){
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
         const Item helmet{sex==1?0x14cfc80du:0x17af82e7u,0x33220104};
         const Item old{sex==1?0x938996b3u:0x858a9b93u,0x33220101};
-        Item cap{sex==1?0xe7cf39d5u:0x4bfbc724u,WD_BASE};
+        Item cap{sex==1?0x6e2a9db7u:0x4bfbc724u,WD_BASE};
         if(helmets){
             for(const auto& piece:wd::PIECES)
                 if(piece.cat==18 && piece.h!=helmet.h && wd_fits(piece,sex)){cap=wd_catalog_item(piece.h);break;}
@@ -3229,7 +3240,7 @@ void cap_history(bool helmets=false){
 // A copy can report the chosen cut twice, or still report the original
 // alongside it. Neither belongs in the next preview or the close list.
 void primary_hair(){
-    const Item old{0x1d013211,WD_BASE},other{0x6324c736,WD_BASE},cap{0xe7cf39d5,WD_BASE};
+    const Item old{0x1d013211,WD_BASE},other{0x6324c736,WD_BASE},cap{0x6e2a9db7,WD_BASE};
     const Item tint{0x1f0805bf,0x1234},unknown{0x12345678,11};
     int merged=0,closed=0,preview=0,restored=0,cases=0;
     g_cc.open=g_subj.on=gate=true;keep=false;sex=1;
@@ -3320,7 +3331,7 @@ void primary_hair(){
 // Start with no old cut on the actor and no recorded hairstyle baseline.
 void hair_history(){
     const Item old{0x1d013211,WD_BASE},pick{0x6324c736,WD_BASE},tint{0x1f0805bf,37};
-    const Item extra{0x12345678,42},aux{0x87654321,13},cap{0xe7cf39d5,WD_BASE};
+    const Item extra{0x12345678,42},aux{0x87654321,13},cap{0x6e2a9db7,WD_BASE};
     int cases=0,merged=0,closed=0,copy=0,repeat=0,guards=0;
     g_cc.open=g_subj.on=gate=true;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
@@ -3523,7 +3534,7 @@ void reopened_outfit(){
 
 void barber_readback(bool missing){
     const Item pick{0x6324c736,WD_BASE},other{0x1d013211,WD_BASE},tint{0x1f0805bf,37};
-    const Outfit replacement={{0x12345678,7},tint,other,{0xe7cf39d5,WD_BASE}};
+    const Outfit replacement={{0x12345678,7},tint,other,{0x6e2a9db7,WD_BASE}};
     int gates=0,yields=0,timers=0,early=0,missed=0,repairs=0;
     auto tick=[](){g_now+=1;wd_keep_tick();};
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
@@ -3665,7 +3676,7 @@ void salon_follow(){
     g_wd_kind_slots[31]={cutSlot,tieSlot,colourSlot};
     g_wd_kind_slots[32]={colourSlot};
     const Item before{0x1d013211,WD_BASE},pick{0x6324c736,WD_BASE},shop{0x1db87671,WD_BASE};
-    const Item tint{0x1f0805bf,37},cap{0xe7cf39d5,WD_BASE};
+    const Item tint{0x1f0805bf,37},cap{0x6e2a9db7,WD_BASE};
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
         wd_copy_reset();g_wear={};g_cc={};g_subj={};g_sup={};g_gt_game.clear();
         CcDoll d;d.who=g_who_played=g_cc_who=g_subj.real_who=who;g_subj.ptr=d.ptr;
@@ -3832,7 +3843,7 @@ void tattoo_removal(){
 // A save while hovering writes the opening outfit. Keep must request
 // another save even if the copy attached while the preview was active.
 void preview_save_then_keep(){
-    const Item old{0x1d013211,WD_BASE},cut{0x6324c736,WD_BASE},tint{0x1f0805bf,37},cap{0xe7cf39d5,WD_BASE};
+    const Item old{0x1d013211,WD_BASE},cut{0x6324c736,WD_BASE},tint{0x1f0805bf,37},cap{0x6e2a9db7,WD_BASE};
     const double start=g_now;
     const auto revision=g_wd_gen;
     int missedSave=0, missedClose=0;
@@ -3884,7 +3895,7 @@ void preview_save_then_keep(){
 namespace panel {
 #include "core/view.hpp"
 struct {CcView v;} g_ccw;
-struct {std::mutex mx;std::vector<CcEv> ev;CcView view;} g_ccui;
+struct {std::mutex mx,vx;std::vector<CcEv> ev;CcView view;} g_ccui;
 """ + section('creator.inc','void cc_ev(int type,','int cc_px(') + r"""
 void haircut_clicks(){
     {
@@ -4042,7 +4053,7 @@ void tattoo_toggle(){
 // A loading copy or a one-second autosave can consume the preview's
 // dirty bit. The file must still get the old choice until explicit Keep.
 void review_save_then_keep(){
-    const Item old{0xfbbf3287,WD_BASE},cut{0xb54c9127,WD_BASE},tint{0x321a31ce,WD_BASE},cap{0xe7cf39d5,WD_BASE};
+    const Item old{0xfbbf3287,WD_BASE},cut{0xb54c9127,WD_BASE},tint{0x321a31ce,WD_BASE},cap{0x6e2a9db7,WD_BASE};
     const double start=g_now;
     const auto revision=g_wd_gen;
     int missedSave=0, missedClose=0;
@@ -4094,7 +4105,7 @@ void activity_fit(){
    g_who_played=g_cc_who=g_ol.who=who;
    hairwear::enabled(who)=true;g_wear_cross=who==PERSCHAR_JASON;sex=1;keep=true;
    g_wear.kinds[31]={cut};worn={{33,7},cut,{11,9}};
-   if(hat)worn.push_back({0xe7cf39d5,WD_BASE});
+   if(hat)worn.push_back({0x6e2a9db7,WD_BASE});
    auto start=worn,expected=start;expected[1]=fit;
    auto before=applies;
    auto tick=[](){g_now+=.25;wd_keep_tick();};
@@ -4496,7 +4507,7 @@ void checked_fittings(){
 }
 void lucia_cosmetics(){
     const Item head{0xdeadbeef,7},before{0x1d013211,WD_BASE},saved{0x6324c736,WD_BASE},shop{0x1db87671,WD_BASE};
-    const Item tint{0x1f0805bf,37},cap{0xe7cf39d5,WD_BASE};
+    const Item tint{0x1f0805bf,37},cap{0x6e2a9db7,WD_BASE};
     const Item a{0x014e455e,WD_BASE},b{0x0274b368,WD_BASE},extra{0x0366c929,0x12345678};
     for(auto x:{before,saved,shop})assert(story_style::known(x,31));
     for(auto x:{a,b,extra})assert(story_style::known(x,38));
@@ -4965,6 +4976,13 @@ void look_over_one_piece(){
 // F5 close puts it on only while its mark is current. The mark must survive a piece looked at or kept, a tattoo picked
 // and undone, and a re-selected tattoo must stay marked over a hover. Undoing the Try on drops it, and without a Try on
 // the game keeps its clothes. 0.42.3 lost the mark on any later change, a hover's included; look_stays=0 still does.
+// Up to 0.42.4 four things beside the choice still ended it: the other fit of the Choppy Mullet, a garment imported or
+// taken out of the lists, and a later piece the game left off. A whole outfit the game left off is no choice any more.
+namespace imports_of_f5 {  // local_garment.inc
+struct Added { std::string label; uint32_t kit=0,donor=0,place=0,v=WD_BASE; uint8_t sex=0; int kind=-1; };
+std::unordered_map<uint32_t,uint32_t> g_wd_slot;
+""" + section('local_garment.inc','void list_in(Added& a)','// the colour picture a piece') + r"""
+}
 void reselected_look_stays(){
     const bool layered=g_stack_clothes,slots=simulateSlot,done=g_wd_slots_done,mirrored=mirrorNative;
     const auto seen=g_wd_seen;const auto who=g_cc_who,played=g_who_played,opened=g_game_open_who;const int body=sex;
@@ -4973,9 +4991,11 @@ void reselected_look_stays(){
     simulateSlot=g_wd_slots_done=true;g_stack_clothes=false;
     g_wd_kits.resize(std::size(wd::PIECES));
     for(size_t i=0;i<g_wd_kits.size();++i)g_wd_kits[i].items={wd::PIECES[i].h};
-    enum Then {HoverOff,HoverClose,HoverKeep,Tattoo,TattooUndone,TryUndone,HoverNoTry,TattooNoTry,Cosmetics,Thens};
+    enum Then {HoverOff,HoverClose,HoverKeep,Tattoo,TattooUndone,TryUndone,HoverNoTry,TattooNoTry,Cosmetics,
+              HairFit,Import,ImportOut,PieceOff,WholeOff,WholeThenPieceOff,Thens};
     unsigned cases=0;
     for(bool stays:{true,false})for(auto lead:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(int then=0;then<Thens;++then){
+        if(then==HairFit && lead==PERSCHAR_JASON)continue;  // the fit is for a woman's body; his other body keeps no mark
         g_cfg.look_stays=stays;
         const int cat=lead==PERSCHAR_LUCIA?2:1;  // the catalog's sex: 1 men, 2 women
         auto piece=[&](int k,int skip){
@@ -4993,6 +5013,8 @@ void reselected_look_stays(){
         g_wear_cross=g_pe.on=g_cc.cmp=g_subj.cross=false;sex=lead==PERSCHAR_JASON?2:1;g_wd_changed_in_subj=false;
         g_wear.kinds[0]={top};g_wear.kinds[10]={pants};
         if(then==Cosmetics)g_wear.kinds={{38,{ink}}};
+        if(then==HairFit)g_wear.kinds[31]={{hairwear::undercut,WD_BASE}};
+        const auto beforeLook=g_wear;
         g_game_open_set=g_wear.kinds;g_game_open_tattoo_off=g_wear.tattoo_off;g_game_open_clothes=wardrobe_clothes();
         worn={{lead,7},gameTop,gamePants};g_wd_seen=worn;
         if(then==Cosmetics)su_mark_outfit(g_wear);  // a saved character's cosmetics, chosen again
@@ -5021,24 +5043,55 @@ void reselected_look_stays(){
             su_undo_wd_put(before,lead,false);assert(!g_wear.has(38));
             break;}
         case TryUndone: su_undo_wd_put({{0,{gameTop}},{10,{gamePants}}},lead,false);break;
+        case HairFit:
+            assert(hairwear::available(lead,g_wear));
+            wd_hair_fit_press(hairwear::enabled(lead)?1:0);
+            break;
+        case Import: case ImportOut:{
+            imports_of_f5::Added a;a.label="A shirt of mine";a.kit=0x1111abcd;a.donor=top.h;
+            imports_of_f5::list_in(a);assert(wd_extra(a.kit) && wd_extra(a.kit)->kind==0);
+            if(then==ImportOut){imports_of_f5::list_out(a);assert(!wd_extra(a.kit));}
+            g_wd_extra.pop_back();g_wd_extra_of.erase(a.kit);
+            for(auto& l:g_wd_extra_kind)std::erase(l,uint32_t(g_wd_extra.size()));
+            break;}
+        case PieceOff: case WholeOff: case WholeThenPieceOff:{
+            // A look clicked as a whole is on trial itself (-1): the pieces in the file, chosen again, over another set.
+            if(then!=PieceOff){
+                const auto look=g_wear;g_wear=beforeLook;g_wear.kinds[0]={gameTop};
+                const auto old=g_wear;
+                g_wear=look;wd_changed("Look");su_mark_outfit(g_wear);
+                wd_track_pick(-1,old);
+                assert(g_outfit_pick.current(lead) && g_wd_fitting.current());
+            }
+            if(then!=WholeOff){
+                const auto before=g_wear;
+                wd_press(A_WD_PIECE,row(other),-1);
+                wd_track_pick(0,before);
+                assert(g_wd_fitting.current());
+            }
+            // the game shows neither the new top nor the look's: the outfit from before the click comes back
+            assert(wd_check_fitting({{lead,7},gameTop,gamePants},true));
+            assert(!g_wear.has(0) || g_wear.kinds.at(0)==Outfit{then==PieceOff?top:gameTop});
+            break;}
         }
         // The F5 close gives a try-on back first, then decides on the mark.
         g_cc.open=false;su_prev_back("the copy leaves");
         const bool marked=then==Cosmetics?g_style_pick.current(lead):g_outfit_pick.current(lead);
         const bool noTry=then==HoverNoTry || then==TattooNoTry;
-        if(marked!=(stays && !noTry && then!=TryUndone) || (noTry && wardrobe_edited(lead))){
+        const bool over=then==TryUndone || then==WholeOff || then==WholeThenPieceOff;
+        if(marked!=(stays && !noTry && !over) || (noTry && wardrobe_edited(lead))){
             printf("FAIL look_stays=%d %s step %d: mark %d, edited %d\n",int(stays),lead==PERSCHAR_JASON?"Jason":"Lucia",then,int(marked),int(wardrobe_edited(lead)));
             fflush(stdout);assert(false);
         }
         ++cases;
     }
-    assert(cases==36);
+    assert(cases==58);
     g_cfg.look_stays=true;
     wd_copy_reset();g_sup={};g_tb={};g_wd_outer={};g_wd_fitting={};clear_outfit_pick();gf::ui={};
     g_wear=wear;g_subj=subj;g_cc=cc;g_doll=doll;worn=shown;g_wd_seen=seen;g_wd_slots_done=done;mirrorNative=mirrored;
     g_game_open_set=openSet;g_game_open_clothes=openClothes;g_game_open_tattoo_off=openOff;g_game_open_who=opened;
     g_stack_clothes=layered;simulateSlot=slots;g_cc_who=who;g_who_played=played;sex=body;g_wd_changed_in_subj=false;
-    printf("PASS %u re-selected looks: still marked after a piece is looked at or kept, a tattoo picked or undone; dropped when the Try on is undone, none without one; look_stays=0 drops them all, as 0.42.3\n",cases);
+    printf("PASS %u re-selected looks: still marked after a piece is looked at or kept, a tattoo picked or undone, the other fit of a haircut, an import, a piece the game left off; dropped when the Try on is undone or left off, none without one; look_stays=0 drops them all, as 0.42.3\n",cases);
 }
 // A separate layer picked in F5 over a one-piece the game put on (a shop's,
 // not a pick): the split leaves the one-piece whole, so it must stay on under

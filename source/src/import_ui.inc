@@ -29,7 +29,7 @@ struct Ready {
     std::string kit, label, name, sex;  // the converter's OK line
 };
 std::vector<Ready> g_ready;  // kits waiting for their add (F5 closed, nothing else busy)
-double g_scan_at = -100;
+double g_scan_at = -1e9;
 struct Sel {
     uint32_t kit = 0;
     int kind = -1;
@@ -38,23 +38,34 @@ struct Sel {
 } g_sel;           // the card chosen once F5 shows the Clothes page (after an add)
 bool g_focus = false;  // the next build chooses the first row of the import (a step just changed)
 
+std::filesystem::path g_drop;  // Documents\Modmee\Import, once it is known
+std::filesystem::path drop_find(const std::filesystem::path& mod)  // (pages_beside: asked beside the game)
+{
+    std::filesystem::path d;
+    PWSTR p = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &p)) && p && *p)
+        d = std::filesystem::path(p) / L"Modmee" / L"Import";
+    if (p)
+        CoTaskMemFree(p);
+    if (d.empty())
+        d = mod / L"modmee_import";
+    std::error_code ec;
+    std::filesystem::create_directories(d, ec);
+    logf("import-ui: model files are read from %ls%s", d.c_str(), ec ? " (could not be made)" : "");
+    return d;
+}
+void drop_known(const std::filesystem::path& d)
+{
+    if (g_drop == d)
+        return;
+    g_drop = d;
+    g_v.folder = ix_u8(d.wstring());
+}
 std::filesystem::path drop_dir()
 {
-    static std::filesystem::path d;
-    if (d.empty()) {
-        PWSTR p = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &p)) && p && *p)
-            d = std::filesystem::path(p) / L"Modmee" / L"Import";
-        if (p)
-            CoTaskMemFree(p);
-        if (d.empty())
-            d = g_dir / L"modmee_import";
-        std::error_code ec;
-        std::filesystem::create_directories(d, ec);
-        logf("import-ui: model files are read from %ls%s", d.c_str(), ec ? " (could not be made)" : "");
-        g_v.folder = ix_u8(d.wstring());
-    }
-    return d;
+    if (g_drop.empty())
+        drop_known(drop_find(g_dir));
+    return g_drop;
 }
 // Only use the adjacent converter installed with tools/clothing/setup.py.
 std::filesystem::path driver_path()
@@ -65,24 +76,27 @@ std::filesystem::path conv_path()
 {
     return g_dir / L"modmee_conv" / L".venv" / L"Scripts" / L"python.exe";
 }
-bool installed()
+std::array<std::filesystem::path, 4> installed_files()
+{
+    return {conv_path(), driver_path(), imp::kit_dir() / L"additem-hosts.txt", g_dir / L"modmee_conv" / L"ready.txt"};
+}
+bool installed(const std::array<std::filesystem::path, 4>& files)
 {
     std::error_code ec;
-    return std::filesystem::is_regular_file(conv_path(), ec) &&
-           std::filesystem::is_regular_file(driver_path(), ec) &&
-           std::filesystem::is_regular_file(imp::kit_dir() / L"additem-hosts.txt", ec) &&
-           std::filesystem::is_regular_file(g_dir / L"modmee_conv" / L"ready.txt", ec);
+    return std::all_of(files.begin(), files.end(), [&](const auto& f) { return std::filesystem::is_regular_file(f, ec); });
 }
+bool installed() { return installed(installed_files()); }
 // GUESS (12-11): a core change is on its way - the loader (loader.cpp) copies <base>_core.dll to live_<tick>.dll with
 // its write time and loads a new copy once the build's time differs. Newest *_core.dll beside our copy != our copy's time:
 // a swap comes (an add now would be undone by the remove-before-a-core-change rule). Not a live_*.dll: no guard.
 bool core_swap_pending_now();
-bool core_swap_pending()  // (once a second at most: a folder read)
+bool core_swap_pending(bool& reading)  // (once a second at most: a folder read)
 {
-    static double at = -100;
+    static double at = -1e9;
     static bool was = false;
-    if (g_now - at >= 1.0 || g_now < at)
-        at = g_now, was = core_swap_pending_now();
+    static modmee::LastAnswer<bool> look;
+    page_look(look, 0, at, 1.0, core_swap_pending_now, [](bool now) { was = now; });
+    reading = page_reading(look);
     return was;
 }
 bool core_swap_pending_now()
@@ -126,18 +140,36 @@ bool busy(std::string& why)
         why = "a remove of imported pieces is still waiting (a few seconds).";
         return true;
     }
-    if (core_swap_pending()) {
+    bool reading = false;
+    if (core_swap_pending(reading)) {
         why = "a new Modmee build is about to load. Try again once it is in.";
+        return true;
+    }
+    if (reading) {
+        why = "Modmee's folder is still being read. Try again in a moment.";
         return true;
     }
     return false;
 }
 
-void scan()
+// One look at the folder (pages_beside: beside the game, nothing of the mod is touched).
+struct Listed {
+    struct File {
+        std::filesystem::path p;
+        std::wstring key;
+        uintmax_t size;
+    };
+    std::filesystem::path dir;
+    std::vector<File> files;
+    bool link = false, converter = false;
+};
+Listed list(std::filesystem::path dir, const std::filesystem::path& mod, const std::array<std::filesystem::path, 4>& converter)
 {
-    g_scan_at = g_now;
-    const auto dir = drop_dir();
-    g_files.clear(), g_v.files.clear(), g_v.folder_bad.clear();
+    Listed l;
+    l.converter = installed(converter);
+    if (dir.empty())
+        dir = drop_find(mod);
+    l.dir = dir;
     std::error_code ec;
     if (!std::filesystem::exists(dir, ec))
         std::filesystem::create_directories(dir, ec);
@@ -148,17 +180,12 @@ void scan()
         if (fh != INVALID_HANDLE_VALUE) {
             FindClose(fh);
             if (fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK || fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT) {
-                g_v.folder_bad = "The Import folder is a link to somewhere else: Modmee reads only a real folder there.";
-                return;
+                l.link = true;
+                return l;
             }
         }
     }
-    struct F {
-        std::filesystem::path p;
-        std::wstring key;
-        uintmax_t size;
-    };
-    std::vector<F> got;
+    auto& got = l.files;
     for (auto it = std::filesystem::directory_iterator(dir, ec); !ec && it != std::filesystem::directory_iterator() && got.size() < 200; it.increment(ec)) {
         std::error_code e2;
         if (!it->is_regular_file(e2))
@@ -176,8 +203,19 @@ void scan()
             c = (c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c - L'A' + L'a') : c;
         got.push_back({it->path(), key, it->file_size(e2)});
     }
-    std::sort(got.begin(), got.end(), [](const F& a, const F& b) { return a.key < b.key; });
-    for (const auto& f : got) {
+    std::sort(got.begin(), got.end(), [](const Listed::File& a, const Listed::File& b) { return a.key < b.key; });
+    return l;
+}
+modmee::LastAnswer<Listed> g_look;
+bool g_converter = false;  // the converter is installed (as of the last look)
+void take(const Listed& l)
+{
+    drop_known(l.dir);
+    g_converter = l.converter;
+    g_files.clear(), g_v.files.clear(), g_v.folder_bad.clear();
+    if (l.link)
+        g_v.folder_bad = "The Import folder is a link to somewhere else: Modmee reads only a real folder there.";
+    for (const auto& f : l.files) {
         char sz[48];
         if (f.size >= 1024 * 1024)
             snprintf(sz, sizeof sz, "%.1f MB, ", static_cast<double>(f.size) / (1024.0 * 1024.0));
@@ -191,6 +229,11 @@ void scan()
         g_files.push_back(f.p);
         g_v.files.push_back({ix_u8(f.p.filename().wstring()), sz + ext});
     }
+}
+void look(bool wait = true)  // for the page: every 2 s
+{
+    page_look(g_look, 0, g_scan_at, 2.0, [dir = g_drop, mod = g_dir, converter = installed_files()] { return list(dir, mod, converter); }, take, wait);
+    g_v.reading = page_reading(g_look);
 }
 
 // ---- the converter: a hidden process, its lines read on a thread of its own
@@ -271,7 +314,7 @@ bool start(const std::string& sex, std::string& why)
 {
     const auto exe = conv_path();
     std::error_code ec;
-    if (!installed()) {
+    if (g_cfg.pages_beside ? !g_converter : !installed()) {  // (the page asked for it just now)
         why = "Install AutoFit first. See tools/clothing/README.md in the ZIP.";
         return false;
     }
@@ -551,11 +594,13 @@ void iu_rows(CcView& v, int page)
     if (!g_cfg.additem || !g_cfg.import_ui || page != 3)
         return;
     IuView& s = iu::g_v;
-    iu::drop_dir();
+    if (!g_cfg.pages_beside)
+        iu::drop_dir();
+    else if (s.st == IU_IDLE && iu::g_drop.empty())
+        iu::look(false);  // (the row says where the folder is)
     if (s.st == IU_FILES) {
-        if (g_now - iu::g_scan_at > 2.0)
-            iu::scan();
-        s.conv_missing = iu::installed() ? "" : "See tools/clothing/README.md in the ZIP.";
+        iu::look();
+        s.conv_missing = s.reading || iu::g_converter ? "" : "See tools/clothing/README.md in the ZIP.";
     }
     if (s.st == IU_BODY)
         s.busy_other = iu::busy(s.busy_why);
@@ -576,10 +621,14 @@ bool iu_press(const CcRow& r, int)
     switch (r.act) {
     case A_IU_START:
         s.st = IU_FILES;
-        iu::scan();
+        iu::g_scan_at = -1e9;  // (read when the page is built, in this tick)
         iu::g_focus = true;
         break;
     case A_IU_OPEN: {
+        if (g_cfg.pages_beside && iu::g_drop.empty()) {
+            g_cc_note = "Reading the folder...";
+            break;
+        }
         const std::wstring d = iu::drop_dir().wstring();
         std::thread([d] {
             if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) {

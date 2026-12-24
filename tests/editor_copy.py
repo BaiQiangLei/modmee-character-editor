@@ -152,6 +152,7 @@ bool g_ccam_doll_auto = true;
 extern float g_ccam_doll_up;
 ''' + cut(creator, "struct CcDoll {\n", "} g_doll;\n", True) + r'''
 void ch_left(const CcDoll&, bool, bool) { ++holds_ended; }
+namespace copy_warm { void drop(const char*) {} void leaves(const CcDoll&, bool, bool) {} }  // the clothes held for the next copy: copy_warm.py
 ''' + cut(creator, "struct CcOrphan {", "std::vector<CcOrphan> g_cc_orphans;", True) + "\n" + body("void cc_orphan_add(") + \
     line(creator, "double g_cc_made_sweep_at = 0;") + body("void cc_made_note(") + body("uintptr_t cc_doll_ptr()\n{") + alone + whom + \
     body("void cc_orphan_tick()\n{") + r'''
@@ -193,7 +194,7 @@ void copy_tick()
 double g_last_check = 0;
 void mod_tick()
 {
-''' + cut(plugin, "    if (g_subj.on) {\n        // (12-11, the owner's fight", "    if (g_now - g_cfg_check >= 1.0) {\n") + r'''
+''' + cut(plugin, "    if (g_subj.on) {\n        // (12-11, the owner's fight", "    if (ini_look_back())\n" if "    if (ini_look_back())\n" in plugin else "    if (g_now - g_cfg_check >= 1.0) {\n") + r'''
     copy_tick();
     cc_orphan_tick();
     if (g_cc.open) view();

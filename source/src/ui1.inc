@@ -227,8 +227,7 @@ void su_who_build(CcView& v)
     // saved characters of the one in the editor (a person: the saved characters that can go on them)
     char b[96];
     if (g_pe.on) {
-        if (g_now - g_pe_slots_at > 3.0)
-            pe_slots_scan();
+        pe_slots_page();
         size_t n = 0;
         for (const PeSlot& ps : g_pe_slots)
             n += hit(ps.label) ? 1 : 0;
@@ -244,14 +243,16 @@ void su_who_build(CcView& v)
             }
         }
     } else if (!g_npc_browse && cc_ui3_on() && q.empty()) {  // ui3: the strip of 8 places
-        if (g_now - g_cc_slots_at > 3.0)
-            cc_slots_scan();
-        su_slot_strip(v, ed == 2 ? "Jason" : "Lucia");
+        cc_slots_page();
+        if (page_reading(g_cc_slots_look, g_cc_who)) {  // (never as empty places: they hold looks)
+            cc_row(v, 2, "Saved looks");
+            cc_row(v, 4, "Reading your saved looks...");
+        } else
+            su_slot_strip(v, ed == 2 ? "Jason" : "Lucia");
         ++shown;
         v.keys = "Type to search   Arrows choose   Enter: try on, again: keep   Menu or pad X: more   Esc: back   F5 close";
     } else if (!g_npc_browse) {
-        if (g_now - g_cc_slots_at > 3.0)
-            cc_slots_scan();
+        cc_slots_page();
         const std::string who = ed == 2 ? "Jason" : "Lucia";
         size_t n = 0;
         for (const CcSlot& s : g_cc_slots)
@@ -341,7 +342,8 @@ void su_kind_counts(CcView& v, const std::vector<int>& kinds, int sex)
 {
     static std::map<int, int> cache;
     static int cache_key = -1;
-    const int key = (sex ? sex : 3 + wd_body_sex()) * 4 + (wd_kits_ready() ? 1 : 0) + (g_pe.on ? 2 : 0) + (static_cast<int>(g_wd_extra.size()) << 5);
+    const int body = wd_clothing_body();  // an accessory's other cut is not counted beside this body's own (own_cut)
+    const int key = ((sex ? sex : 3 + wd_body_sex()) + 6 * body) * 4 + (wd_kits_ready() ? 1 : 0) + (g_pe.on ? 2 : 0) + (static_cast<int>(g_wd_extra.size()) << 7) + (g_wd_own_cut ? 0 : 1 << 30);
     // An owner arriving or a cooldown expiring can make a piece visible again.
     // Recount only when the set of temporarily unavailable pieces changes.
     static std::vector<uint32_t> last_unavailable, unavailable;
@@ -358,7 +360,7 @@ void su_kind_counts(CcView& v, const std::vector<int>& kinds, int sex)
         if (it == cache.end()) {
             int n = 0;
             for (uint16_t i : wd_kind_list(k))
-                n += (k == 19 || wd_fits(wd::PIECES[i], sex)) && wd_usable(wd::PIECES[i]) ? 1 : 0;
+                n += (k == 19 || wd_fits(wd::PIECES[i], sex)) && wd_usable(wd::PIECES[i]) && wd_own_row(i, k, body, sex) ? 1 : 0;
             if (static_cast<size_t>(k) < g_wd_extra_kind.size())
                 for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)])
                     n += wd_extra_visible(g_wd_extra[xi], sex) ? 1 : 0;

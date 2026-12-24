@@ -22,15 +22,16 @@ class LmbLayout {
             var input=Path.Combine(plugins,"vise-mnk.asi");
             string error;
             var t=Installation.Find(folder,out error).Single();
-            Check(t.IsLmb && t.Root==root && t.VersionText=="0.3.1" && t.CanUpgrade,fixture+" root");
+            Check(t.IsLmb && t.Root==root && t.VersionText=="0.3.1",fixture+" root");
             foreach(string dir in new[]{bin,root,plugins})
                 Check(Installation.Find(dir,out error).Single().Root==root,fixture+" nested picker");
-            var editor=files.Select(t,false);
-            Check(editor.Count==13 && editor.All(k=>k.StartsWith("editor/plugins/")) &&
+            var editor=files.Select(t);
+            Check(editor.Count==11 && editor.All(k=>k.StartsWith("editor/plugins/")) &&
                 editor.Contains("editor/plugins/modmee.asi") &&
                 editor.Contains("editor/plugins/modmee_core/modmee_core.dll") &&
                 editor.Contains("editor/plugins/modmee_core/modmee_garment.exe") &&
-                editor.Contains("editor/plugins/modmee_core/modmee_online.exe") &&
+                !editor.Contains("editor/plugins/modmee_core/modmee_online.exe") &&
+                !editor.Contains("editor/plugins/modmee_core/character.bin") &&
                 editor.Contains("editor/plugins/modmee_core/additem-hosts.txt") &&
                 editor.Contains("editor/plugins/modmee_language.ko-KR.tsv"),fixture+" F5 destinations");
             Check(File.Exists(loader)&&File.Exists(Path.Combine(plugins,"vise-menu.asi")),fixture+" loader and menu");
@@ -45,9 +46,9 @@ class LmbLayout {
                 File.Copy(Path.Combine(root,n),Path.Combine(customRoot,n));
             File.WriteAllText(Path.Combine(customPlugins,"vise-mnk.asi"),"fixture-only input");
             t=new Installation(customRoot);
-            var changes=files.Select(t,true);
+            var changes=files.Select(t);
             Check(!changes.Any(k=>k.Contains("vise-mnk")||k.Contains("xinput")||k.EndsWith(".ini")||
-                k.Contains("vise_loader")),fixture+" preserve input, loader and config");
+                k.Contains("vise_loader")||k.StartsWith("runtime/")),fixture+" preserve VISE, input, loader and config");
             var broken=Path.Combine(args[2],fixture);
             var brokenRoot=Path.Combine(broken,@"bin\vise");
             Directory.CreateDirectory(Path.Combine(brokenRoot,"plugins"));

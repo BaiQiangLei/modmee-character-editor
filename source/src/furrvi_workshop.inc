@@ -20,7 +20,42 @@ template <class Plan> bool keeps_shape(Plan& p, const bool* set)
     } else return false;
 }
 template <class Plan> constexpr bool can_keep_shape = requires(Plan p) { p.finished; };
+// 0.42.5 (helper_beside=1): what the picked file belongs to is looked up on the thread of the converter's run, as soon as the
+// converter has read the file. Up to 0.42.4 the game's own thread asked the disk for it.
+struct Look {
+    std::filesystem::path job;
+    mgs::studio::Project is;
+    std::atomic<bool> over{false};  // set last: from here on `is` belongs to the script thread
+};
+std::shared_ptr<Look> look;               // the one of the last run
+modmee::LastAnswer<furrvi::Files> known;  // does Modmee know already where the Workshop is? (asked on a thread of its own: no
+                                          // import waits for a drive that is gone)
+std::filesystem::path shop;               // what it remembers if it does not
+// The launcher does not say where the Workshop is: remembered from the first project picked by hand.
+void remember(const std::filesystem::path& folder)
+{
+    shop = folder;
+    if (g_cfg.helper_beside && (known.on_its_way() || known.ask(0, [](auto job) { return g_folders.give(std::move(job)); }, [mod = g_dir] { return furrvi::look(mod); }))) return;
+    if (furrvi::files(g_dir).workshop.empty()) ini_set("furrvi_workshop", mgs::u8(shop));
+}
+void remembered()
+{
+    if (const auto files = known.take(0); files && files->workshop.empty()) ini_set("furrvi_workshop", mgs::u8(shop));
+}
 }  // namespace furrvi_import
+// For a run of the converter (GameHost::start_with). after: what the importer does with its result, on the thread of that run.
+std::function<void()> furrvi_beside(const std::vector<std::string>& args, std::function<void()> after)
+{
+    if (args.empty() || args[0] != "inspect") return after;
+    auto look = std::make_shared<furrvi_import::Look>();
+    look->job = gstudio::g_studio.job();
+    furrvi_import::look = look;
+    return [look, after = std::move(after), file = gstudio::g_studio.plan.source, mod = g_dir] {
+        if (after) after();
+        if (furrvi::keys(furrvi::whole(mod / "modmee.ini", furrvi::kMaxBytes)).on) look->is = mgs::studio::open(file);
+        look->over.store(true, std::memory_order_release);
+    };
+}
 
 // The other way: a saved garment or an imported character as a .glb file (garment_studio/gs_export.hpp). The helper writes it.
 namespace furrvi_export {
@@ -48,7 +83,7 @@ std::string studioImport(const mgs::studio::Project* p)
     if (!gstudio::g_host.lead()) return "Open this on the regular Jason or Lucia in free roam.";
     const bool character = p && (p->what == mgs::studio::What::Body || p->what == mgs::studio::What::Character);
     const std::string credit = !p ? "FurrVI Studio or VicePeds file" : (p->what == mgs::studio::What::Character ? "VicePeds character: " : "FurrVI Studio project: ") + p->name;
-    const auto workshop = furrvi::files(g_dir).workshop;
+    const auto workshop = furrvi_seen().workshop;
     close();
     jump(0);
     gstudio::g_open = true;
@@ -68,6 +103,7 @@ std::vector<std::string> studioPlaces()
     for (const auto& p : furrvi_export::places()) out.push_back(p.first);
     return out;
 }
+bool studioLooking() { return !gstudio::g_host.places_known(); }
 std::string studioExport(const std::string& name, const std::string& what, const std::string& id, const std::string& place)
 {
     auto& j = furrvi_export::job;
@@ -122,20 +158,23 @@ void furrvi_finished()
     namespace ui = mgs::ui;
     auto& s = gstudio::g_studio;
     auto& o = furrvi_import::open;
+    furrvi_import::remembered();
     if (s.run != ui::Run::None || s.job().empty() || (s.page != ui::Page::Meshes && s.page != ui::Page::Avatar && s.page != ui::Page::Adjust)) return;
     if (o.job != s.job()) {
         o = {};
         o.job = s.job();
-        if (furrvi::files(g_dir).on && s.page != ui::Page::Adjust && !s.inspected.parts.empty()) o.is = mgs::studio::open(s.plan.source);
+        if (s.page != ui::Page::Adjust && !s.inspected.parts.empty()) {
+            if (const auto look = std::exchange(furrvi_import::look, nullptr); look && look->job == o.job && look->over.load(std::memory_order_acquire)) o.is = std::move(look->is);
+            else if (furrvi::files(g_dir).on) o.is = mgs::studio::open(s.plan.source);  // (helper_beside=0)
+        }
         if (!o.is.ok()) o.is = {};
         o.finished = furrvi_import::keeps_shape(s.plan, nullptr);  // (a saved garment opened again)
         const bool character = o.is.what == What::Body || o.is.what == What::Character;
         if (o.is.ok()) {
             s.plan.label = mgs::label_text(o.is.name, 40);
             logf("studio project: this file is the %s \"%s\"", mgs::studio::what_label(o.is.what), o.is.name.c_str());
-            // The launcher does not say where the Workshop is: remembered from the first project picked by hand.
             const auto shop = o.is.what == What::Character ? std::filesystem::path() : o.is.folder.parent_path();
-            if (!shop.empty() && furrvi::files(g_dir).workshop.empty() && furrvi::own_drive(mgs::u8(shop))) ini_set("furrvi_workshop", mgs::u8(shop));
+            if (!shop.empty() && furrvi::own_drive(mgs::u8(shop))) furrvi_import::remember(shop);
         }
         if (character) {
             if (o.is.what == What::Character) s.plan.source = s.job() / "model.glb";  // the helper took it out of the .character file
