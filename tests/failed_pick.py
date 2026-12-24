@@ -5,6 +5,7 @@ look, the wait for the person with the mix of two people, and the way back (plug
 are stand-ins. Up to 0.41.2 each of these cases ended on Lucia's own look with the look switched off.
 """
 from pathlib import Path
+from _group import stand_in
 import subprocess, tempfile
 
 root=Path(__file__).resolve().parents[1]
@@ -47,7 +48,7 @@ struct IdOut{uint32_t v[4]{};};
 namespace vise{struct NativeHandle{uint64_t lo=0,hi=0;};}
 
 // ---- the settings: written now, read by the next tick as in the mod ----
-struct Config{bool enabled=true,capture_shape=false;uint64_t src_model=DEFAULT_SOURCE_MODEL,head_model=0;uint32_t src_kit=0,source_kit=0;};
+struct Config{bool enabled=true,capture_shape=false,group_people=true;uint64_t src_model=DEFAULT_SOURCE_MODEL,head_model=0;uint32_t src_kit=0,source_kit=0;};
 Config g_cfg,on_disk;
 int writes=0;
 void ini_set(const char* k,const std::string& v){
@@ -106,7 +107,7 @@ uintptr_t g_base=0x140000000ull;
 struct SpawnTask{};
 std::set<uint32_t> g_nostick;std::map<uint32_t,int> g_stuck;
 void src_head_from(const Row&){}
-'''+part(plugin,'enum class Stage {','// shape capture')+\
+'''+stand_in("GroupReads","group_read_of","group_kit_of","group_back","group_list")+part(plugin,'enum class Stage {','// shape capture')+\
 part(plugin,'uint64_t g_src_active = 0;','void live_begin(bool jason, bool editor);')+\
 fn(plugin,'void become_back(const char* why)')+fn(plugin,'void become_fail(const char* why)')+fn(plugin,'void source_reset()\n')+r'''
 bool look_load(){                                     // the look file of an earlier start: some people have one
@@ -126,7 +127,7 @@ void cc_body_tags(int& sex,int& skin){sex=1;skin=0;}
 void cc_head_pick_end(){} void cc_touch(){}
 bool cc_other(){return false;}
 int cc_look_now(){return g_cfg.enabled && g_cfg.src_model==ANDY ? 0 : g_cfg.enabled && g_cfg.src_model==VICKI ? 1 : -1;}
-namespace body_preset{struct{uint64_t body=0;}saved;void select(std::initializer_list<int>){saved.body=0;}}
+namespace body_preset{struct{uint64_t body=0;}saved;void select(std::initializer_list<int>){saved.body=0;}void drop(){select({});}}
 '''+fn(editor,'void cc_pick_head(int k)\n')+r'''
 int resets=0;
 void tick()

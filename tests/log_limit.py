@@ -60,7 +60,8 @@ std::filesystem::path g_dir;
 FILE* g_log = nullptr;
 double g_now = 0;
 modmee::FileLane& g_disk = *new modmee::FileLane;
-""" + ("modmee::LogLimit& g_log_limit = *new modmee::LogLimit;\n" if has else "") + part("void logf(const char* fmt, ...)", "\n}\n") + \
+""" + ("modmee::LogLimit& g_log_limit = *new modmee::LogLimit;\n" if has else "") + "struct { double log_ms = 0; uint32_t log_lines = 0; } g_tkl; thread_local bool t_in_tick = false; int64_t tk_qpc() { return 0; } double tk_ms(int64_t) { return 0; }\n" + \
+    part("void logf(const char* fmt, ...)", "\n}\n") + \
     (part("void log_keep()", "\n}\n") if has else "") + r"""
 void on_tick(void*, double) {}
 """ + tick.replace('extern "C" __declspec(dllexport) ', "") + r"""

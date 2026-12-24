@@ -12,11 +12,11 @@ import package_universal as u
 
 from _pe_fixture import image
 
-version = "0.42.5"
+version = "0.42.6"
 for path in ("installer/START.txt", "installer/Window.cs", "installer/Pictures.cs", "source/src/plugin.cpp",
              "EDITOR-GUIDE.md", "README.md", "REBUILD.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md"):
     assert version in (root/path).read_text(encoding="utf-8"), path
-assert 'AssemblyVersion("0.42.5.0")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
+assert 'AssemblyVersion("0.42.6.0")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
 for path in ("EDITOR-GUIDE.md", "README.md", "installer/START.txt", "source/src/creator.inc"):
     assert b"worldsmith by worldsmithh" in (root/path).read_bytes(), path
 
@@ -123,8 +123,8 @@ with tempfile.TemporaryDirectory() as tmp:
     print("PASS export, module substitution, dependency, section truncation, architecture and short header rejection")
 
     # The two programs: only a console program without exports passes. The converter may not even be linked with
-    # network, sign-in or window libraries; the online program not with sockets or graphics. That one is not packed, so its
-    # rules are asked directly.
+    # network, sign-in or window libraries; the sign-in window not with a connection of its own, sockets or graphics. That one is
+    # not packed, so its rules are asked directly.
     def look(name):
         if name in u.lmb.BINARIES:
             return u.payload(build)["editor/plugins/modmee_core/"+name]
@@ -133,7 +133,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     (build/"modmee_core.dll").write_bytes(image("modmee_core.dll"))
     for name, libraries in (("modmee_garment.exe", (b"winhttp.dll", b"ws2_32.dll", b"advapi32.dll", b"user32.dll", b"bcrypt.dll", b"gdi32.dll")),
-                            ("modmee_online.exe", (b"ws2_32.dll", b"bcrypt.dll", b"gdi32.dll"))):
+                            ("modmee_online.exe", (b"winhttp.dll", b"wininet.dll", b"ws2_32.dll", b"bcrypt.dll", b"gdi32.dll"))):
         program = image(name)
         for broken in (image("modmee_core.dll"), image(name, exports={"core_init"}), bytearray(program[:156]) + b"\2\0" + program[158:],
                        *(program.replace(b"kernel32.dll", library.ljust(12, b"\0")) for library in libraries)):

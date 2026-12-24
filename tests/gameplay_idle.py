@@ -22,7 +22,7 @@ for lap in ("script program","body layers","menu controls","ViceNet"):
     assert f'tk_lap("{lap}")' in plugin
 assert 'tk_lap("start + ViceNet")' not in plugin
 assert 'cc_gone_tick();' in creator
-assert 'if (g_cc.open) {\n        cc_cam_tick();' in creator
+assert 'if (g_cc.open) {\n        cc_cam_tick(' in creator
 
 common = r"""
 #include <algorithm>

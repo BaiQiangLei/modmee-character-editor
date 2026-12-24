@@ -17,7 +17,7 @@ uint64_t cc_rows_sign()
     s << (cc_is_wd(g_cc.page) ? g_wd_sel[cc_wd_index(g_cc.page)] : -1) << g_wd_gen << g_wear_cross;
     s << (g_sup.active() ? g_sup.page : 0) << g_sup.piece;  // (a row only rested on is no reason: nothing shows that before it is tried on)
     s << g_subj.on << g_subj.cross << g_sul.on << g_sul.step << g_ccam.view << variants::ui.page << g_tb_gen;
-    s << g_ui3_more << g_ui3_slot_more << g_ui3_outfit_more;
+    s << g_ui3_more << g_ui3_slot_more << g_ui3_outfit_more << group_pick::sign();
     return s.value;
 }
 // a key the editor reads, or a button of the pad, is down now (cc_tick and finder.inc read these)

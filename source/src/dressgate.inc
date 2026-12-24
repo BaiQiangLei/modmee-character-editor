@@ -215,7 +215,11 @@ bool gt_read_raw(const uint8_t* look, Item* out, uint32_t* n)
             if (e > 0x10000 && rd(e + OUTFIT_ITEM_COUNT, cnt) && rd(e + OUTFIT_ITEMS, pairs) && cnt <= GT_MAX && (cnt == 0 || pairs > 0x10000)) {
                 ok = cnt == 0 || safe_read(pairs, out, cnt * sizeof(Item));
                 if (ok)
+#ifdef MODMEE_LOCAL_GARMENTS
+                    *n = own_eyes::hide(out, cnt);  // (own_eyes.inc) an eye piece of ours reads as his own one
+#else
                     *n = cnt;
+#endif
             }
             clear(s);
             release(s);
@@ -792,6 +796,22 @@ bool gt_steps_aside(uint32_t who, int k, const std::vector<Item>& game, const We
 }
 bool shower_active(uint32_t who);
 namespace garment { bool jewellery(int k); }
+// A choice made right before the change of character (0.42.6, change_keeps_pick). F5 closes and asks for the set; it is on
+// about a quarter of a second later. When the other one is played before that, the request is dropped, because it is not
+// for them, and GameLayers begins anew: the choice stood in the file and never went on. Now it is kept for the character
+// it was made for, until it is on them or the game gives them other clothes. owe_pick and owed_pick_tick, below.
+struct OwedPick {
+    uint32_t load = 0;
+    double at = 0, next = 0;       // when F5 closed; the next look at the body
+    bool clothing = false;         // or hair, make-up, marks (GameLayers::style)
+    bool left = false;             // somebody else has been played since
+    std::vector<Item> wore;        // what the body had on when F5 closed
+    std::vector<Item> items;       // Lucia: the copy's own list (WdExact), and whether it was made from that outfit
+    bool partial = false;
+    std::vector<uint64_t> from;    // the set and the look the list belongs to
+};
+std::map<uint32_t, OwedPick> g_owed_picks;
+void owed_pick_done(uint32_t who) { g_owed_picks.erase(who); }  // it is on the body, or no longer wanted
 // A catalog revision is not an outfit choice. On entry to a character,
 // preserve what that body wears until the player commits an outfit change.
 struct GameLayers {
@@ -808,6 +828,10 @@ struct GameLayers {
         return w && p && who==w && actor==p && load==gen;
     }
     void observe(uint32_t w, uintptr_t p, uint32_t gen, bool dress=false) {
+        if (dress) {  // the game's newer outfit wins. After a change of character their clothes themselves say whether it is one
+            const auto owed = g_owed_picks.find(w);
+            if (owed != g_owed_picks.end() && !owed->second.left) g_owed_picks.erase(owed);
+        }
         if (dress || !same(w,p,gen)) *this={w,gen,p,false};
     }
     void commit(uint32_t w, uintptr_t p, uint32_t gen, bool clothing = true) {
@@ -864,8 +888,9 @@ bool game_style_due(uint32_t who)
 }
 void finish_outfit(uint32_t who)
 {
-    if (!g_subj.on && !g_cc.open && !g_bs_on && !g_pe.on && who == g_who_played &&
-        wd_main_sex(who) == (who == PERSCHAR_JASON ? 2 : 1))
+    if (g_subj.on || g_cc.open || g_bs_on || g_pe.on || who != g_who_played) return;
+    owed_pick_done(who);
+    if (wd_main_sex(who) == (who == PERSCHAR_JASON ? 2 : 1))
         g_game_layers.accepted(who,real_player_ptr(),g_load_over_gen);
 }
 // Removing a look is not a new clothing selection. Start a new editor
@@ -873,6 +898,7 @@ void finish_outfit(uint32_t who)
 void reset_layers(uint32_t who)
 {
     if (who != PERSCHAR_LUCIA && who != PERSCHAR_JASON) return;
+    owed_pick_done(who);
     if (g_cc_who == who) {
         g_game_open_who = who;
         g_game_open_clothes = wardrobe_clothes();
@@ -891,6 +917,76 @@ void reset_layers(uint32_t who)
     g_gt_cur = g_gt_pend = -1;
     g_wd_exact = WdExact{};
     g_wd_keep.drop();
+}
+// The set and the look of the character worked on, to tell whether the copy's list still belongs to them.
+std::vector<uint64_t> owed_pick_from()
+{
+    std::vector<uint64_t> v{g_cfg.enabled ? g_cfg.src_model + 1 : 0, g_cfg.source_kit, g_cfg.source_clothes, g_cfg.head_model,
+                            g_full_model, wd_hair_fitted(), g_wear.face.model};
+    for (const auto& [kind, row] : g_wear.kinds) {
+        v.push_back(uint64_t(kind));
+        for (const auto& i : row) v.push_back(uint64_t(i.h) << 32 | i.v);
+    }
+    for (const auto& i : g_wear.tattoo_off) v.push_back(uint64_t(i.h) << 32 | i.v);
+    return v;
+}
+// F5 has just given the set out (commit_outfit, and for Lucia the copy's list): it is due on the body of `who`.
+void owe_pick(uint32_t who)
+{
+    if (!g_cfg.change_keeps_pick) {
+        g_owed_picks.clear();
+        return;
+    }
+    const auto actor = real_player_ptr();
+    if (!g_game_layers.same(who, actor, g_load_over_gen) || !(g_game_layers.edited || g_game_layers.style) || gt_who_of(actor) != who)
+        return;  // this visit gave nothing out: what was due before stays due
+    owed_pick_done(who);
+    const auto me = real_player_ped();
+    bool whole = false;
+    OwedPick o;
+    if (me.valid() && exists(me)) o.wore = capture(me, &whole);
+    if (!whole || o.wore.empty()) return;
+    o.load = g_load_over_gen, o.at = g_now, o.clothing = g_game_layers.edited, o.from = owed_pick_from();
+    if (g_wd_exact.who == who) o.items = g_wd_exact.items, o.partial = !g_wd_exact.before.empty();
+    g_owed_picks[who] = std::move(o);
+}
+// Right after GameLayers::observe: F5 is closed and `who` is played.
+void owed_pick_tick(uint32_t who)
+{
+    for (auto it = g_owed_picks.begin(); it != g_owed_picks.end();) {
+        auto& o = it->second;
+        // A loading or black screen may bring other clothes, and a request of the close lives for 30 s (wd_exact_live).
+        if (!g_cfg.change_keeps_pick || o.load != g_load_over_gen || (it->first != who && !o.left && g_now - o.at > 30.0)) {
+            it = g_owed_picks.erase(it);
+            continue;
+        }
+        o.left |= it->first != who;
+        ++it;
+    }
+    const auto it = g_owed_picks.find(who);
+    if (it == g_owed_picks.end() || !it->second.left || g_cc_who != who || g_game_cut || shower_active(who) || g_now < it->second.next)
+        return;
+    it->second.next = g_now + 0.25;
+    const auto me = real_player_ped();
+    bool whole = false;
+    const auto cur = me.valid() ? capture(me, &whole) : std::vector<Item>{};
+    if (!whole || cur.empty()) return;
+    auto& o = it->second;
+    if (!wd_same(cur, o.wore)) {  // the game's newer clothes stay
+        logf("wardrobe: what F5 left for %s before the change of character stays off - other clothes are worn now:%s", wd_who().c_str(), gt_diff(o.wore, cur).c_str());
+        g_owed_picks.erase(it);
+        return;
+    }
+    logf("wardrobe: %s is played again - what was chosen before the change of character goes on now", wd_who().c_str());
+    o.left = false, o.at = g_now;  // due until it is on them: the next change can come before that
+    g_game_layers.commit(who, real_player_ptr(), g_load_over_gen, o.clothing);
+    if (!o.items.empty() && o.from == owed_pick_from()) {
+        wd_exact_note(who, o.items);
+        if (o.partial && g_wd_exact.who == who) g_wd_exact.before = cur;
+    }
+    if (who == PERSCHAR_JASON && g_ol.who == who && g_ol.st == OlState::On)
+        g_ol_kick_real = true;  // his look goes on again with the set laid over it, as at the close
+    g_wd_keep_kick = g_now;
 }
 bool wheel_current(uint32_t who)
 {
@@ -3472,8 +3568,10 @@ void gt_tick()
         return;
     if (!g_subj.on && !g_cc.open && !g_bs_on && !g_pe.on && who_fresh() &&
         (g_who_played==PERSCHAR_LUCIA || g_who_played==PERSCHAR_JASON) &&
-        gt_who_of(real_player_ptr())==g_who_played)
+        gt_who_of(real_player_ptr())==g_who_played) {
         g_game_layers.observe(g_who_played,real_player_ptr(),g_load_over_gen);
+        owed_pick_tick(g_who_played);
+    }
     // Invalidate stale rows before a missed callback or a queued repair
     // can consume them. Removing the row keeps startup sampling eligible
     // until a complete read succeeds, even after the first tick of a load.

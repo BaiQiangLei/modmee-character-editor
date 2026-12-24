@@ -6,6 +6,7 @@ namespace mgs::models {
 // The child process returns display strings and bounded pixels, never API JSON, credentials or avatar bytes.
 inline void sendPage(const Page& page,const std::function<void(string)>& send){
     send("M page\t"+page.next+"\t"+page.sha+"\t"+(page.slotsUsed<0?".":std::to_string(page.slotsUsed)));
+    if(!page.file.url.empty())send("M file\t"+string(page.file.gltf?"1":"0")+"\t"+(page.file.size<0?".":std::to_string(page.file.size))+"\t"+page.file.url);
     for(auto& c:page.cards){
         send("M card\t"+c.id+"\t"+c.title+"\t"+c.author+"\t"+c.license+"\t"+c.source+"\t"+c.conditions+"\t"+c.block+"\t"+c.version+"\t.");
         if(!c.photo)continue;
@@ -47,6 +48,9 @@ struct Reader{
             if(t[3].size()==1&&t[3][0]>='0'&&t[3][0]<='8')page.slotsUsed=t[3][0]-'0';
             else if(t[3]!=".")bad=true;
         }
+        else if(began&&!image&&page.file.url.empty()&&t[0]=="M file"&&t.size()==4&&(t[1]=="0"||t[1]=="1")&&cdn(t[3],sketchfab,false)&&
+            (t[2]=="."||(!t[2].empty()&&t[2].size()<=9&&t[2].find_first_not_of("0123456789")==string::npos)))
+            page.file={t[3],t[1]=="1",t[2]=="."?-1:std::strtoll(t[2].c_str(),nullptr,10)};
         else if(began&&!image&&t[0]=="M card"&&t.size()==10&&l.size()<4096&&page.cards.size()<6)
             page.cards.push_back({t[1],t[2],t[3],t[4],t[5],t[6],t[7],{},t[8],{}});
         else if(began&&!image&&t[0]=="M image"&&t.size()==3&&!page.cards.empty()&&!page.cards.back().photo){

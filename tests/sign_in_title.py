@@ -43,7 +43,7 @@ int main()
     title(L"https://sketchfab.com", L"sketchfab.com" + own);
     title(L"https://SketchFab.com/login?next=/", L"sketchfab.com" + own);
     title(L"https://www.sketchfab.com/#top", L"www.sketchfab.com" + own);
-    // the services its page and Epic Games' page lead on to: by their address, there is no list of them in the program
+    // the services its page and Epic Games' page lead on to: by their address, there is no list of them in the program (0.42.6)
     title(L"https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fsketchfab.com", L"www.epicgames.com" + other);
     title(L"https://accounts.google.com/o/oauth2/v2/auth?client_id=1", L"accounts.google.com" + other);
     title(L"https://appleid.apple.com/auth/authorize", L"appleid.apple.com" + other);
@@ -59,7 +59,7 @@ int main()
     title(L"https://sketchfab-login.com/", L"sketchfab-login.com" + other);
     title(L"https://accounts-google.com/", L"accounts-google.com" + other);
     title(L"https://sketchfab.com@example.org/login", L"example.org" + other);
-    title(L"https://sketchfab.com:pass@example.org:8443/x", L"example.org:8443" + other);
+    title(L"https://sketchfab.com:pass" L"@example.org:8443/x", L"example.org:8443" + other);
     title(L"https://example.org?https://sketchfab.com/", L"example.org" + other);
     title(L"https://example.org#@sketchfab.com", L"example.org" + other);
     title(L"https://example.org\\@sketchfab.com/", L"example.org" + other);
@@ -106,7 +106,7 @@ assert "SetWindowTextW(hwnd, windowTitle(source(), o.origin).c_str())" in name a
 starting = window[window.index("add_NavigationStarting"):window.index("add_NavigationCompleted")]
 assert "navigationAllowed(u.p, o.origin)" in starting and "windowTitle" not in starting, "the title must not decide what opens"
 online = (src / "models/windows.cpp").read_text()
-assert 'net.named=get("--title")!="plain";' in online and "o.named=named;" in online, "clear_words=0 does not reach the window"
+assert 'login(job,get("--title")!="plain")' in online and "o.named=named;" in online, "clear_words=0 does not reach the window"
 # No list of other sites' names in the program: a scanner that goes by likeness takes that for a password thief (GUESS).
 assert not [w for w in ("google.com", "epicgames.com", "steamcommunity.com", "playstation.com") if f'"{w}"' in text], "the window knows other sites by name"
 print("PASS the title follows every change of the page, from the address the window reports, and refuses none")

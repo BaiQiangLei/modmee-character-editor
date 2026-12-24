@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from _group import stand_in
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "source" / "src"
@@ -93,6 +94,13 @@ check("whose parts are saved with the character (copyfrom lines) and put back by
       "cpy_write(f);  // copy modes" in creator and "cpy_read_from(line)" in creator and "g_cpy_from = s.cmf;" in creator, "not saved")
 check("F5 open and close log whose parts are on (beside the dress_v2 'match:' lines)",
       'cpy_log(g_cc.open ? "at the open" : "at the close")' in creator, "no open/close log")
+# 0.42.6: "Their body too" under Copy > Head
+NEW = "bool cpy_both()" in cm
+check("'Their body too' stands under Copy > Head, is off by default, read from modmee.ini and in the template",
+      'if (mode == CPY_HEAD)\n                cc_row(v, 7, "Their body too\\x1f" "Off|On", A_COPY_HEAD_BODY, 0, cc_flags(2, g_cfg.copy_head_body ? 1 : 0));' in people
+      and "case A_COPY_HEAD_BODY:" in creator and "cpy_both_press(chip);" in creator and "bool copy_head_body = false;" in plugin
+      and '"copy_head_body=0\\n"' in plugin and 'k == "copy_head_body") c.copy_head_body = on;' in plugin, "no such row or key")
+check("the seven pills stay as they are (an eighth would cut the words of the others)", people.count("CPY_CHIPS") == 1 and "CPY_N, mode" in people, "the pills changed")
 check("copy_any_sex applies only to Body and never to Head",
       "copy_any_sex" not in face_ui and "!body || d.sex != body" in face_ui and "g_cfg.copy_any_sex" in body
       and "wd_sex_of_model(g_cfg.head_model) == sex" in plugin and "wd_sex_of_model(m) != bsex" in creator,
@@ -120,7 +128,7 @@ void logf(const char* fmt, ...) { char b[2048]; va_list a; va_start(a, fmt); vsn
 bool logged(const char* s) { for (auto& l : g_log) if (l.find(s) != std::string::npos) return true; return false; }
 constexpr uint32_t PERSCHAR_LUCIA = 0xD058819Fu, PERSCHAR_JASON = 0x072B3FF4u;
 constexpr uint64_t CC_DOLL_JASON = 0xFBF1DAE41545B75Dull;
-struct Cfg { int copy_mode = 0; bool copy_any_sex = false, look_clothes = false, copy_height = false, body_keeps_face = true, head_copy_stays = true, own_head_back = true; int body_align = 1, skin_match = 1, skin_match_gain = 100; } g_cfg;
+struct Cfg { int copy_mode = 0; bool copy_any_sex = false, look_clothes = false, copy_height = false, copy_head_body = false, body_keeps_face = true, shape_goes_too = true, head_copy_stays = true, own_head_back = true; int body_align = 1, skin_match = 1, skin_match_gain = 100; } g_cfg;
 std::map<std::string, std::string> g_ini;
 void ini_set(const char* k, const std::string& v) { g_ini[k] = v; }
 uint32_t g_cc_who = PERSCHAR_LUCIA;
@@ -245,17 +253,23 @@ uint64_t g_full_model = 0;
 bool fc_resting() { return false; }
 bool fc_on_looks() { return false; }
 namespace body_preset {
-struct Choice { uint32_t who = 0; uint64_t look = 0, head = 0, body = 0; };
+struct Choice { uint32_t who = 0; uint64_t look = 0, head = 0, body = 0; uint32_t read = 0; };
+uint32_t stands = 0;  // who stands for the group now (#51; 0: the model's own record)
+uint32_t read_of(uint64_t m) { return m ? stands : 0; }
 Choice saved;
 constexpr uint64_t original = ~uint64_t(0);
 std::string name(uint64_t m) { const int i = fc_person_index(m); return i >= 0 ? g_people[i].second : "Lucia"; }
 void select(Choice c) { saved = c; }
+void drop() { if (saved.body) select({}); }  // (its shape with it: tests/shape_goes_too.py)
+uint64_t head_now = 0;  // the head worn: a choice is one body under one head
+bool refuse = false;    // (a case: the body cannot go on)
 std::string take(uint64_t m, const std::string& who)
 {
+    if (refuse) return who + "'s body cannot go on now.";
     if (wd_sex_of_model(m) != wd_body_sex() && !g_cfg.copy_any_sex) return who + " is of the other sex";
-    if (saved.who == g_cc_who && saved.body == m) return "Lucia has " + who + "'s body already.";  // (the real one: saved == id)
+    if (saved.who == g_cc_who && saved.body == m && saved.head == head_now && saved.read == read_of(m)) return "Lucia has " + who + "'s body already.";  // (the real one: saved == id)
     cc_mark(-31);
-    saved = {g_cc_who, 0, 0, m};
+    saved = {g_cc_who, 0, head_now, m, read_of(m)};
     g_calls.push_back("body take " + who);
     return {};
 }
@@ -277,25 +291,43 @@ std::string worn_line() { return "; worn by the F5 copy: body test"; }  // bodyb
 std::string wornNote;
 void rematch() { g_calls.push_back("rematch"); }
 }
+uint32_t group_read_of(uint64_t m) { return body_preset::read_of(m); }  // (plugin.cpp)
 // Copy face stand-ins: the donor and the preview
 struct FcDonor { std::string title; uint64_t model = 0; };
 struct { bool on = false; std::string name; uint64_t model = 0; } g_fc;
+uint64_t g_near = 0;
+bool head_unread = false;  // (a case: a head that no record is known of)
 std::string fc_person_donor(const CcRow& r, FcDonor& d)
 {
+    if (r.act == A_NEAREST && g_near) {
+        if (g_near == M(2)) return "Only adults' faces can be copied.";
+        d.title = "The nearest person", d.model = g_near;
+        return {};
+    }
     if (r.act != A_PERSON) return "nearest: not in this test";
+    if (head_unread) return "Nobody has read " + g_people[r.arg].second + "'s head yet.";
     const uint64_t m = M(r.arg);
     if (r.arg == 2) return "Only adults' faces can be copied.";
     d.title = g_people[r.arg].second, d.model = m;
     return {};
 }
+std::string fc_refusal(const FcDonor& d, bool& on)  // (the checks of fc_begin; tests/face_copy.py runs the real ones)
+{
+    on = false;
+    if (wd_sex_of_model(d.model) != wd_body_sex()) return d.title + ": other sex. Nothing changed.";
+    on = g_wear.face.model == d.model;
+    return on ? "Lucia has " + d.title + "'s face already." : std::string();
+}
 void fc_begin(FcDonor d)
 {
-    if (wd_sex_of_model(d.model) != wd_body_sex()) { g_cc_note = d.title + ": other sex. Nothing changed."; return; }
+    bool on = false;
+    if (const std::string why = fc_refusal(d, on); !why.empty()) { g_cc_note = why; return; }
     g_fc.on = true, g_fc.name = d.title, g_fc.model = d.model;
     g_cc_note = "Previewing ... the neck may show a seam.";
 }
 bool fc_pending() { return g_fc.on; }
-void fc_keep(uint64_t = 0, bool = false) { cc_mark(-99); g_wear.face = {g_fc.model, g_fc.name}; g_fc = {}; }
+void fc_cancel(const char*, bool = false) { g_fc = {}; }
+void fc_keep(uint64_t = 0, bool at_once = false) { if (at_once && !g_cfg.head_copy_stays) return; cc_mark(-99); g_wear.face = {g_fc.model, g_fc.name}; g_fc = {}; }
 std::string fc_head_bones_note(const std::string&) { return {}; }  // head_bones (face_copy_ui.inc; tests/headsteal.py runs the real one)
 void fc_restore() { cc_mark(-98); g_wear.face = {}; }
 void fc_checked_forget(uint64_t) {}
@@ -328,7 +360,6 @@ std::vector<uintptr_t> g_near_skip;
 uint64_t g_near_skip_model = 0;
 uintptr_t cc_doll_ptr() { return 0; }
 vise::NativeHandle real_player_ped() { return {1}; }
-uint64_t g_near = 0;
 bool nearest_person(vise::NativeHandle, uintptr_t& p, vise::NativeHandle& g, uint64_t& m, float& d) { if (!g_near) return false; p = 77, g = {7}, m = g_near, d = 2; return true; }
 std::vector<Item> g_near_items;
 std::vector<Item> capture(vise::NativeHandle) { return g_near_items; }
@@ -338,7 +369,7 @@ std::vector<std::string> g_walk_calls;
 void walk_copy_person(const CcRow& r, bool with_look) { g_walk_calls.push_back((with_look ? "look+walk " : "walk ") + r.text); }
 void walk_own_press() { g_walk_calls.push_back("own walk"); }
 std::string walk_take_text(uint64_t) { return "walk, run and jump like them"; }
-#include "copy_modes.inc"
+@@GROUP@@#include "copy_modes.inc"
 @@NO_OWN_HEAD@@
 int pass_n = 0, fail_n = 0;
 void expect(bool ok, const char* what) { ok ? ++pass_n : ++fail_n; printf("%s %s\n", ok ? "ok  " : "FAIL", what); }
@@ -348,7 +379,7 @@ void fresh(uint32_t who)
 {
     g_cc_who = who, g_wear = {}, g_cpy_from = {}, g_cc_undo.clear(), g_cc_over.clear(), g_calls.clear(), g_cc_note.clear(), g_look = g_head = -1;
     g_full_model = 0, body_preset::saved = {}, g_fc = {}, g_wd_seen.clear(), g_cc_hair = {}, g_cfg.copy_any_sex = false, g_near = 0;
-    g_cc_size = 0, g_cfg.copy_height = false;
+    g_cc_size = 0, g_cfg.copy_height = g_cfg.copy_head_body = false, body_preset::refuse = head_unread = false, body_preset::head_now = 0;
 }
 bool has_call(const std::string& s) { return std::find(g_calls.begin(), g_calls.end(), s) != g_calls.end(); }
 std::vector<Item> kind(int k) { return g_wear.has(k) ? g_wear.kinds.at(k) : std::vector<Item>{{0xDEAD, 0}}; }
@@ -502,6 +533,19 @@ int main()
                "Body: the same person clicked again takes the head's values of an older version off, the body and the player's own slider stay (one Undo step)");
         cpy_press_person(person(0));
         expect(g_cc_undo.size() == 1 && g_cc_note.find("already") != std::string::npos, "... and only once: after that the body is simply on already");
+        // the same after another head or look was put on meanwhile: the body goes on again, and the head's values off with the
+        // same click (up to 0.42.5 it took a second one)
+        old_file(), g_cc_undo.clear(), g_log.clear(), body_preset::head_now = 5;
+        cpy_press_person(person(0));
+        expect(g_cc_over == std::map<uint32_t, float>{{BELLY, 0.5f}, {CHEST, CC_MAX_CTL}, {mine, 0.25f}} && g_cc_undo.size() == 1 && body_preset::saved.body == M(0) &&
+               g_cc_undo.back().what == "Alicia's body" && g_cc_note.find("own head shape is back too") != std::string::npos,
+               "Body: the same person after another head: body on, the head's values of an older version off, one click and one Undo step");
+        old_file(), g_cc_undo.clear(), body_preset::head_now = 6, g_cfg.shape_goes_too = false;
+        cpy_press_person(person(0));
+        expect(g_cc_over.size() == 6 && g_cc_over.count(TOOTH) && g_cc_note.find("own head shape") == std::string::npos, "shape_goes_too=0: a second click, as in 0.42.5");
+        cpy_press_person(person(0));
+        expect(g_cc_over.size() == 3 && g_cc_note.find("own head shape is back") != std::string::npos, "... which takes them off");
+        g_cfg.shape_goes_too = true;
         // another body after it: nothing of Alicia's is left, the new one's shape is not read yet
         old_file(), g_cc_undo.clear();
         cpy_press_person(person(4));
@@ -684,6 +728,161 @@ int main()
     g_look = 4;
     cpy_press_person(person(1));
     expect(!g_wear.face.on() && g_cc_note.find("whole look") != std::string::npos, "Head on Jason wearing a whole look: says why (own look first)");
+
+    // 0.42.6 (an idea of #139): "Their body too" under Copy > Head - head and body with one press and one Undo step
+    {
+        const auto both = [&](uint32_t who) { fresh(who), g_cfg.copy_mode = CPY_HEAD, g_cfg.copy_head_body = true, g_log.clear(); };
+        const auto nothing = [] { return !g_wear.face.on() && !body_preset::saved.body && g_cc_undo.empty() && !g_fc.on && g_cc_over.empty() && !has_call("body take Alicia"); };
+        const auto on = [](int i) { return g_wear.face.model == M(i) && body_preset::saved.body == M(i); };
+        both(PERSCHAR_LUCIA);
+        g_wear.kinds[31] = {{HAIR_D, 0}}, g_wear.kinds[0] = {{SHIRT_A, 1}};
+        cpy_press_person(person(0));
+        expect(on(0), "Head with their body too: Alicia's head and her body are on after one press");
+        expect(g_cc_undo.size() == 1 && g_cc_undo.back().what == "Alicia's head and body" && g_cc_undo.back().key == -31,
+               "... one Undo step with a name, and it holds how Lucia was before the first of the two");
+        expect(g_cc_over.count(BELLY) && !g_cc_over.count(HEAD_SIZE) && !g_cc_over.count(NECK) && !g_cc_over.count(TOOTH), "... only values of the body come with it, as with Copy > Body");
+        expect(kind(31) == std::vector<Item>{{HAIR_D, 0}} && kind(0) == std::vector<Item>{{SHIRT_A, 1}} && g_wear.kinds.size() == 2, "... her hair and clothes stay");
+        expect(g_cc_size == 0 && g_cc_note.find("Alicia's head and body onto Lucia") != std::string::npos, "... no height unless that is on, and F5 says what it did");
+        cpy_press_person(person(0));
+        expect(on(0) && g_cc_undo.size() == 1 && g_cc_note.find("already") != std::string::npos, "... pressed again: nothing to do, no Undo step");
+        cpy_press_person(person(4));
+        expect(on(4) && g_cc_undo.size() == 2 && g_cc_undo.back().what == "Bea's head and body", "... another person after her: both change, one more step");
+
+        // the steps the player had stay below it, also in a full list
+        both(PERSCHAR_JASON);
+        for (int i = 0; i < 60; ++i) cc_mark(1000 + i);
+        cpy_press_person(person(1));
+        expect(on(1) && g_cc_undo.size() == 60 && g_cc_undo.back().what == "Andy's head and body" && g_cc_undo[0].key == 1001 && g_cc_undo[58].key == 1059,
+               "a full Undo list loses its oldest step only (Andy on Jason)");
+
+        // a person one of the two is refused for changes nothing at all
+        both(PERSCHAR_LUCIA);
+        g_cfg.copy_any_sex = true;  // (the body alone could go on)
+        cc_mark(5);
+        cpy_press_person(person(1));
+        expect(!g_wear.face.on() && !body_preset::saved.body && g_cc_undo.size() == 1 && g_cc_undo.back().key == 5 && g_cc_over.empty() && g_cc_note.find("other sex") != std::string::npos,
+               "a head of the other sex: no body either, though copy_any_sex would allow it");
+        both(PERSCHAR_LUCIA);
+        body_preset::refuse = true;
+        cc_mark(5);
+        cpy_press_person(person(0));
+        expect(!g_wear.face.on() && !body_preset::saved.body && g_cc_undo.size() == 1 && g_cc_undo.back().key == 5 && g_cc_note.find("cannot go on") != std::string::npos,
+               "a body that is refused: no head either, and F5 says why");
+        both(PERSCHAR_LUCIA);
+        head_unread = true;
+        cpy_press_person(person(0));
+        expect(nothing() && g_cc_note.find("Nobody has read") != std::string::npos, "a head nobody has read: no body either");
+        both(PERSCHAR_LUCIA);
+        cpy_press_person(person(2));
+        expect(nothing() && !person_known(M(2)) && g_cc_note.find("No checked record of Kid") != std::string::npos, "a child is refused (adults only): no record, nothing changes");
+        both(PERSCHAR_LUCIA);
+        cpy_press_person(person(3));
+        expect(nothing() && g_cc_note.find("No checked record") != std::string::npos, "a person with no record: said, nothing changes");
+        both(PERSCHAR_LUCIA);
+        g_look = 4;
+        cpy_press_person(person(0));
+        expect(nothing() && !has_call("cc_pick_head 0") && g_cc_note.find("whole look") != std::string::npos, "a whole look worn: nothing changes and F5 says what to do first");
+
+        // one of the two is on already: the other one follows
+        both(PERSCHAR_LUCIA);
+        g_wear.face = {M(0), "Alicia"}, body_preset::head_now = M(0);
+        cpy_press_person(person(0));
+        expect(on(0) && g_cc_undo.size() == 1 && has_call("body take Alicia"), "their head is on already: the body follows, one step");
+        both(PERSCHAR_LUCIA);
+        body_preset::saved = {PERSCHAR_LUCIA, 0, 0, M(0)};
+        cpy_press_person(person(0));
+        expect(on(0) && g_cc_undo.size() == 1 && g_cc_undo.back().what == "Alicia's head and body" && !has_call("body take Alicia"), "their body is on already: the head follows, one step");
+        // somebody else of the same group (#51), whose body is refused: F5 says that, not that both are on
+        both(PERSCHAR_LUCIA);
+        cpy_press_person(person(0));
+        body_preset::stands = 5, body_preset::refuse = true;
+        cpy_press_person(person(0));
+        expect(on(0) && g_cc_undo.size() == 1 && !body_preset::saved.read && g_cc_note.find("cannot go on") != std::string::npos,
+               ("another one of the group whose body is refused: nothing changes, and F5 says why (" + g_cc_note + ")").c_str());
+        body_preset::refuse = false;
+        cpy_press_person(person(0));
+        expect(on(0) && g_cc_undo.size() == 2 && body_preset::saved.read == 5, "... and without that refusal their body goes on");
+        body_preset::stands = 0;
+
+        // the nearest person, read now
+        both(PERSCHAR_LUCIA);
+        g_near = M(4), g_near_items = {{HEAD_A, 0}, {BODY_U, 0}, {BODY_L, 0}, {SHIRT_A, 0}};
+        cpy_press_person(nearest());
+        expect(on(4) && g_cc_undo.size() == 1, "The nearest person: head and body");
+        both(PERSCHAR_LUCIA);
+        g_near = M(2), g_near_items = {{KIDTOP, 0}, {HEAD_A, 0}, {BODY_U, 0}};
+        cpy_press_person(nearest());
+        expect(nothing(), "The nearest person: a child is refused");
+        g_near = 0;
+
+        // their height too, when that is on
+        both(PERSCHAR_LUCIA);
+        g_cfg.copy_height = true;
+        cpy_press_person(person(0));
+        expect(on(0) && std::fabs(g_cc_size - 1.03f) < 1e-6f && g_cc_undo.size() == 1, "'Their height too' on: the height comes with the body");
+
+        // head_copy_stays=0: the head is a preview until Keep, so the body keeps a step of its own
+        both(PERSCHAR_LUCIA);
+        g_cfg.head_copy_stays = false;
+        cpy_press_person(person(0));
+        expect(body_preset::saved.body == M(0) && !g_wear.face.on() && g_fc.on && g_cc_undo.size() == 1 && g_cc_undo.back().what == "Alicia's body",
+               "head_copy_stays=0: the body is on, the head waits for Keep, each with its own step");
+        g_cfg.head_copy_stays = true;
+
+        // the own row takes both off
+        both(PERSCHAR_LUCIA);
+        cpy_press_person(person(0));
+        g_calls.clear();
+        cpy_own();
+        expect(!g_wear.face.on() && !body_preset::saved.body && has_call("own shape Alicia") && g_cc_undo.size() == 2 && g_cc_undo.back().what == "Lucia's own head and body back",
+               "the own row: head and body are hers again with one press, the copied shape off, one step");
+        cpy_own();
+        expect(g_cc_undo.size() == 2 && g_cc_note.find("own head and body already") != std::string::npos, "... pressed again: nothing to do");
+        both(PERSCHAR_LUCIA);
+        g_wear.face = {M(0), "Alicia"};
+        cpy_own();
+        expect(!g_wear.face.on() && g_cc_undo.size() == 1 && !has_call("body own"), "the own row with a copied head only: the head goes off");
+        both(PERSCHAR_LUCIA);
+        body_preset::saved = {PERSCHAR_LUCIA, 0, 0, M(0)};
+        cpy_own();
+        expect(!body_preset::saved.body && g_cc_undo.size() == 1 && has_call("own shape Alicia"), "the own row with a copied body only: the body goes off");
+
+        // the words, and the switch itself
+        both(PERSCHAR_LUCIA);
+        expect(cpy_help().find("head and body") != std::string::npos && cpy_help().find("body and clothes stay") == std::string::npos, "the help line says head and body");
+        int words = 5;
+        g_cpy_take.clear();
+        expect(cpy_take_text(CPY_HEAD, 0, words).rfind("head and body", 0) == 0, "each person's line says head and body");
+        cpy_press_person(person(0));
+        expect(logged("copy modes: head and body of Alicia asked for on Lucia"), "the log says it too");
+#if @@NEW@@
+        fresh(PERSCHAR_LUCIA);
+        g_cfg.copy_mode = CPY_HEAD, g_ini.erase("copy_head_body");
+        cpy_both_press(1);
+        expect(g_cfg.copy_head_body && g_ini["copy_head_body"] == "1" && nothing(), "the switch on: remembered in modmee.ini, nothing worn changes");
+        cpy_both_press(1);
+        expect(g_cfg.copy_head_body, "... On pressed again stays on");
+        cpy_both_press(-1);
+        expect(!g_cfg.copy_head_body && g_ini["copy_head_body"] == "0" && nothing(), "... Left/Right turns it round, and Off is remembered");
+#else
+        expect(false, "there is no switch for the body under Copy > Head");
+#endif
+
+        // off (the default), and in the other modes: as before
+        fresh(PERSCHAR_LUCIA);
+        g_cfg.copy_mode = CPY_HEAD;
+        cpy_press_person(person(0));
+        expect(g_wear.face.model == M(0) && !body_preset::saved.body && g_cc_undo.size() == 1 && g_cc_undo.back().what == "Alicia's head", "off: Copy > Head brings the head only, as before");
+        g_cpy_take.clear();
+        expect(cpy_help().find("head and face") != std::string::npos && cpy_take_text(CPY_HEAD, 0, words).rfind("head and face", 0) == 0, "off: the words of before");
+        for (int m : {CPY_CLOTHES, CPY_BODY, CPY_HAIR, CPY_MAKEUP}) {
+            both(PERSCHAR_LUCIA);
+            g_cfg.copy_mode = m;
+            cpy_press_person(person(0));
+            expect(!g_wear.face.on() && (body_preset::saved.body != 0) == (m == CPY_BODY), "on: Clothes, Body, Hair and Makeup copy what they copied before");
+        }
+        fresh(PERSCHAR_LUCIA);
+    }
 
     // the nearest person: read now, adults only, saved as their record
     fresh(PERSCHAR_LUCIA);
@@ -871,11 +1070,11 @@ def build_and_run():
     ofbody = "".join(m.group(0) for m in re.finditer(r"^bool (?:of|goes_with)_body\(uint32_t id\)\n\{.*?^\}\n", body, re.M | re.S))  # (0.42.4 has none)
     names = between(creator, "struct CcName {", "bool g_cc_ctl_v2")
     height = "namespace body_preset {\n" + ofbody + height + "}\n" if height else "void cpy_height_press(int) {}  // (this source has no height switch)\n"
-    code = (CPP.replace("@@CMFROM@@", cmfrom)
+    code = (CPP.replace("@@GROUP@@", stand_in("group_nearest", "GroupPress")).replace("@@CMFROM@@", cmfrom)
                .replace("@@WDKINDS@@", '#include "core/wardrobe.hpp"\nconstexpr int WD_N = 43;\n' + kinds.group(0))
                .replace("@@PAGES@@", pages)
                .replace("@@NO_OWN_HEAD@@", "" if "void own_head_tick()" in cm else "void own_head_tick() {}")  # (0.42.4 has none)
-               .replace("@@HEIGHT@@", height).replace("@@CCNAMES@@", names))
+               .replace("@@HEIGHT@@", height).replace("@@CCNAMES@@", names).replace("@@NEW@@", str(int(NEW))))
     compiler = shutil.which("clang++") or shutil.which("g++")
     if not compiler:
         check("copy modes build and run offline", False, "no C++ compiler")

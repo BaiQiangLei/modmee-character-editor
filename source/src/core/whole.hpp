@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace modmee {
 // The wardrobe and undo snapshots already hold the committed values.
@@ -10,6 +11,8 @@ struct WholeDraft {
     bool body=false;
     bool zone[3]{};
     std::string walk;
+    std::vector<uint32_t> shape;  // the sliders that went with the copied body
+    bool size=false;              // ... and its height
 
     template<class Snapshot>
     void stage(const Snapshot& prior,bool cleared,const int* tone,const std::string& selected) {
@@ -22,6 +25,20 @@ struct WholeDraft {
         if (body && empty) restore(prior.preset);
         for (int i=0;i<3;++i) if (zone[i] && !tone[i]) tone[i]=prior.zone[i];
         if (!walk.empty() && current==walk) current=prior.walk;
+    }
+    // after stage(): which sliders the pick took off with the body
+    template<class Snapshot,class Sliders>
+    void stage_shape(const Snapshot& prior,const Sliders& over,float now) {
+        shape.clear();
+        if (body) for (const auto& [id,value]:prior.over) if (!over.count(id)) shape.push_back(id);
+        size=body && prior.size!=0 && now==0;
+    }
+    // before cancel(): they come back with the body, but never over what was moved since
+    template<class Snapshot,class Sliders>
+    void cancel_shape(const Snapshot& prior,bool empty,Sliders& over,float& now) const {
+        if (!body || !empty) return;
+        for (uint32_t id:shape) if (!over.count(id)) over[id]=prior.over.at(id);
+        if (size && now==0) now=prior.size;
     }
 };
 

@@ -172,8 +172,9 @@ namespace Modmee.Setup
         }
     }
 
-    // F5 starts programs of its own: the converter, and in 0.42.4 a second one that searches and downloads in F5 > Models.
-    // 0.42.5 does not have the second one (Payload.Has), and setup takes the one of 0.42.4 out of the game.
+    // F5 starts programs of its own: the converter, and up to 0.42.4 a second one that searched and downloaded in F5 > Models.
+    // 0.42.5 came without it, and since 0.42.6 the editor does that itself. What is left of it, the sign-in window of Sketchfab,
+    // is not in the package either (Payload.Has), and setup takes the one of 0.42.4 out of the game.
     // Several virus scanners call the converter of the versions up to 0.42.3 a virus, and one player's scanner named both programs
     // of 0.42.4 (#116, #131, #132). The game and the rest of Modmee run without them, and F5 says it when one is not there. So a
     // scanner that takes one away or blocks it, in the package, in the game or in a backup, stops nothing else: setup goes on and
@@ -182,18 +183,18 @@ namespace Modmee.Setup
     // found that program there again, freshly written.
     public sealed class Helper
     {
-        internal readonly string Key, Name, Title, Cannot;
+        internal readonly string Key, Name, Title, Cannot, Before; // Cannot: what this version cannot do without it. Before: the same for the versions up to 0.42.5
         // SHA-256 and size of the old ones in the public packages. The one of the version before this one is always the last
         // entry of both lists (tests/installer_backup.py looks at it), also when no scanner minds it: nobody needs its copy.
         internal readonly Dictionary<string, long> Known;
 
-        Helper(string name, string title, string cannot, Dictionary<string, long> known)
+        Helper(string name, string title, string cannot, string before, Dictionary<string, long> known)
         {
             Key = "editor/plugins/modmee_core/" + name;
-            Name = name; Title = "the old " + title + " (" + name + ")"; Cannot = cannot; Known = known;
+            Name = name; Title = "the old " + title + " (" + name + ")"; Cannot = cannot; Before = before; Known = known;
         }
 
-        internal static readonly Helper Converter = new Helper("modmee_garment.exe", "converter", "import clothes or models", new Dictionary<string, long>
+        internal static readonly Helper Converter = new Helper("modmee_garment.exe", "converter", "import clothes or models", "import clothes or models", new Dictionary<string, long>
         {
             { "7ff2e56c51e595d51d55cff20d84d3b6457c86d21d97e8bb7a73e6e3718d5fa1", 975360 }, // 0.40.0
             { "f2edb9c433fb661e8decf3768a7da2a45e65089d103686a87ea31b2091a1b362", 975360 }, // 0.40.1
@@ -205,8 +206,9 @@ namespace Modmee.Setup
             { "2b9eafc7c0f9801cc8ae998a3e3b99a40bf69326a81a7b565419e4cb12e7a462", 2098176 }, // 0.42.2
             { "4cde9f299e006a53ee65001a5036e0f935dedf30738ef8da4d89897b0dd9a80a", 2098176 }, // 0.42.3
             { "b01b6222c44e5007588dee3fa49cda793cf76d90faf6f7f188e1bbbf51a49d51", 1867264 }, // 0.42.4
+            { "c728e12a182b18a603cf3910d134c10e75b12fa70203e1228c8148244fc886b9", 1868800 }, // 0.42.5
         });
-        internal static readonly Helper Online = new Helper("modmee_online.exe", "download program", "search, sign in or download in F5 > Models", new Dictionary<string, long>
+        internal static readonly Helper Online = new Helper("modmee_online.exe", "download program", "open the sign-in window of F5 > Models", "search, sign in or download in F5 > Models", new Dictionary<string, long>
         {
             { "31ec2184ac9e0bb65249ce79ede053bde2a9b1dce2561071d05483d79d54e7eb", 775680 }, // 0.42.4
         });
@@ -223,8 +225,9 @@ namespace Modmee.Setup
         internal static Action<string> Ask = delegate { };
 
         // false: the file is gone, or Windows does not let setup have it. 225 and 226 name a virus. 5 is a plain refusal, and some
-        // scanners answer with that. 1175 comes only from File.Replace: Windows could not take the old file away, and both files
-        // are still where they were. Everything else is thrown, a file in use (32, 33) too.
+        // scanners answer with that. 1175, 1176 and 1177 come only from File.Replace (Swap). 1175: Windows could not take the old
+        // file away, and both files are still where they were. 1176 and 1177: it took the old one away and could not put the new
+        // one in its place. Everything else is thrown, a file in use (32, 33) too.
         internal static bool Try(string path, Action step)
         {
             try { Ask(path); step(); return true; }
@@ -233,9 +236,33 @@ namespace Modmee.Setup
             catch (IOException e)
             {
                 int code = e.HResult & 0xFFFF;
-                if (code != 225 && code != 226 && code != 5 && code != 1175) throw;
+                if (code != 225 && code != 226 && code != 5 && (code < 1175 || code > 1177)) throw;
                 return false;
             }
+        }
+
+        // Puts one of the two in the place of another in one step. false: see Try. After 1177 the replaced file is still in the
+        // folder, under a name that Windows made up. It goes, as it does when all goes well: only a file that was not there before
+        // and has the content of the replaced one (state). When that does not work, nothing else has to wait for it.
+        internal static bool Swap(string fresh, string dest, string state)
+        {
+            var before = Beside(dest);
+            if (Try(dest, () => File.Replace(fresh, dest, null))) return true;
+            if (before != null)
+                foreach (string path in (Beside(dest) ?? before).Except(before, StringComparer.OrdinalIgnoreCase))
+                {
+                    try { Ask(path); if (Files.State(path) == state) File.Delete(path); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            return false;
+        }
+
+        static string[] Beside(string path)
+        {
+            try { return Directory.GetFiles(Path.GetDirectoryName(path)); }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
 
         // Like Files.State, and Unread for a file that is there and blocked
@@ -254,6 +281,7 @@ namespace Modmee.Setup
         internal static string Names(IEnumerable<Helper> list) { return String.Join(" and ", list.Select(h => h.Name)); }
         internal static string Titles(IEnumerable<Helper> list) { return String.Join(" and ", list.Select(h => h.Title)); }
         internal static string Cannots(IEnumerable<Helper> list) { return String.Join(", and cannot ", list.Select(h => h.Cannot)); }
+        internal static string Befores(IEnumerable<Helper> list) { return String.Join(", and cannot ", list.Select(h => h.Before)); }
     }
 
     // What is wrong with the files of the package, in plain words (#116, #132). Up to 0.42.4 every case read

@@ -51,7 +51,7 @@ add_library(modmee MODULE src/loader.cpp)
 set_target_properties(modmee PROPERTIES PREFIX "" SUFFIX ".asi")
 
 # The mod itself: the editor (LOOK_ONLY leaves out parts that are not in this package).
-add_library(modmee_core MODULE src/gtafits_net.cpp src/plugin.cpp src/thumbcap.cpp)
+add_library(modmee_core MODULE src/gtafits_net.cpp src/models/net_windows.cpp src/plugin.cpp src/thumbcap.cpp)
 set_target_properties(modmee_core PROPERTIES PREFIX "" SUFFIX ".dll")
 target_compile_definitions(modmee_core PRIVATE LOOK_ONLY MODMEE_ANATOMY)
 option(MODMEE_SLIDER_DIAGNOSTICS "Enable the developer body slider measurement tool" OFF)
@@ -81,8 +81,9 @@ modmee_identity(character character.bin "Modmee: module of one imported characte
 # it reads the picked file and writes the garment. Installed beside the core as plugins/modmee_core/modmee_garment.exe;
 # F5 starts it without a window. tests/program_parts.py keeps the network out of it.
 add_executable(modmee_garment src/garment_studio/helper_main.cpp)
-# F5 -> Models: search, sign-in and downloads at Sketchfab and VRoid Hub, plugins/modmee_core/modmee_online.exe.
-# Its Sketchfab sign-in window uses Microsoft Edge WebView2 (third_party/webview2, BSD-3-Clause loader, linked statically).
+# F5 -> Models: Modmee's Sketchfab sign-in window and nothing else, plugins/modmee_core/modmee_online.exe. Searching and
+# downloading is the editor's (src/models/net_windows.cpp), so this program links no HTTP library of its own.
+# The window uses Microsoft Edge WebView2 (third_party/webview2, BSD-3-Clause loader, linked statically).
 set(WEBVIEW2_SDK "${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2" CACHE PATH "Microsoft.Web.WebView2 native SDK (include, x64)")
 add_executable(modmee_online src/models/online_main.cpp src/models/windows.cpp src/models/websession.cpp)
 target_include_directories(modmee_online PRIVATE ${WEBVIEW2_SDK}/include)
@@ -95,15 +96,20 @@ foreach(t modmee_garment modmee_online)
   set_property(TARGET ${t} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endforeach()
 modmee_identity(modmee_garment modmee_garment.exe "Modmee: clothes and character converter")
-modmee_identity(modmee_online modmee_online.exe "Modmee: Sketchfab and VRoid Hub search, sign-in and download")
+modmee_identity(modmee_online modmee_online.exe "Modmee: the Sketchfab sign-in window")
 
 option(MODMEE_PANEL_TEST "Build the standalone offscreen panel smoke test" OFF)
 if(MODMEE_PANEL_TEST)
-  add_executable(model_browser_test ../tests/model_browser.cpp src/models/websession.cpp)
-  target_include_directories(model_browser_test PRIVATE src ${WEBVIEW2_SDK}/include)
-  target_link_libraries(model_browser_test PRIVATE ${WEBVIEW2_SDK}/x64/WebView2LoaderStatic.lib)
+  add_executable(model_browser_test ../tests/model_browser.cpp)
+  target_include_directories(model_browser_test PRIVATE src)
   target_compile_options(model_browser_test PRIVATE /W3 /EHsc /utf-8 /bigobj)
   target_compile_definitions(model_browser_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+  # F5 -> Models against the real Sketchfab, without an account: the editor's own requests (src/models/net_windows.cpp).
+  add_executable(model_search_test ../tests/model_search_windows.cpp src/models/net_windows.cpp)
+  target_include_directories(model_search_test PRIVATE src)
+  target_compile_options(model_search_test PRIVATE /W3 /EHa /utf-8 /bigobj)
+  target_compile_definitions(model_search_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+  set_property(TARGET model_search_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
   # Modmee's Sketchfab window against a local test site: hidden window, its own temporary profile.
   add_executable(web_session_test ../tests/web_session.cpp src/models/websession.cpp)
   target_include_directories(web_session_test PRIVATE src ${WEBVIEW2_SDK}/include)
@@ -119,7 +125,7 @@ if(MODMEE_PANEL_TEST)
   set_property(TARGET model_delivery_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
   add_executable(gtafits_test ../tests/gtafits_net.cpp src/gtafits_net.cpp)
   target_include_directories(gtafits_test PRIVATE src)
-  add_executable(panel_test src/gtafits_net.cpp ../tests/panel_windows.cpp src/thumbcap.cpp)
+  add_executable(panel_test src/gtafits_net.cpp src/models/net_windows.cpp ../tests/panel_windows.cpp src/thumbcap.cpp)
   target_include_directories(panel_test PRIVATE ${VISE_SDK} src)
   target_compile_options(panel_test PRIVATE /W3 /EHa /utf-8 /bigobj)
   target_compile_definitions(panel_test PRIVATE GTAFITS_OFFLINE _CRT_SECURE_NO_WARNINGS LOOK_ONLY MODMEE_ANATOMY)

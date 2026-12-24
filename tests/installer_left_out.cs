@@ -18,7 +18,7 @@ class InstallerLeftOut
         Garment = "editor/plugins/modmee_core/modmee_garment.exe", Online = "editor/plugins/modmee_core/modmee_online.exe";
     const string Place = "plugins/modmee_core/modmee_online.exe", Old = "the download program of 0.42.4", Own = "a download program that somebody built",
         Converter = "the converter of this version", None = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
-    static readonly string[] Back = { "The search and downloads of F5 > Models come back inside the editor with the next version." };
+    static readonly string[] Back = { "F5 > Models works without it. Downloads there need your own Sketchfab API token." };
     // It is this version that does not have the program. Nothing may read as if a scanner had taken it, or as if something were broken.
     static readonly string[] Never = { "scanner", "virus", "taken away", "missing", "blocked", "turn off", "switch off", "disable", "exclusion", "trojan" };
     const BindingFlags Hidden = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;

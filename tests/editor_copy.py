@@ -155,7 +155,7 @@ void ch_left(const CcDoll&, bool, bool) { ++holds_ended; }
 namespace copy_warm { void drop(const char*) {} void leaves(const CcDoll&, bool, bool) {} }  // the clothes held for the next copy: copy_warm.py
 ''' + cut(creator, "struct CcOrphan {", "std::vector<CcOrphan> g_cc_orphans;", True) + "\n" + body("void cc_orphan_add(") + \
     line(creator, "double g_cc_made_sweep_at = 0;") + body("void cc_made_note(") + body("uintptr_t cc_doll_ptr()\n{") + alone + whom + \
-    body("void cc_orphan_tick()\n{") + r'''
+    "namespace group_pick { bool ours(NativeHandle) { return false; } }  // the person of a group in F5: group_pick.py\n" + body("void cc_orphan_tick()\n{") + r'''
 float g_ccam_doll_up = 0.f;
 
 // one pass of the mod inside the running script

@@ -222,7 +222,7 @@ namespace Modmee.Setup
         static string Put(Entry row,string state)
         {
             string written = null;
-            row.Went = row.Lack == null && !row.Shut(state) && Helper.Try(row.Dest, () => File.Replace(row.Fresh, row.Dest, null));
+            row.Went = row.Lack == null && !row.Shut(state) && Helper.Swap(row.Fresh, row.Dest, state);
             if (!row.Went)
             {
                 if (row.Lack == null && !Helper.Try(row.Fresh, () => {
@@ -325,7 +325,7 @@ namespace Modmee.Setup
                 said.Add(tool.Name+" is not part of this version"+(went ? ", so the old one went." : tool.Knows(here) ? ", so the old one goes." :
                     (here==Helper.Unread ? ". The one in your game is blocked, and setup " : ". Setup does not know the one in your game and ")+
                     (rows!=null ? "left" : "leaves")+" it there."));
-                if (tool==Helper.Online) said.Add("The search and downloads of F5 > Models come back inside the editor with the next version.");
+                if (tool==Helper.Online) said.Add("F5 > Models works without it. Downloads there need your own Sketchfab API token.");
             }
             return Join(said);
         }
@@ -480,24 +480,31 @@ namespace Modmee.Setup
                 if (row.Next != parts[2])
                     throw new IOException("Use the original version of the installer to undo these files.");
                 row.Old = parts[1];
+                string current = row.State(row.Dest);
                 if (row.Old != "-")
                 {
                     string saved = row.State(row.Saved);
                     row.Lost = row.Shut(saved) || row.Old == Helper.Unread;
-                    if (!row.Lost && saved != row.Old)
-                        throw new IOException("Original backup missing or changed: "+row.Saved);
+                    // Nobody needs the copy of a file that is still, or again, the old one. Without the other copies there is no way
+                    // back, and a cut-off update then says how to go on.
+                    if (!row.Lost && saved != row.Old && current != row.Old)
+                        throw new IOException("Original backup missing or changed: "+row.Saved+(Path.GetFileName(journal) == "installed.txt" ? "" :
+                            "\n\nSetup cannot go back without it. To install again instead, move this folder out of Modmee-backups:\n"+dir));
                 }
-                string current = row.State(row.Dest);
                 // Which one is a blocked helper in place? The old one, as long as the new one still waits in the backup. And when the
                 // old one could not be read, whatever is there now and is not the new one stays.
                 row.Stays = row.Tool!=null && current != "-" &&
                     (current == Helper.Unread ? File.Exists(row.Fresh) : row.Old == Helper.Unread && current != parts[2]);
-                if (current != row.Old && !row.Stays && !row.Shut(current))
+                // A file that is simply gone is no newer edit: it is put back. The launcher's settings are not ours, and Undo leaves
+                // them as they are.
+                bool settings = undo && LmbConfig.Managed(row.Key);
+                if (current != row.Old && !row.Stays && !row.Shut(current) && (current != "-" || settings))
                 {
                     if (current != parts[2])
                     {
-                        if (!undo || !LmbConfig.Managed(row.Key))
-                            throw new IOException("A newer edit is present. Kept "+row.Dest);
+                        if (!settings)
+                            throw new IOException("A newer edit is present. Kept "+row.Dest+
+                                "\n\nTo go back all the same, move that file to another folder and start again.");
                         KeptConfig=row.Dest;
                     }
                     else row.Free();
@@ -519,7 +526,7 @@ namespace Modmee.Setup
                 if (row.Tool!=null) { Back(dir, row); continue; }
                 var current = Files.State(row.Dest);
                 if (current == row.Old) continue;
-                if (current != row.Next) throw new IOException("File changed. Kept "+row.Dest);
+                if (current != row.Next && current != "-") throw new IOException("File changed. Kept "+row.Dest);
                 if (row.Old == "-")
                 {
                     // Keep files added by this installation in the backup instead of deleting them.
@@ -530,12 +537,28 @@ namespace Modmee.Setup
                     var temp = Files.At(dir,Guid.NewGuid().ToString("N")+".restore");
                     File.Copy(row.Saved,temp);
                     if (Files.Hash(temp) != row.Old) throw new IOException("Backup changed.");
-                    File.Replace(temp,row.Dest,null);
+                    // Windows replaces no read-only file. What is in place now is the file of the update, unchanged.
+                    Writable(temp);
+                    if (current == "-") Place(temp,row.Dest);
+                    else { Writable(row.Dest); File.Replace(temp,row.Dest,null); }
                 }
                 if (Files.State(row.Dest) != row.Old) throw new IOException("Restore failed. Retry recovery.");
             }
             File.Move(journal,Files.At(dir,"restored.txt"));
             Note = NotBack(rows);
+        }
+
+        static void Writable(string path)
+        {
+            var kind = File.GetAttributes(path);
+            if ((kind & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, kind & ~FileAttributes.ReadOnly);
+        }
+
+        // Puts a file where none is. Its folder can be gone too.
+        static void Place(string from, string to)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(to));
+            File.Move(from, to);
         }
 
         // The old helper comes back when there is a copy of it. The new one never stays with an older version: its F5 would start
@@ -551,12 +574,19 @@ namespace Modmee.Setup
                 Action copy = () => {
                     File.Copy(row.Saved,temp);
                     if (Files.Hash(temp) != row.Old) throw new IOException("Backup changed.");
+                    Writable(temp);
                 }, put = () => {
-                    if (current == row.Next) File.Replace(temp,row.Dest,null); else File.Move(temp,row.Dest);
+                    if (File.Exists(temp)) Place(temp,row.Dest);
                     if (Files.Hash(row.Dest) != row.Old) throw new IOException("Restore failed. Retry recovery.");
                 };
-                // a blocked file cannot be replaced in one step
+                // Read-only files: as in Restore. When Windows does not let setup change that, the next step says so.
+                if (current == row.Next)
+                    try { Writable(row.Dest); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                // A blocked file cannot be replaced in one step. When Windows stops halfway, the place is empty and the copy still there.
                 if (!Helper.Try(row.Saved, copy) || current == Helper.Unread && !Remove(row.Dest) ||
+                    current == row.Next && !Helper.Swap(temp, row.Dest, current) && File.Exists(row.Dest) ||
                     !Helper.Try(row.Dest, put)) Remove(temp);
                 current = row.State(row.Dest);
             }
@@ -581,7 +611,7 @@ namespace Modmee.Setup
                 lost.Count==0 ? null : "Setup could not bring back "+Helper.Titles(lost)+". Most often a virus scanner took "+them+" away or blocks "+them+".",
                 Some(which(r=>r.Left!="-"), "{0} in plugins\\modmee_core is blocked, most often by a virus scanner, so setup left it there.",
                     "{0} in plugins\\modmee_core are blocked, most often by a virus scanner, so setup left them there."),
-                gone.Count==0 ? null : "Without "+(gone.Count==1 ? "it" : "them")+" the older version cannot "+Helper.Cannots(gone)+
+                gone.Count==0 ? null : "Without "+(gone.Count==1 ? "it" : "them")+" the older version cannot "+Helper.Befores(gone)+
                     (gone.Count==1 ? ", and F5 says that this file is missing. To get it back, " : ". F5 says that these files are missing. To get them back, ")+
                     "install that version from its own ZIP." });
         }

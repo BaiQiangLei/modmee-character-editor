@@ -73,8 +73,8 @@ check(not hasattr(package_universal, "RUNTIME"), "the universal package has no f
 where = "https://github.com/letilav0/VISE/releases"
 for n in ("installer/START.txt", "README.md"):
     text = " ".join((ROOT / n).read_text(encoding="utf-8").replace("*", "").replace("`", "").split())
-    check("modmee_online.exe is not part of 0.42.5" in text, n + ": the program is not part of this version")
-    check("come back inside the editor with the next version" in text, n + ": where search and downloads are")
+    check("modmee_online.exe is not in the package" in text, n + ": the program is not in the package")
+    check("the editor itself searches" in text and "own Sketchfab API token" in text.replace("own API token", "own Sketchfab API token"), n + ": where search and downloads are")
     check(where in text, n + ": where the newest VISE is")
     old = re.findall(r"[^.]*(?:VISE (?:check)?box|Also update VISE|optional (?:VISE )?(?:update|upgrade)|runtime payload|runtime\\licenses)[^.]*\.", text)
     check(not old, n + ": nothing about the VISE update of the older setups" + ": " * bool(old) + " | ".join(old)[:700])

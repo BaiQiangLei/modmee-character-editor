@@ -102,6 +102,7 @@
 #include "core/fault.hpp"
 #include "core/steady.hpp"
 #include "core/eye_again.hpp"
+#include "core/own_eyes.hpp"
 #include <vector>
 #include <functional>
 #include <thread>
@@ -123,10 +124,11 @@
 #include "garment_studio/gs_export.hpp"  // (furrvi_studio.inc)
 #include "gtafits.hpp"
 #include "models/wire.hpp"
+#include "models/inside.hpp"  // F5 Models: search, pictures and the file of a model on a thread of the editor
 #include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.42.5"
+#define CORE_VERSION "0.42.6"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -273,6 +275,9 @@ struct TkLong {
     bool open = false, longest_open = false;  // F5 was open, opening or closing
     uint32_t over8 = 0, over16 = 0;
     int64_t from = 0;
+    // Writing modmee.log is in every part. Counted by itself, or a slow disk looks like a slow step (0.42.6).
+    double log_ms = 0, longest_log = 0;
+    uint32_t log_lines = 0, longest_lines = 0;
     void lap(const char* name, double ms)
     {
         if (laps < int(std::size(now)))
@@ -283,15 +288,16 @@ struct TkLong {
         if (ms > limit) {
             ++over8, over16 += ms > 16.0;
             if (ms > longest) {
-                longest = ms, longest_open = open;
+                longest = ms, longest_open = open, longest_log = log_ms, longest_lines = log_lines;
                 std::partial_sort(now, now + std::min(laps, 3), now + laps, [](const Lap& a, const Lap& b) { return a.ms > b.ms; });
                 for (int i = 0; i < 3; ++i)
                     top[i] = i < laps ? now[i] : Lap{};
             }
         }
-        laps = 0;
+        laps = 0, log_ms = 0, log_lines = 0;
     }
 } g_tkl;
+thread_local bool t_in_tick = false;  // this thread is the script's and inside a tick: only its lines are counted (logf)
 inline int64_t tk_qpc()
 {
     LARGE_INTEGER t;
@@ -338,12 +344,13 @@ void tk_begin(int64_t asked)  // the tick has the gate's lock now; asked = when 
     g_tkp.t_prev_start = asked;
     const double w = tk_ms(t - asked);
     g_tkp.wait_sum += w, g_tkp.wait_max = std::max(g_tkp.wait_max, w);
-    g_tkp.t_start = g_tkp.t_last = t, g_tkp.in = true;
+    g_tkp.t_start = g_tkp.t_last = t, g_tkp.in = t_in_tick = true;
 }
 void tk_end()
 {
     if (!g_tkp.in)
         return;
+    t_in_tick = false;
     tk_lap("rest of the tick");
     const double ms = tk_ms(tk_qpc() - g_tkp.t_start);
     g_tkp.last_ms = ms;
@@ -430,6 +437,7 @@ modmee::Asker& g_folders = *new modmee::Asker([] {
 
 void logf(const char* fmt, ...)
 {
+    const int64_t from = t_in_tick ? tk_qpc() : 0;
     char buf[4096];
     va_list ap;
     va_start(ap, fmt);
@@ -437,11 +445,14 @@ void logf(const char* fmt, ...)
     va_end(ap);
     SYSTEMTIME st;
     GetLocalTime(&st);
-    std::lock_guard hold(g_log_limit.mx);
-    if (g_log) {
-        g_log_limit.wrote(fprintf(g_log, "%02d:%02d:%02d.%03d [%8.2f] %s\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, g_now, buf));
-        fflush(g_log);
+    {
+        std::lock_guard hold(g_log_limit.mx);
+        if (g_log) {
+            g_log_limit.wrote(fprintf(g_log, "%02d:%02d:%02d.%03d [%8.2f] %s\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, g_now, buf));
+            fflush(g_log);
+        }
     }
+    if (from) g_tkl.log_ms += tk_ms(tk_qpc() - from), ++g_tkl.log_lines;
 }
 
 // modmee.log stays under log_limit MB (core/log_limit.hpp). Asked once per tick; the work itself is done beside the game.
@@ -477,8 +488,10 @@ void tk_long_say()  // once a tick; writes at most every 5 s, and nothing while 
                 parts += b;
             }
         logf("long ticks: %u over 8 ms, %u over 16 ms; the longest %.1f ms with F5 %s: %s", L.over8, L.over16, L.longest, L.longest_open ? "open" : "closed", parts.c_str());
+        if (L.longest_log >= 1)
+            logf("longest tick: %.1f ms of it went into writing this log (%u lines)", L.longest_log, L.longest_lines);
     }
-    L.over8 = L.over16 = 0, L.longest = 0, L.from = t;
+    L.over8 = L.over16 = 0, L.longest = L.longest_log = 0, L.from = t;
 }
 
 // Reading memory that is gone costs far more than the read: the runners write a report of every access violation, the ones
@@ -1140,6 +1153,9 @@ std::vector<Item> coll_items(uint32_t c,bool* complete=nullptr)
         }
     }
     leave(lock);
+#ifdef MODMEE_LOCAL_GARMENTS
+    out.resize(own_eyes::hide(out.data(),uint32_t(out.size())));  // (own_eyes.inc) an eye piece of ours reads as his own one
+#endif
     return out;
 }
 bool internal_request(uint32_t c)
@@ -2041,6 +2057,9 @@ struct Config {
     // The People page's "Their height too" under Copy > Body (from pull request #59): 1 a copied body brings that person's
     // height as well, for a body of the same sex too. 0 (default): as before, their shape only.
     bool copy_height = false;
+    // "Their body too" under Copy > Head (0.42.6, an idea of pull request #139): 1 one press copies a person's head and body.
+    // 0 (default): the head only, as before.
+    bool copy_head_body = false;
     // bodysteal GUESS: skin match when a body or head is copied - 1 (default) the body's zones to the head's tone, 2 the
     // head to the body's, 0 off (the Copy page's Skin row sets it)
     int skin_match = 1;
@@ -2185,8 +2204,9 @@ struct Config {
     // meanwhile is not tried. 0 = as 0.42.3 (one try per change; it stays off until F5 is opened and closed)
     bool eye_again = true;
     // GUESS (0.42.5, #135, iris_drawn.inc): the game notes with which material it draws somebody's eyes. eye_follow=1: when that
-    // is the model's own one and not the actor's copy, the colour goes there too, and comes off there with it. Never seen in the
-    // game, so it is off (0 = as 0.42.4, only the actor's copy). eye_facts=1 writes down for each colour what the eyes are drawn with.
+    // is the model's own one and not the actor's copy, the colour goes there too, and comes off there with it. In the game test
+    // of 24 December 2026 it had nothing to do and Jason's eyes stayed grey-blue, so it is off (0 = as 0.42.4, only the actor's
+    // copy). eye_facts=1 writes down for each colour what the eyes are drawn with.
     bool eye_follow = false, eye_facts = false;
     // GUESS (#104, iris_live.inc lookup_ok): other code in front of the game's locked texture lookup no longer refuses the
     // eye colours; that code is not called, the game's own find is asked under its lock. 0 = as 0.41.2 (no eye colours)
@@ -2249,6 +2269,23 @@ struct Config {
     bool settings_beside = true;
     bool panel_software = false;  // GUESS: off until the game has shown that it helps
     bool copy_warm = false;  // GUESS: as above
+    // 0.42.6, repairs of old faults: one key per repair, 0 = as 0.42.5. What each does: MEND_0426_KEYS below
+    bool close_clicks = true;
+    bool lucia_apart = true;
+    bool shape_goes_too = true;
+    bool vise_note = true;
+    bool undo_keeps_look = true;
+    // (0.42.6) a saved look and Copy clothes in the cut for the body that wears them (wear.inc wd_own_cuts, creator.inc lc_put)
+    bool saved_cut = true;
+    bool notes_beside = true;  // 0.42.6: orig.inc's file and the note of garment_picture.inc go to the file lane
+    bool group_people = false;  // off since the game test of 24 December 2026: the game made none of the other people of a group
+    // (own_eyes.inc) the copy of an eye piece that names the coloured picture: with 2 the colour showed in the game test of
+    // 24 December 2026. 0 = as 0.42.5
+    bool eye_jason = false;
+    int eye_jason_way = 0;  // 1 of his own eyes, 2 of another person's eyes
+    bool change_keeps_pick = true;  // 0.42.6: a choice made right before the change of character (dressgate.inc OwedPick)
+    bool undo_waits = true;  // 0.42.6: an Undo that cannot be done just now is not done (creator.inc undo_waits)
+    bool f5_once = true;  // 0.42.6: one press of the editor's key is one change (core/steady.hpp EditorKey)
 };
 struct SmoothKey {
     const char* key;
@@ -2323,14 +2360,51 @@ constexpr MendKey MEND_KEYS[] = {
     {"own_cut", &Config::own_cut, "masks, glasses, hats and jewellery go on in the cut made for the body that wears them"},
     {"body_keeps_face", &Config::body_keeps_face, "Copy: Body brings the values of the body only, not the shape of the person's head"},
     {"head_copy_stays", &Config::head_copy_stays, "Copy: Head keeps the head with the click, not only after Keep"},
-    {"own_head_back", &Config::own_head_back, "GUESS: the own head comes back under a whole look, whose body and clothes stay"},
+    {"own_head_back", &Config::own_head_back, "the own head comes back under a whole look, whose body and clothes stay"},
     {"street_looks", &Config::street_looks, "GUESS: a saved look of somebody who is not on the list keeps who it was and brings them back"},
     {"clear_words", &Config::clear_words, "the sign-in window names the site that is open; F5 says how long a sign-in lasts and that a body still loads"},
     {"game_jewels", &Config::game_jewels, "over a look, piercings and grills have a card for what Lucia or Jason have on in the game"},
     {"garment_seen", &Config::garment_seen, "an imported garment whose model file the game does not see is refused in words"},
     {"panel_plain", &Config::panel_plain, "GUESS, for Linux: F5 is shown solid with one see-through colour, the way of 0.25.4"},
 };
+// What the game has shown of a switch, for the log. After a test in the game a line here changes together with the README's row
+// (tests/log_words.py compares the two).
+const char* seen_in_game(std::string_view key)
+{
+    for (const char* k : {"own_cut", "body_keeps_face", "head_copy_stays", "own_head_back", "change_keeps_pick"})
+        if (key == k)
+            return "seen right in the game on 24 December 2026";
+    if (key == "panel_plain")
+        return "seen right in the game on 24 December 2026, on Windows";
+    if (key == "refused_outfit" || key == "favorite_rows")
+        return "seen right in the game on 23 December 2026";
+    if (key == "look_stays")
+        return "seen right in the game on 23 December 2026 with a saved outfit";
+    if (key == "eye_follow")
+        return "seen not to help in the game on 24 December 2026";
+    if (key == "group_people")
+        return "seen wrong in the game on 24 December 2026";
+    if (key == "eye_jason")
+        return "seen to help in the game on 24 December 2026 with the value 2";
+    return "not played";
+}
+// 0.42.6, repairs of old faults: one key per repair
+constexpr MendKey MEND_0426_KEYS[] = {
+    {"close_clicks", &Config::close_clicks, "a click made in the same moment as F5 is done before F5 closes"},
+    {"lucia_apart", &Config::lucia_apart, "Lucia has the slider Breasts apart, as Jason"},
+    {"shape_goes_too", &Config::shape_goes_too, "a copied body comes off with its shape everywhere, with one click"},
+    {"vise_note", &Config::vise_note, "a note over the game when VISE is too old for Modmee or lacks something; read by modmee.asi"},
+    {"undo_keeps_look", &Config::undo_keeps_look, "a look chosen again counts again when the step after it is undone"},
+    {"saved_cut", &Config::saved_cut, "a saved character, a saved outfit and Copy clothes use the cut made for the body that wears them, as a click does"},
+    {"notes_beside", &Config::notes_beside, "two small files that were still written inside a picture are written beside the game"},
+    {"group_people", &Config::group_people, "the People page shows the other people of a group and puts on the one chosen"},
+    {"eye_jason", &Config::eye_jason, "Jason's own eyes also go on as a copy that is built with the coloured picture"},
+    {"change_keeps_pick", &Config::change_keeps_pick, "a choice made right before the change of character goes on when that character is played again"},
+    {"undo_waits", &Config::undo_waits, "Undo and Redo keep their step while Jason cannot change his look just now, or a whole look is on its way"},
+    {"f5_once", &Config::f5_once, "one press of the editor's key counts once, also when F5 hears it a moment before Windows notes it"},
+};
 int wd_sex_of_model(uint64_t m);  // wear_ui.inc: the people list's person of that model - 1 a woman, 2 a man, 0 not known
+uint32_t group_kit_of(uint64_t model);  // the outfit of the person chosen from that group (0: nobody is, or the switch is off)
 void wd_sex_sync();               // wear_ui.inc: the wardrobe set for the body the edited character shows now
 uint32_t wd_slot(uint32_t h);                                                         // wear.inc: the place a piece of the game's takes on a body (0: not known)
 std::vector<uint32_t> wd_places(uint32_t h);                                          // wear.inc: ... all of them (a kit: those of its parts)
@@ -2549,6 +2623,8 @@ const char* DEFAULT_INI =
     "skin_match=1\n"
     "# Copy -> Body brings the person's height too (Their height too, under Copy): 1 on, 0 off\n"
     "copy_height=0\n"
+    "# Copy -> Head brings the person's body in the same press (Their body too, under Copy): 1 on, 0 off\n"
+    "copy_head_body=0\n"
     "# The skin match also works when the head came with a picked person's look: 1 on, 0 as before 0.42.0 (often no match)\n"
     "skin_owner=1\n"
     "# Own body means own body (a stolen body's pieces never stay as clothes), skin match from what is worn: 1 on, 0 disabled\n"
@@ -2650,7 +2726,7 @@ const char* DEFAULT_INI =
     "# Saved characters. 1 = somebody taken with 'The nearest person' who is not on Modmee's list is kept with the character and\n"
     "# comes back when you choose it. 0 = as in 0.42.4: it is called '?' and the person does not come back\n"
     "street_looks=1\n"
-    "# 1 = the title of the Sketchfab sign-in window names the site that is really open, F5 says how long a sign-in lasts, and\n"
+    "# 1 = the title of the Sketchfab sign-in window (if there is one) names the site that is open, F5 says how long a sign-in lasts, and\n"
     "# Body presets says so when you click Apply body too early. 0 = the words of 0.42.4\n"
     "clear_words=1\n"
     "# 1 = over another person's look the pages Piercings and Grills have a card more: In the game, the jewellery Lucia or Jason\n"
@@ -2728,6 +2804,38 @@ const char* DEFAULT_INI =
     "panel_software=0\n"
     "# A guess, off by itself: 1 = what the character wore in F5 stays loaded for three minutes after closing it\n"
     "copy_warm=0\n"
+    "# Repairs of 0.42.6, each 1 on, 0 as in 0.42.5. A click made in the same moment as F5 is done before F5 closes\n"
+    "close_clicks=1\n"
+    "# Lucia has the slider 'Breasts apart' on Body -> Chest, as Jason. Counts from the next start of the game\n"
+    "lucia_apart=1\n"
+    "# When a whole look, another head or 'Repair body' takes a copied body off, its shape goes too\n"
+    "shape_goes_too=1\n"
+    "# 1: when VISE is too old for Modmee, or lacks something Modmee needs, a note over the game says so\n"
+    "vise_note=1\n"
+    "# undo_keeps_look: you chose your saved outfit, character or GTAFits look again, tried a whole look after it and pressed Undo:\n"
+    "# the choice counts again and goes on when F5 closes (0 = as in 0.42.5: the game's clothes stay on).\n"
+    "undo_keeps_look=1\n"
+    "# saved_cut: 1 = a saved character, a saved outfit and Copy clothes put on the cut made for the body that wears them, as a\n"
+    "# click does (own_cut). 0 = as in 0.42.5: the piece as it was saved, or as the person wears it\n"
+    "saved_cut=1\n"
+    "# two small files Modmee still wrote inside a picture are written beside the game: what Lucia and Jason wore before the first change, and the note that an imported garment goes on: 1 = yes, 0 = as in 0.42.5\n"
+    "notes_beside=1\n"
+    "# New in 0.42.6, and off: 1 = the People page shows the other people of a group and puts on the one you choose. In our game test\n"
+    "# of 24 December 2026 the game made none of them, so it stays off until that is repaired. 0 = as in 0.42.5\n"
+    "group_people=0\n"
+    "# A colour you choose for Jason's own eyes. 0 = as in 0.42.5, it does not show. 2 = he also gets a copy of another person's eyes\n"
+    "# that is built with the coloured picture: in our game test of 24 December 2026 the colour showed. 1 = the same with a copy of his\n"
+    "# own eyes. What a saved game does with such a copy is not proven: do not save the game with 1 or 2, and make a copy of your saved\n"
+    "# games before you try it, because the game also saves by itself\n"
+    "eye_jason=0\n"
+    "# 1 = what you chose right before you closed F5 also goes on when you changed the character at once: as soon as you play that\n"
+    "# character again. 0 = as in 0.42.5: it was saved, but not put on\n"
+    "change_keeps_pick=1\n"
+    "# 1 = Undo and Redo wait while Jason's look, or a whole look, is still loading: the step stays on the list. 0 = as in 0.42.5:\n"
+    "# they said that it was done, and the look of that step was lost\n"
+    "undo_waits=1\n"
+    "# 1 = one press of F5 counts once. 0 = as in 0.42.5: once in a while the press that closed F5 opened it again\n"
+    "f5_once=1\n"
     "f5_face_hold=1\n"
     "f5_slider_ms=85\n"
     "f5_reveal=1\n"
@@ -2877,6 +2985,7 @@ void load_cfg(bool force)
         else if (k == "body_keep") c.body_keep = on;
         else if (k == "body_align") c.body_align = std::clamp(atoi(v.c_str()), 0, 2);
         else if (k == "copy_height") c.copy_height = on;
+        else if (k == "copy_head_body") c.copy_head_body = on;
         else if (k == "skin_match") c.skin_match = std::clamp(atoi(v.c_str()), 0, 2);
         else if (k == "skin_owner") c.skin_owner = on;
         else if (k == "body_back") c.body_back = on;
@@ -2958,6 +3067,14 @@ void load_cfg(bool force)
         for (const QuietKey& s : QUIET_KEYS)
             if (k == s.key)
                 c.*s.at = on;
+        for (const MendKey& s : MEND_0426_KEYS)
+            if (k == s.key)
+                c.*s.at = on;
+        if (k == "eye_jason") {  // 0, 1 or 2
+            const int way = std::clamp(atoi(v.c_str()), 0, 2);
+            c.eye_jason_way = on ? std::max(way, 1) : way;
+            c.eye_jason = c.eye_jason_way != 0;
+        }
     }
     if (!c.picked_seen && (c.enabled || c.source_model))
         c.picked = true;  // an install from before the key: its look stays as it is
@@ -3026,16 +3143,16 @@ void load_cfg(bool force)
     logf("config: copied_head=%d (GUESS, 0.42.0: a copied head that comes into memory after a load or a switch goes on then; 0 = as 0.41.2)", int(g_cfg.copied_head));
     for (const SteadyKey& k : STEADY_KEYS)
         logf("config: %s=%d (GUESS, 0.42.3: %s; 0 = as 0.42.2)", k.key, int(g_cfg.*k.at), k.what);
-    logf("config: look_stays=%d (0.42.4, not played: a look or outfit chosen again goes on when F5 closes, also after a later change; 0 = as 0.42.3)", int(g_cfg.look_stays));
+    logf("config: look_stays=%d (0.42.4, %s: a look or outfit chosen again goes on when F5 closes, also after a later change; 0 = as 0.42.3)", int(g_cfg.look_stays), seen_in_game("look_stays"));
     logf("config: eye_again=%d (GUESS, 0.42.4: an eye colour the game took off is asked for again until it is on; 0 = as 0.42.3)", int(g_cfg.eye_again));
-    logf("config: eye_follow=%d eye_facts=%d (GUESS, 0.42.5: 1 = an eye colour also goes on the material the game draws the eyes with; 0 = as 0.42.4)", int(g_cfg.eye_follow), int(g_cfg.eye_facts));
+    logf("config: eye_follow=%d eye_facts=%d (0.42.5, %s: 1 = an eye colour also goes on the material the game draws the eyes with; 0 = as 0.42.4)", int(g_cfg.eye_follow), int(g_cfg.eye_facts), seen_in_game("eye_follow"));
     logf("config: iris_own_lookup=%d (GUESS, 0.42.0: eye colours do without the game's locked texture lookup when other code stands there; 0 = as 0.41.2)", int(g_cfg.iris_own_lookup));
     logf("config: lookup_front=%d (GUESS, 0.42.1: eye colours, imported characters and garment pictures go past another mod's jump in front of the game's texture find; 0 = as 0.42.0)", int(g_cfg.lookup_front));
     logf("config: iris_find_folder=%d (0.42.0: eye colours find the game's folder in more places; 0 = as 0.41.2)", int(g_cfg.iris_find_folder));
     logf("config: hidden_drives=%d (GUESS, 0.42.2: eye colours, garment pictures and imported models also load from a drive G: or T: and from folders with letters outside English; 0 = as 0.42.1)", g_cfg.hidden_drives);
     logf("config: editor_copy_watch=%d (GUESS, 0.42.2: when the game script that made F5's copy of the character has ended, the view leaves the copy's old place and the copy is let go of; 0 = as 0.42.1)", g_cfg.editor_copy_watch ? 1 : 0);
-    logf("config: refused_outfit=%d (0.42.2, not played: after a piece the game refuses, closing F5 gives the player the clothes F5 shows; 0 = the clothes from before F5 stay on)", int(g_cfg.refused_outfit));
-    logf("config: favorite_rows=%d (0.42.2, not played: a starred piece the game has not loaded, or one copied from a person, stays in the list after a restart; 0 = as 0.42.1)", int(g_cfg.favorite_rows));
+    logf("config: refused_outfit=%d (0.42.2, %s: after a piece the game refuses, closing F5 gives the player the clothes F5 shows; 0 = the clothes from before F5 stay on)", int(g_cfg.refused_outfit), seen_in_game("refused_outfit"));
+    logf("config: favorite_rows=%d (0.42.2, %s: a starred piece the game has not loaded, or one copied from a person, stays in the list after a restart; 0 = as 0.42.1)", int(g_cfg.favorite_rows), seen_in_game("favorite_rows"));
     logf("config: walk_preview=%d (GUESS, 0.42.2: Preview motion in F5 is judged by the model's legs; 0 = as 0.42.1: it ends when the game reports no walking speed)", int(g_cfg.walk_preview));
     logf("config: pose_front=%d (GUESS, 0.42.0: the pose hook also goes in front of VISE's when another mod has posed somebody first; 0 = as 0.41.2)", int(g_cfg.pose_front));
     logf("config: start_dress=%d (GUESS, 0.42.1: while the game loads, the second step of its dress keeps the outfit of the first; 0 = as 0.42.0)", int(g_cfg.start_dress));
@@ -3045,12 +3162,16 @@ void load_cfg(bool force)
         smooth += std::string(" ") + s.key + (g_cfg.*s.at ? "=1" : "=0");
     logf("config: 0.42.3, no long pictures (each 0 = as 0.42.2):%s", smooth.c_str());
     for (const MendKey& k : MEND_KEYS)
-        logf("config: %s=%d (0.42.5, not played: %s; 0 = as 0.42.4)", k.key, int(g_cfg.*k.at), k.what);
+        logf("config: %s=%d (0.42.5, %s: %s; 0 = as 0.42.4)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
     logf("config: log_limit=%d (0.42.5, not played: modmee.log stays under this many MB; 0 = no limit, as 0.42.4)", g_cfg.log_limit);
     std::string quiet;
     for (const QuietKey& s : QUIET_KEYS)
         quiet += std::string(" ") + s.key + (g_cfg.*s.at ? "=1" : "=0");
     logf("config: 0.42.5, no stop of the game by Modmee (each 0 = as 0.42.4):%s", quiet.c_str());
+    if (g_cfg.eye_jason)
+        logf("config: eye_jason is on with the value %d", g_cfg.eye_jason_way);
+    for (const MendKey& k : MEND_0426_KEYS)
+        logf("config: %s=%d (0.42.6, %s: %s; 0 = as 0.42.5)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
     if (!bad_key.empty())
         logf("config: editor_key=%s cannot open the editor - F5 stays. Use F1 to F24, INSERT, HOME, END, PAUSE, SCROLLLOCK or a virtual-key code such as 0x7A; not a "
              "key the editor uses itself (arrows, Enter, Esc, Delete ...), one that types in its search box, or F4 (the trainer menu's)",
@@ -3175,7 +3296,11 @@ bool head_step()
         g_head_word = 0;
         g_head_id = model_id_of(g_cfg.head_model);
         const auto outfits = model_outfits(g_cfg.head_model);
-        if (g_wear_ok && g_head_id != INVALID_MODEL_ID && !outfits.empty() && model_outfit_id(g_head_id, outfits.front().first, g_head_outfit)) {
+        uint32_t wears = outfits.empty() ? 0 : outfits.front().first;
+        for (const uint32_t chosen = group_kit_of(g_cfg.head_model); const auto& o : outfits)
+            if (chosen && o.first == chosen)
+                wears = chosen;  // (somebody chosen from their group: their head piece is known with that outfit only)
+        if (g_wear_ok && g_head_id != INVALID_MODEL_ID && !outfits.empty() && model_outfit_id(g_head_id, wears, g_head_outfit)) {
             g_head_word = request_model_wearing(g_head_id, g_head_outfit);
             if ((g_head_word & MODEL_REQUEST_INDEX_MASK) == 0)
                 g_head_word = 0;
@@ -3358,6 +3483,10 @@ namespace inkpair {
 void observed(std::vector<Item>&,vise::NativeHandle);
 void expand(std::vector<Item>&,bool);
 std::vector<Item> request(const std::vector<Item>&,const void*);
+}
+namespace eye_piece {  // own_eyes.inc
+std::vector<Item> request(std::vector<Item>,const void*);
+const void* wearer(const void*);
 }
 #endif
 std::vector<Item> capture(vise::NativeHandle ped,bool* complete=nullptr)
@@ -4344,10 +4473,11 @@ void src_head_from(const std::vector<Item>& v)
         }
 }
 std::filesystem::path look_file() { return src_file(L"look"); }
+uint32_t group_read_of(uint64_t model);  // (below) the person chosen from that group, 0: the model's own record stands for it
 void look_save()
 {
-    if (head_on())
-        return;  // a mixed look is never written into the body person's file
+    if (head_on() || group_read_of(g_cfg.src_model))
+        return;  // a mixed look is never written into the body person's file, and neither is somebody chosen from a group (#51)
     if (FILE* f = _wfopen(look_file().c_str(), L"wb")) {
         fprintf(f, "%016llx %.6f\n", (unsigned long long)g_cfg.src_model, g_src_frame);
         for (const auto& i : g_src_items)
@@ -4357,8 +4487,8 @@ void look_save()
 }
 bool look_load()
 {
-    if (head_on())
-        return false;  // both people are read from the people files (adult check on each)
+    if (head_on() || group_read_of(g_cfg.src_model))
+        return false;  // both people are read from the people files (adult check on each), and so is somebody chosen (#51)
     FILE* f = _wfopen(look_file().c_str(), L"rb");
     if (!f)
         return false;
@@ -5611,6 +5741,18 @@ std::filesystem::path person_file(uint64_t model)
     swprintf(b, 64, L"modmee_person_%016llx.txt", (unsigned long long)model);
     return g_dir / L"modmee_people" / b;
 }
+void person_write(FILE* f, const PersonRead& r)
+{
+    fprintf(f, "person %016llx %.6f %.6f\n", (unsigned long long)r.model, r.stature, r.frame);
+    if (r.kit)
+        fprintf(f, "kit %08x\n", r.kit);
+    for (const auto& i : r.items)
+        fprintf(f, "item %08x %08x\n", i.h, i.v);
+    for (const auto& [id, v] : r.dofs)
+        fprintf(f, "dof %08x %.6f\n", id, v);
+    if (r.sure || !r.dofs.empty())
+        fprintf(f, "sure 1\n");
+}
 void person_save(const PersonRead& r)
 {
     if (!r.model || r.items.size() < 3)
@@ -5618,17 +5760,124 @@ void person_save(const PersonRead& r)
     std::error_code ec;
     std::filesystem::create_directories(g_dir / L"modmee_people", ec);
     if (FILE* f = _wfopen(person_file(r.model).c_str(), L"wb")) {
-        fprintf(f, "person %016llx %.6f %.6f\n", (unsigned long long)r.model, r.stature, r.frame);
-        if (r.kit)
-            fprintf(f, "kit %08x\n", r.kit);
-        for (const auto& i : r.items)
-            fprintf(f, "item %08x %08x\n", i.h, i.v);
-        for (const auto& [id, v] : r.dofs)
-            fprintf(f, "dof %08x %.6f\n", id, v);
-        if (r.sure || !r.dofs.empty())
-            fprintf(f, "sure 1\n");
+        person_write(f, r);
         fclose(f);
     }
+}
+// The same pieces in the same outfit give the same number: it tells two people of one model apart (street_look.inc).
+uint32_t street_read(const PersonRead& r)
+{
+    uint32_t n = 2166136261u;
+    const auto add = [&n](uint32_t v) {
+        for (int i = 0; i < 32; i += 8)
+            n = (n ^ (v >> i & 255u)) * 16777619u;
+    };
+    add(r.kit);
+    for (const auto& i : r.items)
+        add(i.h), add(i.v);
+    return n ? n : 1;
+}
+// One model can be many people (0.42.6, #51, group_people). Its record above is one of them, whoever was read last. A
+// person chosen from the group (group_pick.inc) has a file of their own, the one a saved nearest person has as well, and
+// that file stands for the model until another person of it is picked. Nobody chosen: one record per model, as 0.42.5.
+struct GroupRead {
+    uint32_t read = 0;           // whose file it is (street_read); 0: the model's own record again
+    std::vector<uint32_t> kits;  // the outfits whose pieces are in use, the last first: kept in memory with the model (#113)
+    bool operator==(const GroupRead&) const = default;
+};
+using GroupReads = std::map<uint64_t, GroupRead>;
+constexpr size_t GROUP_KITS = 3, GROUP_MODELS = 2000;
+GroupReads g_group_read;  // empty: as 0.42.5
+GroupReads g_group_was;   // the choices from before the pick that is on its way ...
+bool g_group_was_on = false;  // ... while there is one: they count again when it fails
+bool g_group_dirty = false;   // to be written (group_pick.inc)
+bool g_group_press = false;   // a press changes the choices just now: the Undo step it makes keeps the ones before (cc_snap_take)
+bool g_group_chosen = false;  // the person chosen is meant and not the list entry (their own put-on, an Undo, a saved character)
+struct GroupChosen {
+    bool was = g_group_chosen;
+    explicit GroupChosen(bool on = true) { g_group_chosen = on; }
+    ~GroupChosen() { g_group_chosen = was; }
+};
+struct GroupOnce {  // a press copies one part once: this record stands for the model while the press runs
+    uint64_t model = 0;
+    uint32_t read = 0;
+} g_group_once;
+struct GroupOwn {  // while it lives, the model means its own record: for the people of the world and for shared files
+    GroupOnce was = g_group_once;
+    explicit GroupOwn(uint64_t model) { g_group_once = {model, 0}; }
+    ~GroupOwn() { g_group_once = was; }
+    GroupOwn(const GroupOwn&) = delete;
+    GroupOwn& operator=(const GroupOwn&) = delete;
+};
+uint32_t group_read_of(uint64_t model)
+{
+    if (model && model == g_group_once.model)
+        return g_group_once.read;
+    const auto it = g_group_read.find(model);
+    return it == g_group_read.end() ? 0 : it->second.read;
+}
+std::vector<uint32_t> group_kits_of(uint64_t model)  // the outfits whose pieces are in use (none: nobody was ever chosen)
+{
+    const auto it = g_group_read.find(model);
+    return it == g_group_read.end() ? std::vector<uint32_t>{} : it->second.kits;
+}
+uint32_t group_kit_of(uint64_t model)  // the outfit of the person chosen (0: nobody is)
+{
+    const auto it = g_group_read.find(model);
+    return it == g_group_read.end() || !it->second.read || it->second.kits.empty() ? 0 : it->second.kits.front();
+}
+std::filesystem::path group_file(uint64_t model, uint32_t read)
+{
+    char b[64];
+    snprintf(b, sizeof b, "modmee_street_%016llx_%08x.txt", (unsigned long long)model, read);
+    return g_dir / L"modmee_people" / b;
+}
+std::filesystem::path person_path(uint64_t model)  // the file that stands for the model now
+{
+    const uint32_t read = group_read_of(model);
+    return read ? group_file(model, read) : person_file(model);
+}
+bool group_back()  // the pick did not come on. true: somebody else stands for a group again
+{
+    if (!g_group_was_on)
+        return false;
+    g_group_was_on = false;
+    if (g_group_read == g_group_was)
+        return false;
+    g_group_read = g_group_was;
+    g_group_dirty = true;
+    logf("group: the people chosen before the last pick count again");
+    return true;
+}
+std::filesystem::path group_list() { return g_dir / L"modmee_people" / L"modmee_group.txt"; }
+// The choices are kept over a start of the game. Only names of files stand in the list: who is in them is checked at
+// every use (person_load), as with every record. A line that is not whole is left out.
+void group_list_read()
+{
+    g_group_read.clear();
+    g_group_was_on = g_group_dirty = false;
+    FILE* f = _wfopen(group_list().c_str(), L"rb");
+    if (!f)
+        return;
+    char line[64];
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long m = 0;
+        unsigned v = 0;
+        int end = 0;
+        const bool who = !strncmp(line, "person ", 7);
+        if ((!who && strncmp(line, "outfit ", 7)) || sscanf(line + 7, "%16llx %8x%n", &m, &v, &end) != 2 || end != 25 || line[32] != '\n' || !m)
+            continue;
+        if (g_group_read.size() >= GROUP_MODELS && !g_group_read.count(m))
+            break;
+        GroupRead& g = g_group_read[m];
+        if (who)
+            g.read = v;
+        else if (v && g.kits.size() < GROUP_KITS && std::find(g.kits.begin(), g.kits.end(), v) == g.kits.end())
+            g.kits.push_back(v);
+    }
+    fclose(f);
+    if (!g_group_read.empty())
+        logf("group: %zu groups of people have somebody chosen from them", g_group_read.size());
 }
 // People the adult check refused when everyone was read: the list does not offer them any more. (A pick of anyone
 // still goes through the adult check every time; this only keeps the list free of people who cannot be taken.)
@@ -5667,14 +5916,19 @@ void not_offered_add(uint64_t model)
 bool person_known(uint64_t model)
 {
     std::error_code ec;
-    return std::filesystem::exists(person_file(model), ec);
+    return std::filesystem::exists(person_path(model), ec);
 }
-bool person_load(uint64_t model, PersonRead& r, std::string* why_out = nullptr)
+// from: the file of another person of that model than the one who stands for it now (0: that one)
+bool person_load(uint64_t model, PersonRead& r, std::string* why_out = nullptr, uint32_t from = 0)
 {
     r = PersonRead{};
-    FILE* f = _wfopen(person_file(model).c_str(), L"rb");
-    if (!f)
+    const uint32_t read = from ? from : group_read_of(model);
+    FILE* f = _wfopen((read ? group_file(model, read) : person_file(model)).c_str(), L"rb");
+    if (!f) {
+        if (read && why_out)
+            *why_out = "the file of the person chosen from this group is missing";
         return false;
+    }
     char line[128];
     while (fgets(line, sizeof line, f)) {
         unsigned a = 0, b = 0;
@@ -5695,7 +5949,11 @@ bool person_load(uint64_t model, PersonRead& r, std::string* why_out = nullptr)
     if (!r.dofs.empty())
         r.sure = true;
     std::string why;
-    if (r.model != model || r.items.size() < 3 || !src_adult(r.items, 0, model, why, r.stature)) {
+    // (A chosen person's file is named after what is in it: one that was cut off or changed is nobody's.)
+    const bool whole = !read || street_read(r) == read;
+    if (!whole)
+        why = "the file of the person chosen from this group is damaged";
+    if (!whole || r.model != model || r.items.size() < 3 || !src_adult(r.items, 0, model, why, r.stature)) {
         if (why_out)
             *why_out = why;
         r = PersonRead{};
@@ -5715,6 +5973,17 @@ uint32_t person_kit(uint64_t model, const std::vector<Item>& clothes)
 }
 
 uint64_t g_src_active = 0;       // the model the look in use was read from
+void group_switch()  // every tick, before anybody's record is asked for
+{
+    static int was = 0;
+    if (was == int(g_cfg.group_people))
+        return;
+    was = g_cfg.group_people;
+    if (was)
+        group_list_read();
+    else
+        g_group_read.clear(), g_group_was_on = g_group_dirty = false;
+}
 bool g_src_force = false;        // read the look again although the model is the same (another person of it)
 double g_src_since = 0;
 uint32_t g_src_kit = 0;          // the outfit asked for with that model (ini: source_kit)
@@ -5755,8 +6024,9 @@ void lc_cancel();
 // a head never read, and the player's whole look was gone.)
 void become_fail(const char* why)
 {
+    const bool another = group_back();
     const SrcBack b = std::exchange(g_src_back, SrcBack{});
-    if (g_cfg.enabled && b.model && (b.model != g_src_active || b.head != g_head_active || b.kit != g_src_kit)) {
+    if (g_cfg.enabled && b.model && (another || b.model != g_src_active || b.head != g_head_active || b.kit != g_src_kit)) {
         lc_cancel();  // (a whole look was picked: the body, skin and walk set aside for it come back now, not after 25 s)
         logf("become: %s - the look worn before stays (model %016llx, head from %016llx)", why, (unsigned long long)b.model, (unsigned long long)b.head);
         char hex[24];
@@ -5867,6 +6137,8 @@ bool nearest_person(vise::NativeHandle player, uintptr_t& p_out, vise::NativeHan
             continue;  // Lucia, or a copy of her
         if ((g_near_skip_model && m == g_near_skip_model) || std::find(g_near_skip.begin(), g_near_skip.end(), p) != g_near_skip.end())
             continue;
+        if (const auto it = g_editor_peds.find(p); g_cfg.group_people && it != g_editor_peds.end() && (it->second <= 0 || g_now < it->second))
+            continue;  // a copy F5 made: nobody of the world
         const auto g = entity_guid(p);
         if (!g.valid() || (g.lo == player.lo && g.hi == player.hi) || !exists(g))
             continue;
@@ -6086,9 +6358,11 @@ void become_tick()
     if (w == BC_STREET) {  // by model and outfit, as after a restart; the record is checked again here and when it is used
         const uint64_t m = g_bc_street;
         PersonRead r;
-        if (!person_load(m, r) || model_id_of(m) == INVALID_MODEL_ID) {
+        std::string why;
+        if (!person_load(m, r, &why) || model_id_of(m) == INVALID_MODEL_ID) {
             logf("become: the person of the saved look, model %016llx, cannot be asked for", (unsigned long long)m);
-            g_cc_note = "Loaded without the person: the game does not know them.";
+            g_cc_note = group_read_of(m) && !why.empty() ? "Not put on: " + why + "." : "Loaded without the person: the game does not know them.";
+            group_back();
             return;
         }
         full_target(PERSCHAR_LUCIA, m);
@@ -6108,6 +6382,7 @@ void become_tick()
         const uint64_t m = vise::game::model_hash64(g_people[w].first.c_str());
         if (!m || model_id_of(m) == INVALID_MODEL_ID) {
             logf("become: '%s' is not a person model this game knows", g_people[w].first.c_str());
+            group_back();
             return;
         }
         full_target(PERSCHAR_LUCIA, m);
@@ -6444,6 +6719,7 @@ void recover_old_garments(){
 #include "garment_studio.inc"  // F5 -> Clothes -> Custom clothing (Garment Studio)
 #include "vise_wardrobe.inc"  // the imported clothes in the game's own wardrobe (VISE 0.9.5; game_wardrobe, off)
 #include "ink_pair.inc"
+#include "own_eyes.inc"  // eye_jason, off: a colour on Jason's own eyes as a piece of its own (GUESS)
 #include "furrvi_workshop.inc"  // FurrVI Studio's projects and VicePeds characters in the importer
 #endif
 #endif
@@ -6665,6 +6941,7 @@ void tick_steps(double dt)
             load_cfg(false);
         ini_beside();
     }
+    group_switch();
     // A layout mismatch cannot be fixed by changing donors. Do not run
     // the ordinary model reset with an unreadable outfit pool.
     if (g_stage==Stage::Broken && !g_pool_ok) {
@@ -6820,6 +7097,9 @@ void tick_steps(double dt)
         clothing_rgb::sync();
     });
     STEADY("eye colours", iris_live::tick(););
+#ifdef MODMEE_LOCAL_GARMENTS
+    STEADY("own eyes", eye_piece::tick(););
+#endif
     STEADY("live pick", live_tick(););
     tk_lap("editor: the rest");
     hair_hit_part();  // after the editor has resolved the current preview, actor and file
@@ -6972,7 +7252,7 @@ void tick_steps(double dt)
                     return;
                 }
             }
-            if (!have && (!src_default() || head_on())) {  // read once before (by either character, or by "Read everyone")
+            if (!have && (!src_default() || head_on() || group_read_of(g_cfg.src_model))) {  // read once before (by either character, or by "Read everyone")
                 PersonRead r;
                 if (person_load(g_cfg.src_model, r) && (r.sure || head_on())) {
                     g_src_items = r.items;
@@ -7045,6 +7325,11 @@ void tick_steps(double dt)
                     coll_release(hold);
                 g_hold = 0xFFFFFFFF;
                 g_src_items.clear();
+            }
+            // Below, anybody of that model is read. For a person chosen from the group that would be somebody else (#51).
+            if (group_read_of(g_cfg.src_model)) {
+                become_fail(have ? "the game did not take every piece of the person chosen" : "the person chosen from that group could not be read");
+                return;
             }
             g_stage = Stage::BuildSrc;
         } else if (!src_default() && g_now - g_src_since > 25) {
@@ -7794,6 +8079,7 @@ extern "C" __declspec(dllexport) void core_shutdown()
 {
     iris_live::surface::shutdown();
 #ifdef MODMEE_LOCAL_GARMENTS
+    eye_piece::shutdown();  // (after the line above: it may just have put his stock picture back on)
     gtafits::shutdown();
     iu_shutdown();
     gs_shutdown();

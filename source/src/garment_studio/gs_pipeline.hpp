@@ -25,13 +25,110 @@ inline std::string file_sha256(const fs::path& p, uint64_t& size)
 // a mannequin or body part, by its name or material (a whole figure that is not the garment)
 inline bool mannequin_name(const std::string& n)
 {
-    const std::string s = lower(n);
+    std::string s = lower(n);
+    // words of clothes that only hold one of the words below: brown leather, skinny jeans, a bodysuit, a boot's eyelets
+    for (const char* w : {"brown", "skinny", "bodysuit", "body suit", "body_suit", "bodycon", "bodywarmer", "eyelet", "mohair", "sheepskin", "snakeskin"})
+        for (size_t at = s.find(w); at != std::string::npos; at = s.find(w, at + 1))
+            if (w[4] != 'n' || !(std::islower(uint8_t(n[at + 3])) && std::isupper(uint8_t(n[at + 4]))))  // ("BrowNormal", "SkinNylon": two words)
+                s.replace(at, strlen(w), strlen(w), ' ');
     static const char* const words_[] = {"mannequin", "manikin", "body", "skin", "avatar", "figure", "human", "dummy", "nude", "naked", "head", "eye",
                                          "teeth", "tongue", "lash", "brow", "hair", "nail", "base_mesh", "basemesh", "genesis", "model_body"};
     for (const char* w : words_)
         if (s.find(w) != std::string::npos)
             return true;
     return false;
+}
+// Cloth, although it is a closed shape as tall as the whole file. Two things a body has not:
+// - A rim that goes round it, a waist or a hem. A fine mesh has so few edges there that it passes for closed: 76 of 4,048 on
+//   the trousers this was found with. Measured on real files, as a part of height x height: trousers and dresses 0.05 to
+//   0.11, whole characters 0.03 at most, a body cut at neck, wrists and ankles under 0.01.
+// - Next to nothing inside: an inner and an outer side joined at the rims, as clothes programs write them. The mean thickness
+//   (2 x volume / surface) is under 1 % of the height there, 3 to 10 % on a body. A pole or a board is as thin and no cloth:
+//   its surface is small, or it is flat.
+inline bool cloth_shape(const src::Part& p)
+{
+    const Box b = box_of(p.pos.begin(), p.pos.end());
+    const V3 size = b.size(), c = b.centre();
+    const double h = size[1];
+    // points at one place are one point (a file has them once for each side of a seam)
+    std::vector<uint32_t> order(p.pos.size()), of(p.pos.size());
+    std::iota(order.begin(), order.end(), 0u);
+    std::sort(order.begin(), order.end(), [&](uint32_t x, uint32_t y) { return p.pos[x] < p.pos[y]; });
+    for (size_t i = 0; i < order.size(); ++i)
+        of[order[i]] = i && p.pos[order[i]] == p.pos[order[i - 1]] ? of[order[i - 1]] : order[i];
+    // the triangles; one that is there twice, once for each side of the cloth, counts once
+    std::vector<std::array<uint32_t, 4>> tri;
+    tri.reserve(p.triangles());
+    for (uint32_t t = 0; t < p.triangles(); ++t) {
+        std::array<uint32_t, 4> v{of[p.idx[t * 3]], of[p.idx[t * 3 + 1]], of[p.idx[t * 3 + 2]], t};
+        std::sort(v.begin(), v.begin() + 3);
+        if (v[0] != v[1] && v[1] != v[2])
+            tri.push_back(v);
+    }
+    std::sort(tri.begin(), tri.end());
+    tri.erase(std::unique(tri.begin(), tri.end(), [](const auto& x, const auto& y) { return x[0] == y[0] && x[1] == y[1] && x[2] == y[2]; }), tri.end());
+    struct Edge {
+        uint32_t a, b, tri;
+        bool turned;  // the triangle goes from b to a
+    };
+    std::vector<Edge> edges;
+    edges.reserve(tri.size() * 3);
+    for (uint32_t t = 0; t < tri.size(); ++t)
+        for (int k = 0; k < 3; ++k) {
+            const uint32_t x = of[p.idx[tri[t][3] * 3 + size_t(k)]], y = of[p.idx[tri[t][3] * 3 + size_t((k + 1) % 3)]];
+            edges.push_back({std::min(x, y), std::max(x, y), t, x > y});
+        }
+    std::sort(edges.begin(), edges.end(), [](const Edge& x, const Edge& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+    // the rims: open edges that hang together; and which triangles are neighbours, turned the same way or not
+    constexpr uint32_t NONE = 0xFFFFFFFF;
+    std::vector<std::array<uint32_t, 3>> next(tri.size(), {NONE, NONE, NONE});
+    const auto link = [&](uint32_t t, uint32_t to) { *std::find(next[t].begin(), next[t].end(), NONE) = to; };
+    std::vector<uint32_t>& up = order;
+    std::iota(up.begin(), up.end(), 0u);
+    const auto top = [&](uint32_t x) {
+        while (up[x] != x)
+            x = up[x] = up[up[x]];
+        return x;
+    };
+    std::vector<Edge> rim;
+    for (size_t i = 0, j = 0; i < edges.size(); i = j) {
+        while (j < edges.size() && edges[j].a == edges[i].a && edges[j].b == edges[i].b)
+            ++j;
+        if (j - i == 1)
+            rim.push_back(edges[i]), up[top(edges[i].a)] = top(edges[i].b);
+        else if (j - i == 2) {
+            const uint32_t flip = edges[i].turned == edges[i + 1].turned;
+            link(edges[i].tri, edges[i + 1].tri * 2 + flip), link(edges[i + 1].tri, edges[i].tri * 2 + flip);
+        }
+    }
+    std::map<uint32_t, double> ground;  // what each rim goes round, seen from above
+    for (const Edge& e : rim) {
+        const V3 x = sub(p.pos[e.turned ? e.b : e.a], c), y = sub(p.pos[e.turned ? e.a : e.b], c);
+        ground[top(e.a)] += (double(x[2]) * y[0] - double(x[0]) * y[2]) / 2;
+    }
+    for (const auto& g : ground)
+        if (std::abs(g.second) > 0.04 * h * h)
+            return true;
+    // the thickness, piece by piece, each piece turned the same way round first (a mirrored half is often inside out)
+    double volume = 0, surface = 0;
+    std::vector<int8_t> way(tri.size(), 0);
+    std::vector<uint32_t> todo;
+    for (uint32_t s = 0; s < tri.size(); ++s) {
+        if (way[s])
+            continue;
+        double piece = 0;
+        for (way[s] = 1, todo.push_back(s); !todo.empty();) {
+            const uint32_t t = todo.back(), *const v = &p.idx[tri[t][3] * 3];
+            todo.pop_back();
+            const V3 x = sub(p.pos[v[0]], c), y = sub(p.pos[v[1]], c), z = sub(p.pos[v[2]], c);
+            piece += way[t] * double(dot(x, cross(y, z))) / 6, surface += double(len(cross(sub(y, x), sub(z, x)))) / 2;
+            for (const uint32_t n : next[t])
+                if (n != NONE && !way[n / 2])
+                    way[n / 2] = n & 1 ? int8_t(-way[t]) : way[t], todo.push_back(n / 2);
+        }
+        volume += std::abs(piece);
+    }
+    return surface > h * h && std::min(size[0], size[2]) > 0.1 * h && 2 * volume < 0.015 * h * surface;
 }
 inline bool mannequin_part(const src::Part& p, const Box& all)
 {
@@ -41,16 +138,19 @@ inline bool mannequin_part(const src::Part& p, const Box& all)
     const Box b = box_of(p.pos.begin(), p.pos.end());
     if (b.size()[1] < 0.85f * all.size()[1])  // (glTF: y up)
         return false;
-    std::map<std::pair<uint32_t, uint32_t>, int> edges;
-    for (size_t t = 0; t + 2 < p.idx.size(); t += 3)
-        for (int k = 0; k < 3; ++k) {
-            uint32_t a = p.idx[t + size_t(k)], c = p.idx[t + size_t((k + 1) % 3)];
-            ++edges[{std::min(a, c), std::max(a, c)}];
-        }
-    size_t open = 0;
-    for (const auto& e : edges)
-        open += e.second == 1;
-    return open * 50 < edges.size();
+    size_t open = 0, count = 0;
+    {
+        std::map<std::pair<uint32_t, uint32_t>, int> edges;
+        for (size_t t = 0; t + 2 < p.idx.size(); t += 3)
+            for (int k = 0; k < 3; ++k) {
+                uint32_t a = p.idx[t + size_t(k)], c = p.idx[t + size_t((k + 1) % 3)];
+                ++edges[{std::min(a, c), std::max(a, c)}];
+            }
+        count = edges.size();
+        for (const auto& e : edges)
+            open += e.second == 1;
+    }
+    return open * 50 < count && !cloth_shape(p);
 }
 inline std::array<uint8_t, 3> part_colour(const src::Source& s, size_t pi)
 {
@@ -80,16 +180,30 @@ inline std::array<uint8_t, 3> part_colour(const src::Source& s, size_t pi)
 // else from its proportions
 inline Kind suggest(const src::Source& s, const std::vector<char>& man)
 {
-    std::string names;
+    const std::vector<const char*> shoe_{"shoe", "boot", "sneaker", "slipper", "sandal", "heel"};
+    std::string names, rest;  // rest: without the meshes that are shoes
+    Box shoes, others;
     for (size_t i = 0; i < s.parts.size(); ++i)
-        if (!man[i])
-            names += lower(s.parts[i].name + " " + s.parts[i].material + " ");
+        if (!man[i]) {
+            const std::string n = lower(s.parts[i].name + " " + s.parts[i].material + " ");
+            const bool shoe = std::any_of(shoe_.begin(), shoe_.end(), [&](const char* w) { return n.find(w) != std::string::npos; });
+            names += n;
+            if (!shoe)
+                rest += n;
+            for (const auto& v : s.parts[i].pos)
+                (shoe ? shoes : others).add(v);
+        }
+    // Trousers with shoes in one file: the type is the trousers', as Shoes would squeeze them into the feet. Told by the size:
+    // much taller than the shoes, and up to the waist (a sock beside a shoe is not).
+    if (!shoes.empty() && !others.empty() && others.size()[1] > 1.5f * shoes.size()[1] &&
+        std::max(shoes.hi[1], others.hi[1]) - std::min(shoes.lo[1], others.lo[1]) > 2.8f * shoes.size()[2])
+        names = rest;
     struct P {
         Kind k;
         std::vector<const char*> w;
     };
     for (const auto& p : {P{Kind::Bag, {"backpack", "rucksack", "daypack", "bag"}}, P{Kind::Glasses, {"glasses", "sunglass", "eyewear", "spectacle"}},
-                          P{Kind::Hat, {"hat", "beanie", "helmet", "cap"}}, P{Kind::Shoes, {"shoe", "boot", "sneaker", "slipper", "sandal", "heel"}},
+                          P{Kind::Hat, {"hat", "beanie", "helmet", "cap"}}, P{Kind::Shoes, shoe_},
                           P{Kind::Bottom, {"pants", "trouser", "shorts", "jean", "skirt", "legging"}}, P{Kind::Full, {"dress", "tunic", "gown", "jumpsuit", "overall"}},
                           P{Kind::Vest, {"vest", "gilet"}}, P{Kind::Top, {"top", "shirt", "jacket", "hoodie", "sweater", "tank", "camisole", "halter", "blouse", "coat"}}})
         for (const char* w : p.w)

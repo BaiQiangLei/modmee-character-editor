@@ -116,6 +116,8 @@ std::string fc_person_donor(const CcRow& r, FcDonor& d)
         std::string why;
         if (donor.items.size() < 3 || model_child(donor.model) || !src_adult(donor.items, p, donor.model, why))
             return "This person could not be checked as an adult. Nothing changed.";
+        if (const std::string no = group_nearest(donor.model); !no.empty())
+            return no;
         if (!person_known(donor.model)) {  // their record: the face is checked through it from now on (and after a restart)
             person_save({donor.model, src_stature(p), frame_of(p), donor.items, {}, false, equipped_outfit(person)});
             fc_checked_forget(donor.model);
@@ -188,6 +190,8 @@ std::string fc_slot_donor(int n, FcDonor& d)
         std::string why;
         const int i = fc_person_index(m);
         const std::string nm = i >= 0 ? g_people[i].second : person;
+        if (group_saved_other(document.lines, m))  // (#51)
+            return base + " is somebody else of the group " + nm + " than the one in use. Load that character first, then Copy face.";
         if (!person_load(m, r, &why))
             return why.empty() ? "No checked record of " + nm + " (whose face " + base + " has) yet. Use 'Read everyone once', then Copy face again."
                                : nm + "'s face cannot be copied: " + why + ".";
@@ -214,38 +218,39 @@ void fc_next_gen()
     if (outfit) g_outfit_pick.revision = g_wd_gen;
     if (style) g_style_pick.revision = g_wd_gen;
 }
+// "" when this face can go on now, else what F5 says. on: the character has it already, which is no refusal
+std::string fc_refusal(const FcDonor& d, bool& on)
+{
+    const std::string who = fc_who();
+    on = false;
+    if (const std::string why = fc_why_not_here(); !why.empty())
+        return why;
+    if (d.face.on()) {
+        const int body = wd_body_sex();
+        if (!d.sex)
+            return "Cannot tell whether " + d.title + " is a woman or a man, so their face is not put on " + who + " (a face is made for one head and neck rig). Nothing changed.";
+        if (!body || d.sex != body) {
+            logf("copy face: %s refused - sex %d on a body of sex %d", d.title.c_str(), d.sex, body);
+            return d.title + (d.sex == 2 ? " is a man" : " is a woman") + ": that face is made for another head and neck rig than " + who +
+                   "'s body. Pick someone of the same sex. Nothing changed.";
+        }
+        std::string why;
+        fc_checked_forget(d.face.model);  // read anew: a record may have changed since
+        if (!fc_checked(d.face, &why))
+            return "Cannot copy " + d.title + "'s face: " + why + ". Nothing changed.";
+        on = g_wear.face.on() && g_wear.face.model == d.face.model && g_wear.face.pieces == d.face.pieces && fc_sliders_now() == d.sliders;
+        return on ? who + " has " + d.title + "'s face already." : std::string();
+    }
+    on = !g_wear.face.on() && fc_sliders_now() == d.sliders;
+    return on ? who + " has this face already." : std::string();
+}
 // the preview: the face on now (in the editor's picture), Keep or Cancel
 void fc_begin(FcDonor d)
 {
     const std::string who = fc_who();
-    if (const std::string why = fc_why_not_here(); !why.empty()) {
+    bool on = false;
+    if (const std::string why = fc_refusal(d, on); !why.empty()) {
         g_cc_note = why;
-        return;
-    }
-    if (d.face.on()) {
-        const int body = wd_body_sex();
-        if (!d.sex) {
-            g_cc_note = "Cannot tell whether " + d.title + " is a woman or a man, so their face is not put on " + who + " (a face is made for one head and neck rig). Nothing changed.";
-            return;
-        }
-        if (!body || d.sex != body) {
-            g_cc_note = d.title + (d.sex == 2 ? " is a man" : " is a woman") + ": that face is made for another head and neck rig than " + who +
-                        "'s body. Pick someone of the same sex. Nothing changed.";
-            logf("copy face: %s refused - sex %d on a body of sex %d", d.title.c_str(), d.sex, body);
-            return;
-        }
-        std::string why;
-        fc_checked_forget(d.face.model);  // read anew: a record may have changed since
-        if (!fc_checked(d.face, &why)) {
-            g_cc_note = "Cannot copy " + d.title + "'s face: " + why + ". Nothing changed.";
-            return;
-        }
-        if (g_wear.face.on() && g_wear.face.model == d.face.model && g_wear.face.pieces == d.face.pieces && fc_sliders_now() == d.sliders) {
-            g_cc_note = who + " has " + d.title + "'s face already.";
-            return;
-        }
-    } else if (!g_wear.face.on() && fc_sliders_now() == d.sliders) {
-        g_cc_note = who + " has this face already.";
         return;
     }
     if (fc_pending())

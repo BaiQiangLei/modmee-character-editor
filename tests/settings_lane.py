@@ -89,6 +89,7 @@ bool MoveFileExW(const char* a, const char* b, int) {
     return true;
 }
 void logf(const char*, ...) {}
+void group_switch() {}  // (#51: group_memory.py)
 const char* DEFAULT_INI = "enabled=0\n# the defaults\n";
 struct { bool ini_once = true, settings_beside = true; } g_cfg;
 modmee::FileLane g_disk;

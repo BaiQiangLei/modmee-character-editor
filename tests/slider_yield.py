@@ -49,6 +49,7 @@ TestId current(uint32_t body){return {body,g_who_played};}
 #else
 Choice current(uint64_t body){return {g_who_played,0,0,body};}
 #endif
+bool still(const decltype(active.id)& c){return c==current(c.body);}  // (the real one runs in copy_person.py)
 ''' + shape_fn + r'''
 }
 const Map& lucia_over(){return foreign_values;}

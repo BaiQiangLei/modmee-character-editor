@@ -316,5 +316,43 @@ int main(int argc, char** argv)
         says(refusal([&] { mb::acquire(net, false, id, card.fingerprint(), plugins, {}); }), "The glTF archive is damaged.");
     }
     puts("PASS import with the signed-in site's answer: archive address, GLB and glTF archive, incomplete, unknown host, USDZ only");
+    // The same way in F5 is several jobs (0.42.6). The sign-in window's part is only this: two questions, one address.
+    {
+        std::map<string, string> answers;
+        std::vector<string> asked, steps;
+        Job job;
+        job.progress = [&](int, const string& text) { steps.push_back(text); };
+        auto locate = [&](const string& model = id) {
+            asked.clear(), steps.clear();
+            return dl::locate([&](const string& path) { asked.push_back(path); return answers.at(path); }, model, job);
+        };
+        const string first = "/v3/models/" + id + "/download";
+        answers[first] = site(7000, 6000, 5000);
+        answers[archive("glb", id, "&textureMaxResolution=2048")] = R"({"url":")" + cdnFile + R"(","size":7001})";
+        auto found = locate();
+        assert(found.url == cdnFile && !found.gltf && found.size == 7001);
+        assert((asked == std::vector<string>{first, archive("glb", id, "&textureMaxResolution=2048")}));
+        assert((steps == std::vector<string>{"Requesting a GLB", "Requesting the file address"}));
+        answers[first] = R"({"latest":{"gltf":[)" + entry(archive("gltf", id), 5000) + "]}}";
+        answers[archive("gltf", id)] = R"({"url":")" + cdnZip + R"("})";
+        found = locate();
+        assert(found.url == cdnZip && found.gltf && found.size == 5000);
+        // The documented answer (glb, or gltf alone) names the file itself: one question.
+        answers[first] = R"({"gltf":{"url":")" + cdnZip + R"(","size":77,"expires":300},"usdz":{"url":"https://media.sketchfab.com/a.usdz","size":3}})";
+        found = locate();
+        assert(found.url == cdnZip && found.gltf && found.size == 77 && asked.size() == 1);
+        for (const string& no : {string("../../x"), string(), id + "0", string("0123456789ABCDEF0123456789ABCDEF")})
+            assert(refusal([&] { locate(no); }) == "Invalid model selection." && asked.empty());
+        for (const string& bad : {string(), string("<html>"), string("[]"), string("{}"), string(300000, '['), string(R"({"glb":{"url":"https://example.invalid/a.glb","size":5}})")}) {
+            answers[first] = bad;
+            assert(!refusal([&] { locate(); }).empty() && asked.size() == 1);
+        }
+        answers[first] = site(7000, 6000, 5000);
+        for (const string& bad : {string(), string("{}"), string(R"({"url":"http://media.sketchfab.com/a"})"), string(R"({"url":"https://example.invalid/a.glb","size":5})"), R"({"url":")" + cdnFile + R"(","size":900000000})"}) {
+            answers[archive("glb", id, "&textureMaxResolution=2048")] = bad;
+            assert(!refusal([&] { locate(); }).empty() && asked.size() == 2);
+        }
+        puts("PASS the address of a model's file: at most two questions, one address of Sketchfab's hosts, or a refusal");
+    }
     return 0;
 }

@@ -280,7 +280,7 @@ bool name_in(uint64_t key, uint64_t donors, std::string& why)
 
 // ---- the latch (header)
 std::filesystem::path latch() { return folder() / L"trying.txt"; }
-int g_latch = 0;       // 0 not looked at yet, 1 free, 2 set by us, -1 left over twice: pictures off
+int g_latch = 0;       // 0 not looked at yet, 1 free, 2 set by us, 3 the disk refused it, -1 left over twice: pictures off
 int g_ended_there = 0; // how many games in a row ended while the latch stood, up to this one
 double g_tried_at = 0;
 constexpr double LATCH_FOR = 12;  // s after the last step it goes away by itself: the piece is built within seconds
@@ -317,20 +317,80 @@ bool latched(std::string& why)
         why = "the game ended the last two times a garment was put on with its own picture. To try again, delete modmee_garments\\live\\pictures\\trying.txt";
     return g_latch < 0;
 }
+std::string note_text(const std::string& label) { return std::string(CORE_VERSION) + "\n" + label + "\n" + std::to_string(g_ended_there + 1) + "\n"; }
+bool write_note(const std::filesystem::path& file, const std::string& text)
+{
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    try {
+        mgs::write_text_atomic(file, text);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+// notes_beside (0.42.6): the note has to be on the disk before the first step, and it goes there the safe way: a stage, read
+// back, renamed with the disk's own word for it. That stood in one step with the rest: 19 ms once in the runs of 23
+// December, 16 of them before the game had the picture (not proven: the game's own loader is in there too). Now the file
+// lane writes it while the garment waits, and the garment goes on in the tick that sees it there (noted()).
+struct Noting {
+    std::filesystem::path file;
+    std::string text;
+    double since = 0;
+    bool kept = false;
+    std::atomic<bool> done{false};  // set last
+};
+std::shared_ptr<Noting> g_noting;
+constexpr double NOTE_MOST = 10;  // s the garment waits; then trying() waits for the disk itself, as in 0.42.5
+void note_down()  // what became of it
+{
+    if (!g_noting || !g_noting->done.load(std::memory_order_acquire))
+        return;
+    g_latch = g_noting->kept ? 2 : 3;
+    g_tried_at = g_now;
+    if (!g_noting->kept)
+        logf("garment picture: the note for the next start could not be written");
+    g_noting.reset();
+}
+// May a garment with its own picture go on? false: its note is on the way, ask again in the next tick. Always yes with
+// notes_beside=0, without a thread for it, and where no picture will be tried (ready() says why).
+bool noted(const std::string& label)
+{
+    if (!g_cfg.notes_beside)
+        return true;
+    if (!g_noting) {
+        std::string why;
+        if (g_latch >= 2 || !g_cfg.garment_picture || g_off || iris_live::pool::g_fault || latched(why) || !abi(why))
+            return true;
+        auto n = std::make_shared<Noting>();
+        n->file = latch(), n->text = note_text(label), n->since = g_now;
+        if (!g_disk.give([n] {
+                struct Done {
+                    Noting& n;
+                    ~Done() { n.done.store(true, std::memory_order_release); }
+                } over{*n};
+                n->kept = write_note(n->file, n->text);
+            }))
+            return true;
+        g_noting = std::move(n);
+        return false;
+    }
+    note_down();
+    return !g_noting || g_now - g_noting->since > NOTE_MOST;
+}
 void trying(const std::string& label)
 {
+    if (g_noting)  // (it has to be there first)
+        g_disk.wait(), note_down();
     g_tried_at = g_now;
     if (g_latch == 2)
         return;
-    std::error_code ec;
-    std::filesystem::create_directories(folder(), ec);
-    const std::string t = std::string(CORE_VERSION) + "\n" + label + "\n" + std::to_string(g_ended_there + 1) + "\n";
-    try {
-        mgs::write_text_atomic(latch(), t);
+    if (g_latch == 3)  // (said: this garment goes on without it, as before; the next one asks the disk again)
+        g_latch = 1;
+    else if (write_note(latch(), note_text(label)))
         g_latch = 2;
-    } catch (const std::exception&) {
+    else
         logf("garment picture: the note for the next start could not be written");
-    }
 }
 void seen_on()  // the garment is on, it was given up without a fault, or the game ends as it should
 {
@@ -341,8 +401,16 @@ void seen_on()  // the garment is on, it was given up without a fault, or the ga
     g_latch = 1, g_ended_there = 0;
 }
 
+void over()  // the game ends as it should: no note stays, also not one that is on its way
+{
+    if (g_noting)
+        g_disk.wait(), note_down();
+    seen_on();
+}
+
 void tick()
 {
+    note_down();
     if (g_latch == 2 && g_now - g_tried_at > LATCH_FOR)
         seen_on();
 }

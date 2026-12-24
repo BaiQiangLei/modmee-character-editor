@@ -9,7 +9,8 @@
 //               (body_presets.inc take: the body preset machine, picked straight from the row); "Their height too"
 //               (copy_height, off by default) brings the person's height with it
 //   Head        their head and face (head skin) on the character's own body, hair and clothes (Copy face, face_copy_ui.inc,
-//               ported from 7a5f22a; on Lucia wearing a whole look: the look's "head from" path, cc_pick_head)
+//               ported from 7a5f22a; on Lucia wearing a whole look: the look's "head from" path, cc_pick_head);
+//               "Their body too" (copy_head_body, off by default) brings their body in the same press, as Body does
 //   Hair        hairstyle, hair colour, beard, eyebrows and their colours (wardrobe kinds 31-35)
 //   Makeup & tattoos  makeup, nails, tattoos (kinds 36-38)
 // Each mode is one Undo step that names what it undoes. Adults only throughout: every donor is a person record through the
@@ -27,6 +28,8 @@ std::string walk_take_text(uint64_t m);
 constexpr int CPY_HAIR_KINDS[] = {31, 32, 33, 34, 35};  // hairstyle, hair colour, beard, beard and brow colour, eyebrows
 constexpr int CPY_MAKEUP_KINDS[] = {36, 37, 38};        // makeup, nails, tattoos
 int cpy_mode() { return std::clamp(g_cfg.copy_mode, 0, CPY_N - 1); }
+bool cpy_both() { return g_cfg.copy_head_body && cpy_mode() == CPY_HEAD; }  // "Their body too" under Copy > Head
+const char* cpy_what() { return cpy_both() ? "head and body" : CPY_WHAT[cpy_mode()]; }  // what a click copies now
 bool cpy_wd_mode(int m) { return m == CPY_CLOTHES || m == CPY_HAIR || m == CPY_MAKEUP; }  // a wardrobe change (cc_press's Undo step)
 std::string cpy_who() { return g_cc_who == PERSCHAR_JASON ? "Jason" : "Lucia"; }
 std::string cpy_his() { return g_cc_who == PERSCHAR_JASON ? "his" : "her"; }
@@ -68,6 +71,8 @@ std::string cpy_donor(const CcRow& r, PersonRead& donor, std::string& name)
         std::string why;
         if (donor.items.size() < 3 || model_child(donor.model) || !src_adult(donor.items, p, donor.model, why))
             return "This person could not be checked as an adult. Nothing changed.";
+        if (const std::string no = group_nearest(donor.model); !no.empty())
+            return no;
         if (!person_known(donor.model)) {
             person_save({donor.model, src_stature(p), frame_of(p), donor.items, {}, false, equipped_outfit(person)});
             fc_checked_forget(donor.model);
@@ -278,7 +283,7 @@ std::string cpy_take_text(int mode, int i, int& budget)
     case CPY_HEAD:
         if (!body || !sex || other)
             return std::string(sex == 2 ? "a man's" : "a woman's") + " head - other sex: not offered";
-        return with("head and face");
+        return with(cpy_both() ? "head and body" : "head and face");
     case CPY_WALK:  // walkstyle: any adult's walk (no sex rule: a walk fits any body)
         return with(walk_take_text(m));
     default:
@@ -448,8 +453,12 @@ void cpy_body(const CcRow& r)
         logf("copy modes: body from %s refused - %s", name.c_str(), why.c_str());
         return;
     }
-    if (g_cfg.body_keeps_face && had != donor.model && body_preset::shape_values(had, false, true))
-        cc_touch();  // the shape of the body before goes with it, in the step take() made (its head's from an older version too)
+    // the shape of the body before goes with it, in the step take() made (its head's from an older version too). The same
+    // person's body again, after another head or look: just what an older version wrote of their head
+    const bool again = had == donor.model;
+    const int off = g_cfg.body_keeps_face && (!again || g_cfg.shape_goes_too) ? body_preset::shape_values(had, again, true) : 0;
+    if (off)
+        cc_touch();
     // 12-15 live: the body pieces alone carry little of a body's
     // shape - the shape is the person's body controls (their record's dofs, the same values their whole look writes:
     // "shape: wrote N body controls (game value -> the person's)"): they become the editor's body sliders, in the same Undo
@@ -485,6 +494,7 @@ void cpy_body(const CcRow& r)
                            : tall   ? " (their height too, their shape is not read yet: 'Read everyone once')"
                                     : " (their shape is not read yet: 'Read everyone once')";
     g_cc_note = "Putting " + name + "'s body on " + cpy_who() + with + " - " + cpy_his() + " head, hair and clothes stay." +
+                (again && off ? " " + cpy_who() + "'s own head shape is back too." : "") +
                 (less ? cpy_small_note() : g_cfg.copy_height && !tall ? CPY_NO_HEIGHT : "") + (skin.empty() ? "" : " " + skin) + " Undo (Ctrl+Z) goes back.";
     logf("copy modes: body from %s (model %016llx) asked for on %s - %d of their body controls become the sliders%s%s; %d values that are not the body's left out%s", name.c_str(),
          static_cast<unsigned long long>(donor.model), cpy_who().c_str(), shaped,
@@ -564,16 +574,117 @@ void cpy_everything(const CcRow& r)
     }
     if (r.arg < 0 || r.arg >= static_cast<int>(g_people.size())) return;
     lc_arm(r.arg);  // their clothes too, once the look is on (lc_tick: one Undo step)
-    if (body_preset::saved.body) {
-        body_preset::select({});
-        cc_touch();
-    }
+    body_preset::drop();  // (with its shape: this person brings their own)
     if (g_cc_zone[0] || g_cc_zone[1] || g_cc_zone[2]) {  // bodysteal: a whole look's head and body are one person's - no skin match
         g_cc_zone[0] = g_cc_zone[1] = g_cc_zone[2] = 0;
         cc_touch();
     }
     lc_staged();  // synchronous refusal must restore the cleared body and skin
     cc_pick_person(r.arg);
+}
+
+// ---- "Their body too" under Copy > Head (modmee.ini copy_head_body, off by default; 0.42.6, an idea of pull request #139):
+// the copies behind Body and Head with one press. Both make their own checks as before (the adults-only record, the list of
+// values that belong to a body, a head of the body's own sex). The head's are asked before the body goes on, so that a person
+// one of the two is refused for changes nothing. One Undo step takes both off.
+// GUESS: nobody has seen a head and a body go on in one re-dress.
+void cpy_one_step(std::vector<CcSnap>& steps, const std::string& what)  // steps: the Undo list from before the two copies
+{
+    steps.push_back(std::move(g_cc_undo.front()));  // how it was before the first of them
+    steps.back().what = what;
+    if (steps.size() > 60)
+        steps.erase(steps.begin());
+    g_cc_undo.swap(steps);
+    g_cc_undo_key = 0;
+}
+void cpy_head_body(const CcRow& r)
+{
+    const std::string who = cpy_who();
+    if (cc_look_now() != -1 && !fc_on_looks()) {
+        g_cc_note = who + " wears a whole look: a head and a body together go onto " + who + "'s own look. Choose Everything, then '" + who +
+                    "'s own look' first. Nothing changed.";
+        return;
+    }
+    PersonRead donor;
+    std::string name;
+    FcDonor d;
+    bool head_on = false;  // (they have this head already: the body alone)
+    std::string why = cpy_donor(r, donor, name);
+    if (why.empty())
+        why = fc_person_donor(r, d);
+    if (why.empty())
+        why = fc_refusal(d, head_on);
+    if (!why.empty() && !head_on) {
+        g_cc_note = why;
+        logf("copy modes: head and body - %s", why.c_str());
+        return;
+    }
+    su_prev_back("copy head and body");  // (as the head alone does: a try-on ends before the Undo step is taken)
+    if (!head_on && fc_pending())
+        fc_cancel("another face");
+    std::vector<CcSnap> steps;
+    steps.swap(g_cc_undo);  // each copy makes a step of its own; the player pressed once
+    g_cc_undo_key = 0;
+    cpy_body(r);
+    if (body_preset::saved.who != g_cc_who || body_preset::saved.body != donor.model ||
+        body_preset::saved.read != group_read_of(donor.model)) {  // refused, cpy_body said why (read: which one of a group, #51)
+        g_cc_undo.swap(steps);
+        return;
+    }
+    if (!head_on)
+        cpy_head(r);
+    const bool head = g_wear.face.on() && g_wear.face.model == donor.model;
+    if (fc_pending() || !head) {  // a preview until Keep (head_copy_stays=0); or their record could not be read a second time
+        if (!head)
+            g_cc_note = name + "'s body is on " + who + ", their head is not: " + g_cc_note;
+        g_cc_undo.empty() ? g_cc_undo.swap(steps) : cpy_one_step(steps, name + "'s body");
+        return;
+    }
+    if (g_cc_undo.empty()) {
+        g_cc_undo.swap(steps);
+        g_cc_note = who + " has " + name + "'s head and body already.";
+        return;
+    }
+    const std::string skin = body_preset::match_skin(("head and body of " + name).c_str());
+    cpy_one_step(steps, name + "'s head and body");
+    const float size = body_preset::size_of(donor.model, donor);  // (their height too, when that is on)
+    g_cc_note = "Copied " + name + "'s head and body onto " + who + " - " + cpy_his() + " hair, makeup and clothes stay." +
+                (donor.dofs.empty() ? " Their shape is not read yet: 'Read everyone once'." : "") +
+                (cpy_too_small(size) ? cpy_small_note() : g_cfg.copy_height && size <= 0 ? CPY_NO_HEIGHT : "") + (skin.empty() ? "" : " " + skin) +
+                " Undo (Ctrl+Z) takes both off.";
+}
+// the own row while the switch is on: whichever of the two is a copy comes off
+void cpy_own_head_body()
+{
+    const std::string who = cpy_who(), his = cpy_his();
+    const uint64_t had = body_preset::saved.who == g_cc_who && body_preset::saved.body != body_preset::original ? body_preset::saved.body : 0;
+    if (!had && !g_wear.face.on()) {
+        g_cc_note = who + " has " + his + " own head and body already.";
+        return;
+    }
+    std::vector<CcSnap> steps;
+    steps.swap(g_cc_undo);
+    g_cc_undo_key = 0;
+    if (g_wear.face.on())
+        fc_restore();
+    if (had && body_preset::take_own().empty())
+        body_preset::own_shape(had);
+    body_preset::match_skin("own head and body back");
+    if (g_cc_undo.empty()) {  // (just a preview taken back: no step)
+        g_cc_undo.swap(steps);
+        return;
+    }
+    cpy_one_step(steps, who + "'s own head and body back");
+    g_cc_note = who + "'s own head and body are going back on. Undo (Ctrl+Z) goes back.";
+    logf("copy modes: %s's own head and body back", who.c_str());
+}
+void cpy_both_press(int chip)  // the switch: what the next click copies, nothing worn changes
+{
+    const bool on = chip >= 0 && chip < 2 ? chip == 1 : !g_cfg.copy_head_body;
+    g_cfg.copy_head_body = on;
+    ini_set("copy_head_body", on ? "1" : "0");
+    g_cc_note = on ? "Copy head brings the person's body too." : "Copy head brings the head only.";
+    logf("copy modes: their body too %s", on ? "on" : "off");
 }
 
 // a person clicked (a row of the list, The nearest person, or "Surprise me: a random person" with its pick)
@@ -594,8 +705,11 @@ void cpy_press_person(const CcRow& r)
     }
     cc_head_pick_end();
     cpy_undo_what.clear();
+    GroupPress group(r);  // the entry means the model's own record (#51)
+    if (!group.ok())
+        return;
     const int mode = cpy_mode();
-    logf("copy modes: %s of %s asked for on %s", CPY_WHAT[mode], r.act == A_NEAREST ? "the nearest person" : r.text.c_str(), cpy_who().c_str());
+    logf("copy modes: %s of %s asked for on %s", cpy_what(), r.act == A_NEAREST ? "the nearest person" : r.text.c_str(), cpy_who().c_str());
     switch (mode) {
     case CPY_ALL:
         cpy_everything(r);
@@ -613,6 +727,10 @@ void cpy_press_person(const CcRow& r)
         cpy_body(r);
         break;
     case CPY_HEAD: {
+        if (cpy_both()) {
+            cpy_head_body(r);
+            break;
+        }
         const size_t before = cpy_steps();
         cpy_head(r);
         if (g_cc_undo.size() != before)  // bodysteal skin match: a head went on (in the head's own Undo step)
@@ -777,6 +895,10 @@ void cpy_own()
         return;
     }
     if (mode == CPY_HEAD) {
+        if (cpy_both() && cc_look_now() == -1) {
+            cpy_own_head_body();
+            return;
+        }
         if (g_wear.face.on()) {
             const size_t before = cpy_steps();
             fc_restore();
@@ -818,7 +940,9 @@ void cpy_set_mode(int chip)
         "Copy makeup and tattoos: clicking a person puts on their makeup, nails and tattoos only.",
         "Copy walk: clicking a person gives their walking style only - walking, running and jumping. Fighting stays yours.",
     };
-    g_cc_note = m == CPY_BODY && g_cfg.copy_height ? "Copy body: clicking a person puts on their body and height only." : SAY[m];
+    g_cc_note = m == CPY_BODY && g_cfg.copy_height ? "Copy body: clicking a person puts on their body and height only."
+              : cpy_both()                         ? "Copy head: clicking a person puts on their head and body only."
+                                                   : SAY[m];
     logf("copy modes: mode %d (%s)", m, CPY_WHAT[m]);
 }
 // the help line under the chips: what a click does now
@@ -829,7 +953,10 @@ std::string cpy_help()
     case CPY_ALL: return "Click a person: " + who + " gets their whole look - head, body, hair, makeup - and their clothes. " + who + "'s own clothes come off.";
     case CPY_CLOTHES: return "Click a person: " + who + " wears their clothes and accessories. Everything else stays " + his + " own.";
     case CPY_BODY: return "Click a person: " + who + (g_cfg.copy_height ? " gets their body and height. " : " gets their body. ") + who + "'s head, hair and clothes stay.";
-    case CPY_HEAD: return "Click a person: " + who + " gets their head and face. " + who + "'s hair, makeup, body and clothes stay.";
+    case CPY_HEAD:
+        if (cpy_both())
+            return "Click a person: " + who + (g_cfg.copy_height ? " gets their head, body and height. " : " gets their head and body. ") + who + "'s hair, makeup and clothes stay.";
+        return "Click a person: " + who + " gets their head and face. " + who + "'s hair, makeup, body and clothes stay.";
     case CPY_HAIR: return "Click a person: " + who + " gets their hairstyle, hair colour, beard and eyebrows. Nothing else changes.";
     case CPY_WALK: return "Click a person: " + who + " walks, runs and jumps like them. Fighting, aiming and weapons stay " + his + ".";
     default: return "Click a person: " + who + " gets their makeup, nails and tattoos. Nothing else changes.";

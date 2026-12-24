@@ -32,7 +32,7 @@ struct WardrobeBackend1021 {
         std::string ref;
         std::vector<uint32_t> bad_h;
 #ifdef MODMEE_LOCAL_GARMENTS
-        const auto physical=inkpair::request(want,this);
+        const auto physical=eye_piece::request(inkpair::request(want,eye_piece::wearer(this)),this);
         insert_items(c,physical,&bad,&ref,&bad_h);
 #else
         insert_items(c, want, &bad, &ref, &bad_h);

@@ -454,6 +454,10 @@ inline bool preset_field(std::string_view key,std::string_view value,bool jason)
         const auto model=next();
         return fixed(model,16) && model!="0000000000000000" && fixed(next(),8) && value.empty();
     }
+    if (key=="groupread") {  // one person of a group (group_pick_menu.inc)
+        const auto model=next(),read=next();
+        return fixed(model,16) && model!="0000000000000000" && fixed(read,8) && read!="00000000" && value.empty();
+    }
     if (key=="bodypreset") {
         auto who=next();
         auto look=next();
@@ -624,7 +628,7 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
             f.body.push_back("look ");  // (their own look: kept as the editor writes it - "look " - r301, the round trip lost it)
             continue;
         }
-        if (saved && (k=="skinzone" || k=="finish1" || k=="bodypreset" || k=="copyfrom" || k=="full_look" || k=="lookmodel" || k=="walkstyle")) {
+        if (saved && (k=="skinzone" || k=="finish1" || k=="bodypreset" || k=="copyfrom" || k=="full_look" || k=="lookmodel" || k=="groupread" || k=="walkstyle")) {
             if (!preset_field(k,val,f.h.who=="jason")) {
                 f.why="invalid "+k+" or wrong character target";
                 return false;

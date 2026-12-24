@@ -108,7 +108,7 @@ namespace browser { struct { bool open = false, direct = false; } b; void rows(C
 }
 """ + tick + rows + aim + press + r"""
 // ---- the panel
-struct { int scroll = 0, drag = -1, last_sel = -1, last_tab = -1, lastFits = 0, fitsScroll = 0; uint32_t last_top = 0; } w;
+struct { int scroll = 0, drag = -1, last_sel = -1, last_tab = -1, lastFits = 0, fitsScroll = 0; uint32_t last_top = 0; float scroll_s = 0; bool sel_shown = false; } w;
 struct { int top, bot; } L;
 CcView shown;
 int cc_row_y(int i) { int y = 0; for (int k = 0; k < i; ++k) y += cc_row_h(shown.rows[k]); return y; }

@@ -85,6 +85,7 @@ struct {std::string label;} g_npc;
 struct CcDoll{enum {Off,On}st=On;bool model=false,veiled=false,want=false;uint32_t want_who=0,who=1;uintptr_t ptr=1;} g_doll;
 bool g_npc_browse=false,g_wear_cross=false,g_su_reselect=false,cc_file_blocked=false,g_ui3_more=false;
 int g_ui3_slot_more=0,g_ui3_outfit_more=0,g_focus_slot=0;
+namespace group_pick{std::string sign(){return{};}}  // the other people of one group (#51): group_pick.py
 uint32_t g_wd_gen=1,g_tb_gen=1;
 int g_wd_sel[5]={0,1,2,3,4};
 std::string g_cc_note;
@@ -122,7 +123,7 @@ bool su_conf_pending(const CcRow&){return false;}
 bool su_row_deletable(const CcRow&){return false;}
 bool cc_people_edit(){return false;}
 namespace body_preset{bool browsing=false;bool storyKey(int){return false;}}
-enum {CPY_ALL};int cpy_mode(){return CPY_ALL;}const char* const CPY_WHAT[]={""};
+enum {CPY_ALL};int cpy_mode(){return CPY_ALL;}const char* const CPY_WHAT[]={""};const char* cpy_what(){return "";}
 struct Setting{std::string desc;};std::vector<Setting> su_settings(){return {};}
 void cc_who_ask(int){}
 void su_kind_pick(int){}

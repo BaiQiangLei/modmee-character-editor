@@ -81,11 +81,20 @@ bool not_offered(uint64_t) { return false; }
 enum { A_NONE = 0, A_PERSON = 77 };
 constexpr int WD_N = 40;
 enum { CPY_ALL, CPY_CLOTHES, CPY_BODY, CPY_HEAD, CPY_HAIR, CPY_MAKEUP, CPY_WALK, CPY_N };
+bool cpy_both() { return false; }  // ("Their body too" is off: tests/copy_modes.py)
 struct CpyNow { uint64_t head = 0, body = 0, clothes = 0, hair = 0, makeup = 0; };
 int wd_body_sex() { return g_cc_who == PERSCHAR_JASON ? 2 : 1; }
 std::string walk_take_text(uint64_t) { return "their walk"; }
 struct CpyTake { bool ok = true; int clothes = 0, acc = 0, tattoos = 0; bool kinds[WD_N] = {}; };
 const CpyTake* cpy_take_of(uint64_t, int&) { static CpyTake t; t.clothes = 3; return &t; }
+namespace group_pick {  // the other people of one group (#51): the real rows run in group_pick.py. Counted here: how often a page asks for them.
+size_t asked = 0;
+int looking() { return -1; }
+uint64_t model_at(int) { return 0; }
+int entry() { return ++asked, -3; }  // (somebody is worn who is not on the list)
+void rows(CcView&, int i, uint64_t) { asked += i >= 0; }
+void cursor(const CcView&) {}
+}
 ''' + lower + people + part(wear, "int wd_sex_of_model(uint64_t m)", "// The body main character") + \
     part(copy, "std::string cpy_row_on(uint64_t m, const CpyNow& n)", "// ---- what the mode takes from a person") + \
     part(copy, "std::string cpy_take_text(int mode, int i, int& budget)", "// ---- Hair, Makeup & tattoos: the person's") + \
@@ -158,9 +167,9 @@ int main(int, char** arg)
         g_cc.f_who = g_who_played, g_cc.f_sex = all ? 0 : 1;
         page(v, CPY_ALL, true, -1, now);  // (the first build may look everyone up)
         same(v, CPY_ALL, 1);
-        asked = tags = sexes = walked = 0;
+        asked = tags = sexes = walked = group_pick::asked = 0;
         page(v, CPY_ALL, true, -1, now);
-        const size_t a = asked, t = tags, s = sexes, w = walked;
+        const size_t a = asked, t = tags, s = sexes, w = walked, g = group_pick::asked;
         using clock = std::chrono::steady_clock;
         double best = 1e9;
         for (int r = 0; r < 60; ++r) {
@@ -172,6 +181,7 @@ int main(int, char** arg)
                v.rows.size(), all ? "everyone" : "women", best, t, s, w, a);
         if (t || s) printf("  FAIL people who did not change are looked up again\n"), ++bad;
         if (w) printf("  FAIL the list is walked to find a person whose number is known\n"), ++bad;
+        if (g > 1) printf("  FAIL %zu times a page asks whose group is open (each walks the list)\n", g), ++bad;
         if (a > v.rows.size() * 3) printf("  FAIL memory is asked for more than three times a row\n"), ++bad;
     }
     // every choice of the Copy row, on both of them

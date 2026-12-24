@@ -290,7 +290,14 @@ bool ix_export_slot(int n, std::filesystem::path* out_path = nullptr, const std:
             std::string why;
             if (std::any_of(rec.begin(), rec.end(), [&](const std::string& l) { return l.rfind("person " + ix::hex64(fm), 0) == 0; }))
                 continue;
-            if (!person_load(fm, r, &why) || rec.size() + r.items.size() + 1 > 590) {
+            const GroupOwn own(fm);
+            uint32_t read = 0;  // the person of a group whose face it is (#51; 0: the model's own record)
+            for (const std::string& l : body)
+                if (uint64_t gm = 0; group_line(l, gm, read) && gm == fm)
+                    break;
+                else
+                    read = 0;
+            if (!person_load(fm, r, &why, read) || rec.size() + r.items.size() + 1 > 590) {
                 logf("impex: character %d - the record of its copied face's person %016llx is not sent (%s): a PC that never read them gets the character without that face",
                      n, static_cast<unsigned long long>(fm), why.empty() ? "missing or too long" : why.c_str());
                 continue;
@@ -332,6 +339,7 @@ bool ix_export_person(uint64_t model, std::filesystem::path* out_path = nullptr,
     }
     std::vector<std::string> rec;
     if (look) {
+        const GroupOwn own(look);  // (#51)
         PersonRead r;
         std::string why;
         if (person_load(look, r, &why)) {
@@ -627,6 +635,7 @@ bool ix_rec_ensure(const ix::File& f, uint64_t look, std::string& why)
         return true;
     if (model_child(look))
         return why = "adults only", false;
+    const GroupOwn own(look);  // (#51: the file's record never takes the place of somebody chosen from that group)
     PersonRead r;
     if (person_known(look))
         return person_load(look, r, &why);

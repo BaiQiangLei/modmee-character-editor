@@ -534,6 +534,7 @@ inline bool (*g_bp_head_copied)(uint32_t who, uint32_t head) = nullptr;
 // for story_repair.inc's one re-establish of an outfit record that reads empty. Null in the tests that do not set them.
 inline bool (*g_bp_own_back)(uint32_t who, std::vector<Item>& items, const char* why) = nullptr;
 inline std::vector<Item> (*g_story_outfit_back)(uint32_t who) = nullptr;
+inline uint32_t (*g_bp_read)(uint64_t model) = nullptr;  // which person of that group (group_pick.inc sets it; null: 0)
 inline bool (*g_bp_back_on)() = nullptr;  // modmee.ini body_back (body_presets.inc sets it; null: off, as test18)
 // bodysteal GUESS (body_align=2, off): the place only Lucia's story outfit fills ("fp" in the rig check line, her
 // 343c3d48): no adult person's piece takes it (people_slots.inc: 0 of 3562 pieces). Read as her hands and feet.
@@ -544,6 +545,7 @@ using Shape = std::vector<std::pair<uint32_t,float>>;
 struct Choice {
     uint32_t who = 0;
     uint64_t look = 0, head = 0, body = 0;
+    uint32_t read = 0;  // the person of the body's group (0.42.6, #51); 0: whoever the model's own record is
     bool operator==(const Choice&) const = default;
 };
 constexpr uint64_t original = ~uint64_t(0);

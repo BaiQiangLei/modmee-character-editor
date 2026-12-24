@@ -319,6 +319,12 @@ const garment_picture::Checked* picture(const std::filesystem::path& dir)
     const auto k = find(dir);
     return k && k->files->done && k->files->has_picture && k->files->stamp == stamp(dir) ? &k->files->picture : nullptr;
 }
+// Its name in its plan (empty: it was not made ready here).
+std::string label(const std::filesystem::path& dir)
+{
+    const auto k = find(dir);
+    return k && k->files->done && k->files->plan_ok && !k->files->plan.empty() ? k->files->plan.front().label : std::string();
+}
 // core_shutdown, after g_prep's thread has ended
 void stop()
 {

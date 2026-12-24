@@ -16,6 +16,8 @@ src = root / 'source/src'
 plugin, creator = (src / 'plugin.cpp').read_text(), (src / 'creator.inc').read_text()
 have = (src / 'offnote.inc').is_file()          # (0.42.4 has none: the branch alone, a press changes nothing)
 note = (src / 'offnote.inc').read_text() if have else ''
+if (src / 'note_window.inc').is_file():         # the window, shared with the loader's note (tests/vise_note.py)
+    note = note.replace('#include "note_window.inc"\n', (src / 'note_window.inc').read_text())
 
 def cut(text, first, after):
     i = text.index(first)

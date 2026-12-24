@@ -3,7 +3,8 @@
 Up to 0.42.4 Custom clothing said "modmee_garment.exe is missing ... (reinstall this build)" or "it did not start (error 225)":
 the player installed again, the virus scanner took the file again. The lines of garment_studio.inc that find this when
 they start a program run here, for both programs and for the answers of Windows that matter.
-0.42.5 does not have modmee_online.exe: then F5 says that, and nothing about a scanner or a broken installation.
+Since 0.42.6 modmee_online.exe is the sign-in window and nothing else: its words begin with what works without it. A package may
+come without it, so when it is not there F5 says only that: no fault, no virus scanner, nothing to install again.
 """
 from pathlib import Path
 import subprocess
@@ -55,22 +56,28 @@ void look(const char* what, bool started, const std::string& why, std::initializ
 int main()
 {
     std::string why;
+    const char* only = "Only the sign-in window is missing: search works, and so do downloads with an API token. ";
+    const auto first = [&] { if (why.rfind(only, 0)) printf("FAIL the first line: %s\n", why.c_str()), ++fails; };
     bool r = gone(false, why);
-    look("the converter is not there", r, why, {"modmee_garment.exe is missing", "plugins\\modmee_core", "virus scanner", "Leave it on", "#116"}, {"modmee_online"});
+    look("the converter is not there", r, why, {"modmee_garment.exe is missing", "plugins\\modmee_core", "virus scanner", "Leave it on", "#116"}, {"modmee_online", "sign-in", "API token"});
     r = gone(true, why);
-    look("the online part is not in this version", r, why, {"modmee_online.exe is not part of 0.42.5", "no search, sign-in or downloads", "inside the editor with the next version", "Importing your own files works as before"},
-        {"modmee_garment", "missing", "scanner", "Leave it on", "#116", "reinstall", "error"});
+    look("the sign-in window is not there", r, why, {"There is no sign-in window in this installation (modmee_online.exe).", "Search works without it", "API token"},
+         {"modmee_garment", "scanner", "missing", "install this", "#116"});
     for (DWORD e : {225ul, 226ul}) {
         r = blocked(false, e, why);
-        look("Windows names a virus", r, why, {"your virus scanner blocks modmee_garment.exe", "(error 22", "Leave it on", "#116"}, {});
+        look("Windows names a virus", r, why, {"your virus scanner blocks modmee_garment.exe", "(error 22", "Leave it on", "#116"}, {"sign-in", "API token"});
+        r = blocked(true, e, why); first();
+        look("Windows names a virus in the sign-in window", r, why, {"Your virus scanner blocks modmee_online.exe", "(error 22", "Leave it on", "#116"}, {"modmee_garment"});
     }
     for (DWORD e : {5ul, 1260ul, 4551ul}) {
-        r = blocked(true, e, why);
-        look("Windows refuses", r, why, {"Windows does not let modmee_online.exe start", std::to_string(e).c_str(), "Most often", "Leave it on", "#116"}, {"your virus scanner blocks"});
+        r = blocked(true, e, why); first();
+        look("Windows refuses", r, why, {"Windows does not let modmee_online.exe start", std::to_string(e).c_str(), "Most often", "Leave it on", "#116"}, {"our virus scanner blocks"});
     }
     // not a scanner's doing, as far as anybody can tell: no blame
     r = blocked(false, 193, why);
     look("another error", r, why, {"it did not start (error 193)"}, {"scanner"});
+    r = blocked(true, 193, why); first();
+    look("another error of the sign-in window", r, why, {"It did not start (error 193)"}, {"scanner"});
     puts(fails ? "FAILED" : "PASS");
     return fails != 0;
 }

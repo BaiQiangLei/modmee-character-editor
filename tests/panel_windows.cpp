@@ -505,6 +505,9 @@ static int clothing_steps() {
         CL_CHECK(captureAccount(L"account-free.png",mb::Character)&&find(mb::Load)>=0&&v.rows[find(mb::Character)].value=="Preview full model",134,"free slot and clothing");
         makeSlot(7);mb::refreshSlots(true);
         CL_CHECK(mb::full(),134,"8/8 again");
+        // A search takes the same page while it runs, in the editor itself (0.42.6): the panel draws on, and Cancel stays.
+        mb::b.busy=true;mb::b.mode="search";mb::b.step="Searching models";mb::b.pct=5;
+        CL_CHECK(captureAccount(L"models-searching.png",mb::Stop),134,"a search that runs");
         mb::b.busy=true;mb::b.mode="load";mb::b.step="Downloading a self-contained GLB";mb::b.pct=35;
         CL_CHECK(captureAccount(L"account-load.png",mb::Stop),134,"direct download mock");
         mb::b.busy=false;mb::b.mode.clear();mb::b.pct=0;
@@ -512,6 +515,29 @@ static int clothing_steps() {
         CL_CHECK(captureAccount(L"account-out.png",mb::Login)&&find(mb::Load)<0,134,"signed out");
         mb::b.message="Sign-in expired. Try again.";
         CL_CHECK(captureAccount(L"account-expired.png",mb::Login)&&mb::b.selected==0&&g_cc.search=="Jacket",134,"expired on same result");
+        // The program of the sign-in window cannot start: the page says that only this window is missing, and shows the other way in.
+        mb::b.message=gstudio::helper_words(true,true,225);
+        CL_CHECK(captureAccount(L"account-no-program.png",mb::Login)&&find(mb::TokenPage)==find(mb::Login)+1&&helpWith("Only the sign-in window is missing"),134,
+            "no program for the sign-in window");
+        // A package without that window: the token is the one way to download, and an older version's sign-in can be ended.
+        mb::b.message.clear();mb::b.window=false;
+        CL_CHECK(captureAccount(L"account-no-window.png",mb::TokenPage)&&find(mb::Login)<0&&find(mb::Logout)<0&&helpWith("use your Sketchfab API token"),134,
+            "a model in a package without the sign-in window");
+        mb::b.before=true;
+        CL_CHECK(captureAccount(L"account-no-window-old.png",mb::Logout)&&find(mb::TokenPage)==find(mb::Logout)+1&&find(mb::Login)<0,134,"the sign-in of an older version");
+        mb::b.before=false;mb::b.tokenPage=true;
+        CL_CHECK(captureAccount(L"account-token-only.png",mb::TokenPaste)&&helpWith("There is no sign-in window in this installation"),134,"the page for an API token without that window");
+        mb::b.tokenPage=false;mb::b.window=true;
+        // The second way in (0.42.6): the player's own API token, made up here. The page shows dots.
+        mb::b.message.clear();mb::b.tokenPage=true;
+        CL_CHECK(captureAccount(L"account-token.png",mb::TokenPaste)&&find(mb::Login)<0&&find(mb::Load)<0&&find(mb::TokenRemove)<0,134,"the page for an API token");
+        {const std::string made="made-up-for-a-picture";mb::token=mgs::models::Token::from(made.data(),made.size());}
+        mb::b.message="Your API token is in. You can import models now, until the game ends.";
+        CL_CHECK(captureAccount(L"account-token-in.png",mb::Back)&&find(mb::TokenRemove)>=0&&find(mb::TokenPaste)<0,134,"a token that is in");
+        for(const auto& r:v.rows)for(const auto& s:{r.text,r.value,r.var,r.sub})CL_CHECK(s.find("made-up")==std::string::npos,134,"a token is dots on the page");
+        mb::b.tokenPage=false;mb::b.message.clear();
+        CL_CHECK(captureAccount(L"account-token-model.png",mb::Load)&&find(mb::Login)<0&&find(mb::Character)>=0,134,"a model with a token");
+        mb::token.wipe();
         mb::b.configured=false;mb::b.message.clear();mb::jump();
         v.base=baseName;
         CL_CHECK(gs_models_back()&&models()&&g_cc.sel==first,134,"Back returns focus");
@@ -829,6 +855,8 @@ static bool pointer_test() {
 #include "pages_windows.inc"
 int main(int argc,char** argv) {
     g_page_patience=5000;  // (the pages' lists are read beside the game: here a page waits for them, however busy the PC is)
+    // F5 Models looks for the sign-in of this Windows account below LOCALAPPDATA: here there is never one.
+    _wputenv_s(L"LOCALAPPDATA",(std::filesystem::temp_directory_path()/L"modmee-no-account").c_str());
     if(argc==3 && !strcmp(argv[1],"--pages"))return pages_test(argv[2]);
     if(argc==2 && !strcmp(argv[1],"--gtafits"))return fits_test();
     if(argc==2 && !strcmp(argv[1],"--finder"))return finder_test();

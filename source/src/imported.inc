@@ -371,6 +371,9 @@ void press(int action,int i){
         const auto now=GetTickCount64();
         if(removeArmed!=i||now>=removeUntil){removeArmed=i;removeUntil=now+4000;return;}
         removeArmed=-1;
+        // Windows moves no folder while a file in it is open, and the look at the folders beside the game opens some: it ends
+        // first, as on the Models page. Half a second at most; an answer that comes later is dropped (rescan).
+        placesLook.take(0,std::chrono::milliseconds(500));
         ms::Result done;
         try{done=ms::remove(g_dir,i,ms::stampNow());}catch(...){done=ms::refuse("Could not remove the character. Nothing changed.");}
         if(done.outcome!=ms::Outcome::Refused){

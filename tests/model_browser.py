@@ -1,5 +1,5 @@
 """Self-created GLB and VRM-format fixtures. No network, credentials or game."""
-import json, os, struct, subprocess, sys, tempfile
+import json, os, re, struct, subprocess, sys, tempfile
 from pathlib import Path
 from _garment_fixtures import rigged_shirt_glb
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +25,10 @@ if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--export':
         fixtures(Path(sys.argv[2]))
     else:
+        # Retry stands on the page only for messages browser.inc knows. The check below asks it with the words of net_windows.cpp.
+        words=re.search(r'WinHttpReceiveResponse\(call\.h,\s*nullptr\)\)\s*fail\("([^"]+)"\)',
+                        (ROOT/'source/src/models/net_windows.cpp').read_text(encoding='utf-8'))
+        assert words and f'NoAnswer="{words[1]}"' in (ROOT/'tests/model_browser.cpp').read_text(encoding='utf-8'),words
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)
             fixtures(folder/'fixtures')

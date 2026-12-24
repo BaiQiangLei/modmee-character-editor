@@ -12,7 +12,10 @@
 #include <vise.hpp>
 #include "vise_compat.hpp"
 #include "script_host.hpp"
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <memory>
 
 #include <cstdarg>
 #include <cstdio>
@@ -21,6 +24,7 @@
 #include <string>
 
 namespace {
+#include "note_window.inc"
 
 using init_fn = int (*)(const vise_host_api_v1*, const wchar_t*);
 using tick_fn = void (*)(double);
@@ -90,12 +94,11 @@ void set_paths(const std::filesystem::path& self)
     g_core_src = g_core_dir / (g_base + L"_core.dll");
 }
 
-// #18: which VISE this is, for the log: the version from vise-bundle.json next to vise_core.dll (the runner bundle
-// ships it; vise_core.dll has no version resource) and the host's ABI against the one this build was made for.
-std::string vise_text(const vise_host_api_v1* host)
+// #18: which VISE this is: the version from vise-bundle.json next to vise_core.dll (the runner bundle ships it;
+// vise_core.dll has no version resource), or "unknown" and why. `core` gets the path of vise_core.dll.
+std::string vise_version(std::filesystem::path& core)
 {
-    std::string ver = "version unknown";
-    std::filesystem::path core;
+    std::string ver = "unknown";
     if (HMODULE m = GetModuleHandleW(L"vise_core.dll")) {
         wchar_t p[MAX_PATH] = {};
         if (GetModuleFileNameW(m, p, MAX_PATH))
@@ -111,14 +114,22 @@ std::string vise_text(const vise_host_api_v1* host)
                 v = strchr(v + 9, '"');
                 const char* e = v ? strchr(v + 1, '"') : nullptr;
                 if (v && e && e - v < 40)
-                    ver = "version " + std::string(v + 1, e);
+                    ver = std::string(v + 1, e);
             }
         } else
-            ver = "version unknown (no vise-bundle.json next to vise_core.dll)";
+            ver = "unknown (no vise-bundle.json next to vise_core.dll)";
     } else
-        ver = "version unknown (vise_core.dll not loaded under that name)";
+        ver = "unknown (vise_core.dll not loaded under that name)";
+    return ver;
+}
+
+// ... and for the log: that version, and the host's ABI against the one this build was made for.
+std::string vise_text(const vise_host_api_v1* host)
+{
+    std::filesystem::path core;
+    const std::string ver = vise_version(core);
     char b[512];
-    snprintf(b, sizeof b, "VISE %s, host ABI %u.%u (table %u bytes) - this build needs ABI %d.%d+ (%u bytes); vise_core.dll: %ls",
+    snprintf(b, sizeof b, "VISE version %s, host ABI %u.%u (table %u bytes) - this build needs ABI %d.%d+ (%u bytes); vise_core.dll: %ls",
              ver.c_str(), host && host->size>=8 ? host->abi_major : 0u, host && host->size>=8 ? host->abi_minor : 0u,
              host ? host->size : 0u, VISE_ABI_MAJOR, int(modmee::compat::editor_minor),
              modmee::compat::editor_bytes, core.empty() ? L"?" : core.c_str());
@@ -287,6 +298,118 @@ void VISE_CALL on_tick(void*, double dt)
         g_core_tick(dt);
 }
 
+// VISE itself is what keeps Modmee off: too old, too new, or without something Modmee needs. The core never runs then, so it can
+// say nothing (offnote.inc is the note for another mod in the way), VISE sends no tick, and up to 0.42.5 only modmee.log told the
+// player why F5 does nothing. Now a note over the game says it and names the VISE that is installed and the one that is needed.
+// It comes by itself, once per start of the game, on a thread of its own that ends with it. No key is read for it.
+// GUESS: how it looks over the game. The words and when it comes: tests/vise_note.py. modmee.ini vise_note=0: only the log.
+namespace vise_note {
+constexpr ULONGLONG SETTLED_MS = 5000;  // the game's window has been in front for so long
+
+struct Note {
+    std::wstring text;
+    HMODULE self = nullptr;
+};
+
+bool wanted()  // the core reads the settings, and the core is not there: this one key from modmee.ini, if the file is there
+{
+    bool on = true;
+    if (FILE* f = _wfopen((g_dir / (g_base + L".ini")).c_str(), L"rb")) {
+        for (char line[512]; fgets(line, sizeof line, f);) {
+            char value[8] = {};
+            if (sscanf(line, " vise_note = %7[0-9a-z]", value) == 1)
+                on = !strcmp(value, "1") || !strcmp(value, "true") || !strcmp(value, "on") || !strcmp(value, "yes");
+        }
+        fclose(f);
+    }
+    return on;
+}
+
+std::wstring words(const vise_host_api_v1* host, const char* missing)
+{
+    const auto wide = [](const std::string& s) {
+        std::wstring w;
+        for (const char c : s)
+            w += c >= ' ' && c <= '~' ? static_cast<wchar_t>(c) : L'?';
+        return w;
+    };
+    const bool told = host && host->size >= 8;  // else not even its interface is known
+    const unsigned major = told ? host->abi_major : 0, minor = told ? host->abi_minor : 0;
+    std::filesystem::path core;
+    const std::string version = vise_version(core);
+    const std::wstring installed = L"Installed: VISE" + (version.rfind("unknown", 0) == 0 ? L", version unknown" : L" " + wide(version)) +
+                                   (told ? L" (plugin interface " + std::to_wstring(major) + L"." + std::to_wstring(minor) + L")" : L"") + L"\n";
+    const wchar_t* off = L", so Modmee stays off and its keys do nothing.\n\n";
+    const wchar_t* needed = L"Needed: VISE 0.3.0 or newer (plugin interface 1.1 or a later 1.x)\n\n";
+    const wchar_t* end = L"This note goes away by itself and does not come again until the next start.";
+    if (told && major <= 1 && (major == 0 || minor < modmee::compat::editor_minor))
+        return std::wstring(L"This VISE is too old for Modmee") + off + installed + needed +
+               L"Close the game, install the newest VISE from github.com/letilav0/VISE and start the game again. If VISE came with your runner, "
+               L"update the runner.\n\n" + end;
+    if (told && major > 1)
+        return std::wstring(L"This VISE is newer than this Modmee knows") + off + installed + needed +
+               L"Get the newest Modmee. If there is none for this VISE yet, go back to the VISE you had before.\n\n" + end;
+    return L"This VISE does not give Modmee everything it needs (missing: " + wide(missing) + L")" + off + installed + needed +
+           L"Press F4. If VISE's own menu does not open either, VISE does not work with this game yet. Update VISE and the runner. If that does not "
+           L"help, please send us modmee.log from the plugins folder.\n\n" + end;
+}
+
+HWND game_window()  // the game's window while it is in front (a small one belongs to whatever starts the game)
+{
+    RECT r{};
+    const HWND wnd = note_window::game_in_front() ? GetForegroundWindow() : nullptr;
+    return wnd && GetClientRect(wnd, &r) && r.right >= 640 && r.bottom >= 360 ? wnd : nullptr;
+}
+
+DWORD WINAPI run(LPVOID given)
+{
+    HMODULE self = nullptr;
+    {
+        const std::unique_ptr<Note> note(static_cast<Note*>(given));
+        self = note->self;
+        HWND game = nullptr;
+        for (ULONGLONG since = 0;;) {
+            Sleep(250);
+            const HWND front = game_window();
+            const ULONGLONG now = GetTickCount64();
+            if (!front || front != game)
+                game = front, since = now;
+            else if (now - since >= SETTLED_MS)
+                break;
+        }
+        const std::atomic<bool> quit{false};
+        note_window::show(game, {L"Modmee did not start", note->text.c_str()}, quit, false);
+    }
+    FreeLibraryAndExitThread(self, 0);  // VISE may have let go of this file long ago: the thread held it
+    return 0;
+}
+
+void say(const vise_host_api_v1* host, const char* missing)
+{
+    if (!wanted())
+        return;
+    // once per start, also when VISE tries this file again (its plugin watch): the name goes with the process
+    const HANDLE once = CreateMutexW(nullptr, FALSE, (L"Local\\ModmeeViseNote_" + std::to_wstring(GetCurrentProcessId())).c_str());
+    if (!once || GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (once)
+            CloseHandle(once);
+        return;
+    }
+    auto note = std::make_unique<Note>();
+    note->text = words(host, missing);
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&run), &note->self))
+        return;
+    const HANDLE thread = CreateThread(nullptr, 0, &run, note.get(), 0, nullptr);
+    if (!thread) {
+        FreeLibrary(note->self);
+        return;
+    }
+    note.release();  // the thread's
+    CloseHandle(thread);
+    logf("a note on the screen says so when the game's window is in front (modmee.ini vise_note=0: none)");
+}
+}  // namespace vise_note
+
 }  // namespace
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
@@ -303,6 +426,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     const vise::Host api(host);
     if (const auto st = modmee::compat::editor(host); st != VISE_OK) {
         logf("NOT STARTED: incompatible or incomplete VISE host (status %d) - %s.", int(st), vise_text(host).c_str());
+        vise_note::say(host, "some of its functions");
         return st;
     }
     const bool tick = api.has_capability("script_tick"), natives = api.has_natives();
@@ -310,10 +434,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         logf("NOT STARTED: this VISE has no %s%s%s - %s. Check VISE in game. The offline host lacks game natives.", tick ? "" : "script_tick",
              !tick && !natives ? " and no " : "", natives ? "" : "natives", vise_text(host).c_str());
         api.log(VISE_LOG_WARN, tick ? "[modmee] not started: VISE has no natives" : "[modmee] not started: VISE has no script_tick");
+        vise_note::say(host, tick ? "natives" : natives ? "script_tick" : "script_tick and natives");
         return VISE_ERR_NOT_SUPPORTED;
     }
     if (const auto st = vise::fill_info(info, "Modmee Character Editor", "0.4.4", "Modmee (built on KLVS and Z-ROX research)"); st != VISE_OK) {
         logf("NOT STARTED: VISE refused the plugin's name (status %d) - %s", int(st), vise_text(host).c_str());
+        vise_note::say(host, "its list of plugins");
         return st;
     }
     std::error_code ec;
@@ -334,6 +460,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     retire_old();
     if (const auto st = api.register_tick(on_tick, nullptr, &g_tick); st != VISE_OK) {
         logf("register_tick failed: %d", int(st));
+        vise_note::say(host, "script_tick");
         g_api=nullptr;
         return st;
     }

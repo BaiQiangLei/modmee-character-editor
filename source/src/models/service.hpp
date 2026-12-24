@@ -117,7 +117,7 @@ inline string saveSketchfab(const fs::path& plugins,const Card& c,const std::vec
     fs::rename(stage,dir);
     return sha;
 }
-inline Page browse(Transport& net,bool hub,const string& query,int filter,const string& cursor,const Job& job){
+template<class Hub> Page browse(Transport& net,Hub hub,const string& query,int filter,const string& cursor,const Job& job){
     if(hub)net.authorize(true);
     job.step(5,"Searching models");
     auto url=searchUrl(hub,query,filter,cursor);
@@ -132,20 +132,34 @@ inline Page browse(Transport& net,bool hub,const string& query,int filter,const 
     }
     return page;
 }
-inline Page acquire(Transport& net,bool hub,const string& id,const string& fingerprint,const fs::path& plugins,const Job& job){
-    if(!ident(id,hub))fail("Invalid model selection.");
-    net.authorize(hub);
-    job.step(5,"Rechecking author and conditions");
-    const string path=hub?"/api/character_models/"+id:"/v3/models/"+id;
-    auto detail=json::parse(net.api(hub,path));
+// The listing as the site has it now: still this model, and still what the player read and agreed to.
+template<class Hub> Card recheck(const V& detail,Hub hub,const string& id,const string& fingerprint){
     const V& model=hub?detail["data"]["character_model"]:detail;
     auto c=parseCard(model,hub);
     if(!c.block.empty())fail(c.block);
     if(c.id!=id || c.fingerprint()!=fingerprint || (hub&&(!no(model["age_limit"]["is_r18"])||
         !no(model["age_limit"]["is_adult"])||!no(model["age_limit"]["is_r15"]))))fail("Listing changed. Search again to review.");
+    return c;
+}
+// A downloaded file: one GLB out of a glTF archive, every check, then kept under its SHA-256.
+inline string store(const fs::path& plugins,const Card& c,std::vector<uint8_t> file,bool gltf,const Job& job){
+    if(gltf){
+        job.step(85,"Packing the glTF files into one GLB");
+        file=gltfzip::pack(std::move(file));
+    }
+    job.step(90,"Checking the model");
+    return saveSketchfab(plugins,c,file,job);
+}
+// VRoid Hub's private preview, and Sketchfab's whole way in one piece. In F5 the parts of Sketchfab's way are jobs of their
+// own (browser.inc): the listing and the file in the editor, the address from the sign-in window, store() in the converter.
+inline Page acquire(Transport& net,bool hub,const string& id,const string& fingerprint,const fs::path& plugins,const Job& job){
+    if(!ident(id,hub))fail("Invalid model selection.");
+    net.authorize(hub);
+    job.step(5,"Rechecking author and conditions");
+    auto c=recheck(json::parse(net.api(hub,(hub?"/api/character_models/":"/v3/models/")+id)),hub,id,fingerprint);
     Page out;
-    job.step(20,hub?"Getting a preview licence":"Requesting a GLB");
     if(hub){
+        job.step(20,"Getting a preview licence");
         const auto license=json::parse(net.api(true,"/api/download_licenses","POST","character_model_id="+id));
         const auto& info=license["data"];
         auto lid=info["id"].str();
@@ -163,28 +177,11 @@ inline Page acquire(Transport& net,bool hub,const string& id,const string& finge
         }catch(...){try{revoke();}catch(...){}throw;}
         revoke();
     }else{
-        // Both answer shapes (delivery.hpp): the API's {"glb":{url}} and the signed-in site's
-        // {"latest":{"glb":[{url:/i/archives/...}]}}, whose same-site address names the signed file.
-        const auto offer=delivery::plan(json::parse(net.api(false,path+"/download")),id);
-        if(offer.kind==delivery::Plan::None)fail(offer.reason);
-        string url=offer.url;
-        long long size=offer.size;
-        if(offer.kind==delivery::Plan::Archive){
-            job.step(28,"Requesting the file address");
-            const auto signedFile=delivery::address(json::parse(net.api(false,offer.url)));
-            url=signedFile.url;
-            if(signedFile.size>=0)size=signedFile.size;
-        }
-        job.step(35,offer.gltf?"Downloading a glTF archive":"Downloading a self-contained GLB");
-        auto data=net.bytes(url,MaxModel);
-        if(size>=0&&size!=(long long)data.size())fail(offer.gltf?"Incomplete glTF archive.":"Incomplete GLB.");
-        std::vector<uint8_t> file(data.begin(),data.end());
-        string().swap(data);
-        if(offer.gltf){
-            job.step(45,"Packing the glTF files into one GLB");
-            file=gltfzip::pack(std::move(file));
-        }
-        out.sha=saveSketchfab(plugins,c,file,job);
+        const auto file=delivery::locate([&](const string& path){return net.api(false,path);},id,job);
+        job.step(35,file.gltf?"Downloading a glTF archive":"Downloading a self-contained GLB");
+        const auto data=net.bytes(file.url,MaxModel);
+        if(file.size>=0&&file.size!=(long long)data.size())fail(file.gltf?"Incomplete glTF archive.":"Incomplete GLB.");
+        out.sha=store(plugins,c,{data.begin(),data.end()},file.gltf,job);
     }
     out.cards.push_back(std::move(c));
     return out;

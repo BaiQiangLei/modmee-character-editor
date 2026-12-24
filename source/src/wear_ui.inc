@@ -4195,6 +4195,7 @@ bool wd_exact_again(uint32_t who)
 // shop or at a barber's (a piece of a picked kind that is new, neither the set's nor what was worn before) go into the set.
 WdPut g_wd_keep;
 bool bs_body_ours_now();  // bodyswap.inc: the played one is on the other body, and this tick runs in the script that made it
+void owed_pick_done(uint32_t who);  // dressgate.inc
 // The wardrobe is at work on the body his look machine looks at (the editor's copy, or the played one): a put-on is
 // asked for, or the set changed a moment ago and the put-on for it comes next. Until that is through, a piece of
 // clothing his look does not have is the wardrobe's to take off (wd_cross_left) - no reason to put the whole look on
@@ -4446,7 +4447,7 @@ void wd_keep_tick()
             g_wd_exact.verify_at=g_now+0.45;
             g_wd_exact.repair={};
         }
-        if (r > 0) resume_before.clear();
+        if (r > 0) resume_before.clear(), owed_pick_done(g_who_played);
         if (r > 0 && !wd_exact_live(g_who_played)) finish_outfit(g_who_played);
         if (r < 0 && wd_exact_live(g_who_played)) {
             const bool partial = !g_wd_exact.before.empty();

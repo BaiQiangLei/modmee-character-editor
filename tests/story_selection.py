@@ -5,6 +5,7 @@ and repair. Native operations, Windows I/O and Jason's Back result are test inpu
 from pathlib import Path
 import subprocess
 import tempfile
+from _group import stand_in
 
 root = Path(__file__).resolve().parents[1]
 src = root / 'source/src'
@@ -117,7 +118,7 @@ void consume_own(){
     assert(false);
 }
 """ + section(editor, 'bool cc_other() {', '\n') + \
-    function(editor, 'int cc_look_now()\n{') + function(editor, 'void cc_pick_person(int k)\n{') + r"""
+    stand_in("group_person_put") + function(editor, 'int cc_look_now()\n{') + function(editor, 'void cc_pick_person(int k)\n{') + r"""
 using Request=std::pair<uint64_t,uint64_t>;
 bool corrupt, reject;
 int applies;

@@ -184,7 +184,7 @@ bool in_owner_script(uint32_t){return true;}
 bool exists(H){return true;}
 std::vector<Item> capture(H){return copy_items;}
 std::string wd_names(const std::vector<uint32_t>&){return "";}
-''' + 'namespace body_preset {struct Choice{};void select(Choice){}}\n' + part('creator.inc', 'struct SuSurprise {', '// ---- Saved outfits') + r'''
+''' + 'namespace body_preset {struct Choice{};void select(Choice){} void drop(){}}\n' + part('creator.inc', 'struct SuSurprise {', '// ---- Saved outfits') + r'''
 std::vector<Item> flat(const WearSet& w){std::vector<Item> r;for(auto& [k,v]:w.kinds)r.insert(r.end(),v.begin(),v.end());return r;}
 void world(){
     if(look_pending>=0 && g_now>=look_until){look_now=look_pending;look_pending=-1;g_bc_want.store(-1);}

@@ -10,6 +10,7 @@ std::atomic<uint64_t> g_tick_beat{0}, g_editor_beat{0};
 std::atomic<bool> g_panel_loading{false};  // the tick saw a loading or black screen and left the game alone
 // When the F5 window itself heard the editor's key; the same, or Esc, or its X.
 std::atomic<uint64_t> g_panel_key{0}, g_panel_asked{0};
+std::atomic<bool> g_panel_over{true};  // the press in g_panel_key is over: the window heard the key go up again
 // What the player reads at the next opening of F5 (a note of the last visit is thrown away there).
 std::string g_cc_later_note;
 

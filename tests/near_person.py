@@ -6,6 +6,7 @@ asked for by the mod. Compiled here from the production source: the pick (exact_
 model in two outfits.
 """
 from pathlib import Path
+from _group import stand_in
 import subprocess, tempfile
 
 root=Path(__file__).resolve().parents[1]
@@ -120,7 +121,7 @@ void lc_arm(int){} void lc_cancel(){} void cc_touch(){}
 void full_target(uint32_t,uint64_t){}
 bool full_reselect(uint32_t){return false;}
 void complete_look_legs(uint64_t,Row&){}
-namespace body_preset{struct{bool body=false;}saved;void select(std::initializer_list<int>){}}
+namespace body_preset{struct{bool body=false;}saved;void select(std::initializer_list<int>){}void drop(){}}
 void save_shape(){} void look_save(){} void load_shape(){} void old_load(){} void old_save(){} void restore_shape(uintptr_t){}
 bool is_wearable(uint32_t){return true;}
 bool head_on(){return false;} bool head_step(){return true;} bool head_resident(){return true;}
@@ -149,7 +150,8 @@ bool ol_busy(){return g_ol.st!=OlState::Off && g_ol.st!=OlState::On;}
 void ol_stop_replay(){}
 void OlState::pin_clothes(const Row& all){exact=true;exact_clothes.clear();for(auto& i:all)if(i.h==DRESS)exact_clothes.push_back(i);}
 void ol_ask(int,uint64_t m,const char*){g_ol.word_old=g_ol.word;g_ol.word=0;g_ol.model=m;g_ol.st=OlState::Find;}
-'''+fn(other,'bool ol_try_cached(uint64_t model)')+part(editor,'struct OutfitHold {','int hold_outfit(')+fn(editor,'int hold_outfit(')+\
+bool group_own(uint64_t){return false;}
+'''+stand_in("group_read_of","group_kits_of","group_kit_of","group_back")+fn(other,'bool ol_try_cached(uint64_t model)')+part(editor,'struct OutfitHold {','int hold_outfit(')+fn(editor,'int hold_outfit(')+\
 fn(wear,'int wd_hold_look(uint32_t who)\n{')+(src/'exact_pick.inc').read_text()+r'''
 void clear(uint32_t who)
 {

@@ -4,7 +4,11 @@
 // game draws with them: in two runs Jason's own eyes showed no colour in any picture while every line said 4/4. But the game
 // notes it: with every draw it writes the number of the running frame beside the words of the material it uses (0x4da8bd0), and
 // its setter gives a material that was drawn new words with 0 there (0x4f669b0, 0xf9f00). So that number moves on exactly the
-// materials that are drawn. Read out of the game's program, never seen running yet: GUESS until the first log with it.
+// materials that are drawn. Read out of the game's program; in the game test of 0.42.5 (24 December 2026) the notes came as expected.
+// They said that the game draws Jason's eyes with our copy and never with the model's own: eye_follow had nothing to do, and the
+// picture stayed grey-blue all the same. So the cause of #135 is somewhere else.
+// 0.42.6: the facts also name the item and the picture the piece was built from, every other piece of the actor that has an iris
+// at all (until then only one with one of our two textures was named), and with eye_facts=1 the numbers of the material.
 // Everything here only reads, except take() and give_back() (modmee.ini: eye_follow, off until a picture proves it).
 constexpr uintptr_t DRAW_STAMP=0x4da8c3f, FRAME_NO=0xa9437ac;
 bool stamps_known() {
@@ -36,7 +40,7 @@ std::vector<Place> places(uintptr_t dh,uint32_t item) {
         if (!data || data==first || !list || n>128 || n>at<uint32_t>(data+24)) continue;
         first=data;
         for (unsigned i=0;i<n;++i) {
-            if (at<uint32_t>(list+272*i+16)!=item) continue;
+            if (own_eyes::plain(at<uint32_t>(list+272*i+16))!=item) continue;
             for (unsigned off:{48u,72u}) {
                 const auto rows=ptr(data+off);
                 if (!rows || at<uint32_t>(data+off-4)<=i || at<uint32_t>(data+off-8)<=i) continue;
@@ -117,6 +121,27 @@ int g_facts_written=0;
 constexpr int FACTS_MOST=2, FACTS_ASKED=8;
 
 const char* texture_name(uintptr_t e,const Colour& c) { return e==c.entry?"ours":e==c.stock?"the game's":e?"another":"none"; }
+// The slot of an effect that holds an iris, or -1: no eye.
+int iris_slot(uintptr_t eff) {
+    const auto defs=ptr(eff+80);
+    for (unsigned d=0, n=at<uint8_t>(eff+4);d<n && d<128;++d)
+        if (at<uint32_t>(defs+16*d)==0xc8e8c282 && at<uint8_t>(defs+16*d+12)==0) return at<uint16_t>(defs+16*d+8);
+    return -1;
+}
+// The numbers of a material, by name: read the way the game reads one (0x5269b13).
+std::vector<std::pair<uint32_t,float>> numbers(uintptr_t sh) {
+    std::vector<std::pair<uint32_t,float>> out;
+    const auto object=ptr(sh), eff=ptr(object), defs=ptr(eff+80), table=ptr(object+0xc88);
+    if (!defs || !table) return out;
+    const auto rows=table+24*at<uint16_t>(table)+12;
+    for (unsigned d=0, n=at<uint8_t>(eff+4);d<n && d<128;++d) {
+        if (at<uint8_t>(defs+16*d+12)!=3) continue;
+        const auto block=ptr(ptr(sh+8)+8*at<uint16_t>(defs+16*d+8));
+        float v=0;
+        if (block && rd(block+at<uint16_t>(rows+24*at<uint16_t>(defs+16*d+10)),v)) out.push_back({at<uint32_t>(defs+16*d),v});
+    }
+    return out;
+}
 // Everything the log needs to say why a colour is not seen: every material of the eyes with the frame of its last draw, their
 // switches, other pieces and other actors with the same texture. Read once, at most 2 times in a start (8 with eye_facts=1).
 void write_facts(const Eye& eye,const Colour& c,const Shown& v,const char* why) {
@@ -154,6 +179,15 @@ void write_facts(const Eye& eye,const Colour& c,const Shown& v,const char* why) 
                  char('A'+k),(unsigned long long)group,at<uint16_t>(group+24),(unsigned long long)sh,(unsigned long long)ptr(par+32),(unsigned long long)ptr(sh+48));
         }
     }
+    // What the piece was built from: the item the game holds there, the picture that item names and the one in the game's own
+    // record of the piece. The material can hold another one by now: that is all a colour changes without eye_jason.
+    {
+        const auto entry=ptr(look+32)+272*eye.index, records=ptr(eye.dh+0x300), record=records?records+0x80*eye.index:0;
+        logf("IRIS facts %d: built from item %08x with picture %016llx, in its record: %s; layers %llx, use %02x, buffer %u, flags %02x %02x, options %x, state %x; look %.2f, merged %u",
+             g_facts_written,at<uint32_t>(entry+16),(unsigned long long)at<uint64_t>(ptr(entry+0x60)),texture_name(ptr(record)&~TAG,c),(unsigned long long)ptr(entry+8),
+             at<uint8_t>(entry+0x26),at<uint8_t>(record+0x74),at<uint8_t>(record+0x5c),at<uint8_t>(record+0x61),at<uint32_t>(eye.dh+0x318+4*eye.index),
+             at<uint32_t>(eye.dh+0x418+4*eye.index),double(at<float>(look+80)),at<uint32_t>(look+0x170));
+    }
     const auto piece=ptr(look+16)+16*eye.index;
     logf("IRIS facts %d: piece switches %02x %02x, left out %d, look %02x",g_facts_written,at<uint8_t>(piece+10),at<uint8_t>(piece+11),
          int(at<uint32_t>(look+0x38c+4*(eye.index/32))>>(eye.index%32)&1),at<uint8_t>(look+84));
@@ -173,25 +207,49 @@ void write_facts(const Eye& eye,const Colour& c,const Shown& v,const char* why) 
         }
         logf("IRIS facts %d: slots%s",g_facts_written,all.c_str());
     }
-    // Other pieces of the same actor that carry one of the two textures.
-    int said=0;
-    const auto list=ptr(look+32), rows=ptr(look+48);
-    for (unsigned i=0, n=at<uint32_t>(look+28);i<n && i<128 && said<8;++i) {
-        if (i==eye.index) continue;
-        for (unsigned k=0;k<3 && said<8;++k) for (const bool own:{false,true}) {
-            const auto row=rows+i*80+k*24, group=ptr(own?ptr(row)+16:row+8), shaders=ptr(group+16);
+    // The numbers of the nearest one: colours and strengths. Only when asked for, to hold two actors against each other.
+    if (g_cfg.eye_facts) {
+        std::string all;
+        int n=0;
+        const auto flush=[&] { if (!all.empty()) logf("IRIS facts %d: numbers%s",g_facts_written,all.c_str()); all.clear(); };
+        for (const auto& [name,value]:numbers(eye.m[2].sh)) {
+            char b[40];
+            snprintf(b,sizeof b," %08x=%.4g",name,double(value));
+            all+=b;
+            if (++n%12==0) flush();
+        }
+        flush();
+    }
+    // Other pieces of the same actor: every one that has an iris at all, whatever is on it, and every one that carries one of
+    // the two textures. Two irises in one place, and the game shows the one Modmee does not know: this is where it would stand.
+    int said=0, irises=0;
+    std::vector<uintptr_t> seen;
+    std::vector<std::pair<uintptr_t,int>> effects;
+    for (const auto whole:{look,ptr(eye.dh+0x158)}) for (unsigned off:{48u,72u}) for (unsigned i=0, n=at<uint32_t>(whole+28);i<n && i<128;++i) {
+        const auto rows=ptr(whole+off), entry=ptr(whole+32)+272*i;
+        if (!rows || at<uint32_t>(whole+off-4)<=i || own_eyes::plain(at<uint32_t>(entry+16))==eye.item) continue;
+        for (unsigned k=0;k<3;++k) for (const bool own:{false,true}) {
+            const auto row=rows+i*(off==48?80:96)+k*24, group=ptr(own?ptr(row)+16:row+8), shaders=ptr(group+16);
             for (unsigned s=0, m=at<uint16_t>(group+24);s<m && s<16;++s) {
-                const auto par=ptr(ptr(shaders+8*s)+16);
-                for (unsigned slot=0;slot<8;++slot) {
-                    const auto held=ptr(par+8*slot);
-                    if (!(held&TAG) || ((held&~TAG)!=c.stock && (held&~TAG)!=c.entry) || said>=8) continue;
+                const auto sh=ptr(shaders+8*s), par=ptr(sh+16), eff=ptr(ptr(sh));
+                if (!par || !eff || std::find(seen.begin(),seen.end(),par)!=seen.end()) continue;
+                seen.push_back(par);
+                auto known=std::find_if(effects.begin(),effects.end(),[&](const auto& e){return e.first==eff;});
+                if (known==effects.end()) known=effects.insert(effects.end(),{eff,iris_slot(eff)});
+                const int iris=known->second;
+                irises+=iris>=0;
+                for (int slot=0, most=std::clamp(iris+1,8,64);slot<most;++slot) {
+                    const auto held=ptr(par+8*slot), e=held&~TAG;
+                    if (!(slot==iris || ((held&TAG) && e && (e==c.stock || e==c.entry))) || said>=12) continue;
                     ++said;
-                    logf("IRIS facts %d: also on piece %u item %08x %c %s shader %u slot %u: %s",g_facts_written,i,at<uint32_t>(list+272*i+16),
-                         char('A'+k),own?"model's own":"own copy",s,slot,texture_name(held&~TAG,c));
+                    logf("IRIS facts %d: also on piece %u item %08x %c %s shader %u slot %u: %s%s, drawn in frame %u",g_facts_written,i,at<uint32_t>(entry+16),
+                         char('A'+k),own?"model's own":"own copy",s,slot,texture_name(e,c),slot==iris?", AN IRIS OF ITS OWN":"",
+                         at<uint32_t>(ptr(sh+48)+16*at<uint8_t>(eff)+8));
                 }
             }
         }
     }
+    if (!irises) logf("IRIS facts %d: no other piece of this actor has an iris (%zu materials read)",g_facts_written,seen.size());
     // Everybody else with these eyes, or with eyes in the same place, whose material was drawn since.
     said=0;
     visit_ped_pool([&](const RawPool&,size_t,uint32_t,uintptr_t p,uint64_t) {
@@ -201,8 +259,8 @@ void write_facts(const Eye& eye,const Colour& c,const Shown& v,const char* why) 
         if (!data || !pieces || n>128) return;
         for (unsigned i=0;i<n && said<12;++i) {
             const auto item=at<uint32_t>(pieces+272*i+16);
-            if (item!=eye.item && at<uint32_t>(pieces+272*i+28)!=story_body::face) continue;
-            for (const auto& q:places(dh,item)) {
+            if (own_eyes::plain(item)!=eye.item && at<uint32_t>(pieces+272*i+28)!=story_body::face) continue;
+            for (const auto& q:places(dh,own_eyes::plain(item))) {
                 if (!drawn_since(q.m,v.frame,0) || said>=12) continue;
                 ++said;
                 char b[96];

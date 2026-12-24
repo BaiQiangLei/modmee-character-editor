@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Included inside gstudio. One job at a time, the same containment as Inspect.
+// Included inside gstudio. One job at a time: sign-in state, search, pictures and the file of a model on a thread of their
+// own in the editor (models/inside.hpp), the rest in a program with the same containment as Inspect.
 // A page owns only pixels, credit fields, opaque cursors and a reviewed model ID.
 namespace browser {
 using std::string;
 enum Action { Source=18400, Sort, Preset, Search, Next, Prev, Review, Load, Login, Logout,
               Local, ConfirmLocal, Character, LocalCharacter, Category, Stop, Retry, Account, Back, Exit,
-              Slot, Remove, Replace, Keep, PreviewOnly };
+              Slot, Remove, Replace, Keep, PreviewOnly, TokenPage, TokenPaste, TokenRemove };
 namespace ms=mgs::models::slots;
+namespace mi=mgs::models::inside;
+// A model of Sketchfab comes in four parts, one after the other: the listing as it is now (editor), the signed address of the
+// file (only a signed-in player gets one: Modmee's sign-in window asks, or the editor with the player's own API token), the
+// file (editor, straight to disk), and the look into it (the converter). So the program that goes online with a login never
+// writes a file, and nothing in the game opens one.
+enum class Part { None, Listing, Address, File, Unpack };
 struct State {
     bool direct=false,account=false,configured=false,people=false,asCharacter=false,open=false,hub=false,busy=false,searched=false,local=false,cancelling=false;
     bool checked=false;
@@ -21,21 +28,46 @@ struct State {
     ms::Scan slots;
     int slot=-1,armed=-1,armedAct=0;
     bool choose=false,fromLocal=false,slotLoaded=false,swept=false;
+    bool tokenPage=false;
+    bool window=true;     // Modmee's sign-in window is installed. A package may come without it: the session job looks
+    bool before=false;    // without it: the sign-in of a version that had one is still on this PC, and only its end is offered
     bool listNote=false;  // message is a Remove's answer: shown under "Your imported characters", beside the tile it is about
     long long armedUntil=0,scanned=0;
+    std::shared_ptr<mi::Task> inside;  // the job is one of the editor's own; none: a program does it
+    long long begun=0;
+    Part part=Part::None;
+    bool gltf=false;                   // the file on its way is a glTF archive, not one GLB
+    string listing;                    // the site's answer about the model, for the converter
+    std::filesystem::path folder;      // where its file lies until it is checked: modmee_garments/jobs/download-...
 };
 State b;
+mgs::models::Token token;  // the player's API token (models/token.hpp): not in State, for it stays when the page is left, until the game ends
+bool signedIn(){return b.expiry||(!b.hub&&token);}
+std::vector<std::weak_ptr<mi::Task>> onTheirWay;  // jobs whose thread has not come back yet, with those nobody waits for
 uint64_t rev=1;
 ms::Pictures pictures;
-void shutdown(){pictures.stop();}
+void shutdown(){
+    for(const auto& job:onTheirWay)if(const auto task=job.lock())task->stop();
+    token.wipe();
+    pictures.stop();
+}
 void jump(int i=0){++rev;++g_cc.top;g_cc.sel=i;}
 long long nowMs(){
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+// What lies in the eight places of the imported characters: up to 200 questions to the disk. An open page looks again once a
+// second, beside the game (models_look), and shows its last list until the new one is there: a disk that wakes up or a virus
+// scanner holds nothing up. The look when the page opens and the one at a press that moves files (force) are made at once.
+modmee::LastAnswer<ms::Scan> looked;
 void refreshSlots(bool force=false){
     const auto t=nowMs();
-    if(!force&&b.scanned&&t<b.scanned+1000)return;
+    if(!force){
+        if(auto got=looked.take(0))b.slots=std::move(*got);
+        if(b.scanned&&t<b.scanned+1000)return;
+        if(b.scanned&&(looked.on_its_way()||models_look(looked,g_host.plugins()))){b.scanned=t;return;}
+    }
     b.scanned=t;
+    looked.own(0);  // (a look on its way is older than this one)
     try{
         const auto plugins=g_host.plugins();
         if(!b.swept){
@@ -78,30 +110,86 @@ string importName(){
 void reset(){
     b={};g_cc.search.clear();jump();
 }
-// windows.cpp: WebDays, written again after every download; signOut deletes the cookies of the window.
+// marker.hpp: WebDays, written again after every download; signOut deletes the cookies of the window.
 constexpr const char* signInLasts="The sign-in lasts up to 30 days, counted again from each download. Sign out on this PC ends it at once.";
+// Hands a job to a thread of its own. The game never waits for it, and a server that says nothing holds only that thread.
+bool beginInside(mi::Ask ask){
+    std::erase_if(onTheirWay,[](const auto& task){return task.expired();});
+    if(ask.what!=mi::Ask::Session&&onTheirWay.size()>=mi::MostAtOnce){
+        b.message="Sketchfab has not answered the last requests yet. Try again in a moment.";return false;
+    }
+    ask.guard=g_cfg.fault_guard;
+    auto task=std::make_shared<mi::Task>();
+    if(!models_beside(task,std::move(ask))){b.message="Could not start the request. Try again.";return false;}
+    onTheirWay.push_back(task);
+    b.inside=std::move(task);
+    b.begun=nowMs();
+    return true;
+}
 void begin(string mode){
     if(b.busy)return;
     if(!b.configured && !(mode=="search"&&!b.hub))return;
-    if(!b.expiry&&(mode=="load"||(b.hub&&mode=="search"))){
-        b.mode.clear();b.message="Sign in first.";jump();return;
+    if(!signedIn()&&(mode=="load"||(b.hub&&mode=="search"))){
+        b.mode.clear();b.message=b.window?"Sign in first.":"Add your API token first.";jump();return;
     }
     std::vector<string> args{"models","--provider",b.hub?"hub":"sf","--mode",mode};
+    mi::Ask ask;
     if(mode=="login"&&!b.hub&&!g_cfg.clear_words)args.insert(args.end(),{"--title","plain"});  // the window keeps one title, as in 0.42.4
     if(mode=="search"){
         if(b.query.empty()){b.message="Type a search or pick a quick search.";return;}
         args.insert(args.end(),{"--query",b.query,"--sort",std::to_string(b.sort)});
         if(!b.cursor.empty())args.insert(args.end(),{"--cursor",b.cursor});
-        if(!b.hub)args.insert(args.end(),{"--plugins",mgs::u8(g_host.plugins())});
+        ask={.what=mi::Ask::Search,.query=b.query,.cursor=b.cursor,.sort=b.sort,.plugins=g_host.plugins()};
     }
     if(mode=="load"){
         if(b.selected<0||size_t(b.selected)>=b.page.cards.size())return;
         const auto& c=b.page.cards[b.selected];
         if(!c.block.empty()||(!b.hub&&b.asCharacter&&full()))return;
         args.insert(args.end(),{"--id",c.id,"--check",c.fingerprint(),"--plugins",mgs::u8(g_host.plugins())});
+        ask={.what=mi::Ask::Listing,.id=c.id,.check=c.fingerprint()};
     }
+    if(mode=="token")ask={.what=mi::Ask::Paste};
+    if(mode=="session")ask={.what=mi::Ask::Session,.window=exe_path(true)};
+    if(mode=="logout")ask={.what=mi::Ask::SignOut,.profile=mgs::models::webProfile()};
     b.mode=mode;b.message.clear();b.step="Starting";b.pct=0;
-    b.busy=start(args,b.message);if(!b.busy)b.mode.clear();jump();
+    const bool program=b.hub||mode=="login"||(mode=="logout"&&b.window);
+    b.busy=program?start(args,b.message):beginInside(std::move(ask));
+    if(!b.busy)b.mode.clear();
+    else if(mode=="load"&&!program)b.part=Part::Listing;
+    jump();
+}
+// The next part of a download. The page keeps its rows, so Cancel stays under the cursor.
+bool nextPart(mgs::models::Page& page){
+    const auto& c=b.page.cards[b.selected];
+    switch(b.part){
+    case Part::Listing:
+        b.listing=std::move(page.listing);
+        b.part=Part::Address;
+        if(token)return beginInside({.what=mi::Ask::Address,.id=c.id,.token=token});
+        return start({"models","--provider","sf","--mode","address","--id",c.id},b.message);
+    case Part::Address:
+        if(page.file.url.empty()){b.message="Incomplete browser response.";return false;}
+        b.gltf=page.file.gltf;
+        b.folder=mgs::lib::jobs_dir(g_host.plugins())/("download-"+mgs::lib::stamp());
+        b.part=Part::File;
+        return beginInside({.what=mi::Ask::File,.file=std::move(page.file),.listing=std::move(b.listing),.into=b.folder});
+    default:
+        b.part=Part::Unpack;
+        return start({"unpack","--job",mgs::u8(b.folder),"--plugins",mgs::u8(g_host.plugins()),"--id",c.id,"--check",c.fingerprint(),
+            "--gltf",b.gltf?"1":"0"},b.message);
+    }
+}
+// However it ended: a model that passed every check is in the library by now, and the rest is not kept.
+void endParts(){
+    b.part=Part::None;b.listing.clear();
+    if(!b.folder.empty())models_forget(std::exchange(b.folder,{}));
+}
+// One line per job of the editor in modmee.log: what it was, how it ended, how long it took. Never what was searched for,
+// an address or anything a server said; the words of a failure are Modmee's own.
+void logJob(const string& how){
+    logf("MODEL F5 Models: %s%s %s after %.1f s",b.mode.c_str(),
+        b.part==Part::Listing?", listing":b.part==Part::Address?", address":b.part==Part::File?", file":"",
+        how.c_str(),double(nowMs()-b.begun)/1000);
 }
 bool finishing(){return b.mode=="logout"||(b.mode=="login"&&b.pct==95);}
 // The imported characters as tiles. Enter opens one (its picture, credit, status and Remove).
@@ -152,11 +240,13 @@ void slotView(CcView& v,auto& button,auto& help){
 bool slotHeld(int n){return ms::loaded(n)&&!ms::retireReady(n);}
 void stopJob(){
     if(!b.busy||b.cancelling||finishing())return;
-    if(g_run)g_run->end();
+    if(b.inside)b.inside->stop();
+    else if(g_run)g_run->end();
     b.cancelling=true;
     ++rev;
 }
 void rows(CcView& v);
+void focusAct(int act);
 void clearSession(){
     b.expiry=0;
     if(b.hub){
@@ -181,17 +271,32 @@ void tick(){
     }
     mgs::models::Page page;
     string answer;
-    int status=poll(b.pct,b.step,answer,&page);
+    int pct=b.pct;
+    int status=b.inside?b.inside->look(pct,b.step,answer,page):poll(pct,b.step,answer,&page);
+    b.pct=b.part==Part::None?pct:std::max(b.pct,pct);  // (each part of a download counts on from the one before)
     if(!status)return;
+    if(b.inside){
+        logJob(left||b.cancelling?"cancelled":status==1?(answer.starts_with(mi::NoWindow)?"done (no sign-in window here)":"done"):"failed ("+answer+")");
+        if(status==1&&!left&&!b.cancelling&&b.mode=="token")token=b.inside->taken();
+        b.inside.reset();
+    }
+    if(status==1&&!left&&!b.cancelling&&b.part!=Part::None&&b.part!=Part::Unpack){
+        if(nextPart(page))return;
+        status=2;answer=b.message;
+    }
+    endParts();
     b.busy=false;jump();
     if(left){reset();return;}
     if(b.cancelling){b.cancelling=false;b.mode.clear();b.message="Cancelled.";return;}
     if(status!=1){
-        b.message=answer.empty()?"The browser worker stopped.":answer;
+        b.message=answer.empty()?"Could not complete the request.":
+            answer==mi::OwnPageOnly&&!b.window?"Sketchfab gives this file to its own page only. Download its GLB there, then use Import local file.":answer;
         if(answer=="Session expired. Sign in again.")clearSession();
+        if(answer==mgs::models::net::TokenRefused)token.wipe();
         if(b.mode=="login"||b.mode=="logout"||b.mode=="session"){b.mode.clear();return;}
+        if(b.mode=="token"){b.mode.clear();focusAct(TokenPaste);return;}
         // Offer a repeat only for an explicitly transient network failure.
-        if(!(answer.starts_with("Provider connection failed")||answer.starts_with("Incomplete response")||
+        if(!(answer.starts_with("Provider connection failed")||answer.starts_with("Could not reach Sketchfab")||answer.starts_with("Incomplete response")||
            answer.starts_with("Network unavailable")||answer.starts_with("Could not connect")||
            answer.starts_with("Rate limit reached")||answer.starts_with("Provider returned HTTP 5")))b.mode.clear();
         return;
@@ -220,8 +325,11 @@ void tick(){
         }else {b.mode.clear();b.message="No checked GLB was returned.";return;}
     }else{
         if(b.mode=="logout"){
-            clearSession();b.message="Signed out on this PC.";
+            clearSession();b.before=false;b.message="Signed out on this PC.";
+        }else if(b.mode=="token"){
+            b.mode.clear();b.message="Your API token is in. You can import models now, until the game ends.";focusAct(Back);return;
         }else{
+            if(b.mode=="session"&&answer.starts_with(mi::NoWindow)){b.window=false;b.before=answer!=mi::NoWindow;}
             // The worker returns only a public status and an expiry time.
             long long until=answer.starts_with("models until ")?std::strtoll(answer.c_str()+13,nullptr,10):0;
             if(until>std::time(nullptr)){
@@ -263,7 +371,10 @@ void rows(CcView& v){
     auto accountAction=[&]{
         if(!b.configured)button("Sign-in unavailable",Account,"Why?");
         else if(b.expiry)button("Sign out on this PC",Logout,b.hub?"VRoid Hub":"Sketchfab");
-        else button(b.hub?"Sign in with VRoid Hub":"Sign in with Sketchfab",Login,b.hub?"Opens browser":"Opens a sign-in window");
+        else if(b.before)button("Sign out on this PC",Logout,"Signed in with an older version");
+        else if(!signedIn()&&b.window)button(b.hub?"Sign in with VRoid Hub":"Sign in with Sketchfab",Login,b.hub?"Opens browser":"Opens a sign-in window");
+        // (also beside Sign out: who signed in and then lost the program to a virus scanner needs it most)
+        if(b.configured&&!b.hub)button(token?"Your API token":"Use an API token",TokenPage,token?string(token.Dots):b.window?"No window needed":"To download models");
     };
     if(b.busy){
         if(finishing())help(b.mode=="logout"?"Signing out...":"Finishing sign-in...");
@@ -320,6 +431,21 @@ void rows(CcView& v){
             help("This build has no verified sign-in registration. There is nothing to set up.");
             help(b.hub?"Hub search requires sign-in. Avatars are preview only.":"You can search and review listings. Downloads require sign-in.");
             button(b.selected>=0?"Back to model":b.hub?"Back":"Back to search",Back);
+        }else if(b.tokenPage){
+            cc_row(v,2,"Sketchfab API token");
+            if(token){
+                help(string("Your token:  ")+token.Dots);
+                help("Windows still has what you copied. Copy something else to clear it there too.");
+                button("Remove API token",TokenRemove,"Forgets it now");
+            }else{
+                help(b.window?"A second way to import models, without the sign-in window.":
+                    "There is no sign-in window in this installation. Downloads work with your own Sketchfab API token.");
+                help("Open sketchfab.com/settings/password in your browser and copy your API token there.");
+                button("Paste API token",TokenPaste,"From the clipboard");
+            }
+            help("The token works like a password. Never show it to anyone.");
+            help("Modmee keeps it in memory until the game ends, never on disk, and sends it to api.sketchfab.com only.");
+            button(b.selected>=0?"Back to model":"Back to search",Back);
         }else if(b.selected>=0){
             auto& c=b.page.cards[b.selected];
             cc_row(v,2,b.hub?"VRoid Hub   /   Full avatar":"Provided by Sketchfab");
@@ -336,17 +462,18 @@ void rows(CcView& v){
             if(!c.block.empty())help(c.block);
             else if(!b.preview){
                 if(!b.configured)help("Direct downloads need sign-in. This build has no verified registration.");
-                else if(!b.hub&&!b.expiry)help("Sign in to Sketchfab to download this model straight into Modmee.");
+                else if(!b.hub&&!signedIn())help(b.window?"Sign in to Sketchfab to download this model straight into Modmee.":
+                    "To download this model straight into Modmee, use your Sketchfab API token.");
                 else if(b.hub&&b.expiry){
                     help("This VRM stays in memory for preview only. No garment or player export.");
                     button("Accept terms and preview avatar",Load,"Preview only");
-                }else if(b.expiry){
+                }else if(signedIn()){
                     help("Choose a route to accept these terms. Keep credit with the adaptation. Standalone GLB only.");
                     button("Import as character",Character,characterHint("Preview full model"));
                     button("Import as clothing",Load,"Choose meshes");
                 }
             }
-            if(b.configured&&(b.expiry||c.block.empty()))accountAction();
+            if(b.configured&&(signedIn()||c.block.empty()))accountAction();
             button("Back to results",Back);
         }else{
             button("Import local file",Local,"Character or clothing");
@@ -422,7 +549,7 @@ bool press(const CcRow& r,int chip){
         }
         return true;
     }
-    if(!b.open)return r.act>=Source&&r.act<=PreviewOnly;
+    if(!b.open)return r.act>=Source&&r.act<=TokenRemove;
     if(r.act==A_SEARCH)return false;
     if(r.transaction!=rev||g_host.identity()!=b.actor||!g_host.lead())return true;
     if(b.busy){if(r.act==Stop)stopJob();return true;}
@@ -458,7 +585,7 @@ bool press(const CcRow& r,int chip){
     case Review:
         if(b.selected<0&&r.arg>=0&&size_t(r.arg)<b.page.cards.size()){
             b.selected=r.arg;b.returnRow=g_cc.sel;jump();
-            if(!b.hub&&b.configured&&!b.expiry&&b.page.cards[b.selected].block.empty())focus(Login);
+            if(!b.hub&&b.configured&&!signedIn()&&b.page.cards[b.selected].block.empty())focus(b.window?Login:TokenPage);
         }break;
     case Character:case Load:
         b.asCharacter=r.act==Character;
@@ -469,7 +596,10 @@ bool press(const CcRow& r,int chip){
         begin("load");break;
     case Account:if(!b.configured){b.account=true;jump();}break;
     case Login:if(b.configured&&!b.expiry){b.checked=true;begin("login");}break;
-    case Logout:if(b.expiry)begin("logout");break;
+    case Logout:if(b.expiry||b.before)begin("logout");break;
+    case TokenPage:if(b.configured&&!b.hub&&!b.account){b.tokenPage=true;focusAct(token?Back:TokenPaste);}break;
+    case TokenPaste:if(b.tokenPage&&!token)begin("token");break;
+    case TokenRemove:if(b.tokenPage){token.wipe();b.message="Your API token is forgotten.";focusAct(TokenPaste);}break;
     case Local:
         if(b.selected<0&&!b.account){b.local=true;jump();}
         break;
@@ -498,6 +628,9 @@ bool press(const CcRow& r,int chip){
         const auto t=nowMs();
         if(b.armed!=n||b.armedAct!=r.act||t>b.armedUntil){b.armed=n;b.armedAct=r.act;b.armedUntil=t+4000;break;}
         b.armed=-1;
+        // Windows moves no folder while a file in it is open, and the look beside the game opens some: it ends first. (Half a
+        // second at most. It asks the same disk: one that sleeps holds up the removal as well.)
+        looked.take(0,std::chrono::milliseconds(500));
         const auto done=ms::remove(g_host.plugins(),n,ms::stampNow());
         logSlot(n,r.act==Replace?"replaced":"removed",done);
         refreshSlots(true);
@@ -530,6 +663,7 @@ bool press(const CcRow& r,int chip){
         else if(b.choose){b.choose=false;focusAct(b.fromLocal?LocalCharacter:Character);}
         else if(b.local){b.local=false;jump();}
         else if(b.account){b.account=false;jump();}
+        else if(b.tokenPage){b.tokenPage=false;focusAct(b.selected>=0&&signedIn()?Character:TokenPage);}
         else{b.preview.reset();b.selected=-1;jump(b.returnRow);}
         break;
     case Exit:if(b.direct){g_cc.page=P_WD-3;g_open=true;}reset();break;

@@ -19,7 +19,8 @@ d3d11.dll dwmapi.dll""".split()) | {
     util-l1-1-0 debug-l1-1-0 errorhandling-l1-1-0 interlocked-l1-1-0
     winrt-l1-1-0 winrt-error-l1-1-1""".split()}
 IMPORTS = {
-    "modmee.asi": {"kernel32.dll"},
+    # The loader shows one small window itself: the note over the game when VISE does not fit (source/src/note_window.inc).
+    "modmee.asi": {"kernel32.dll", "user32.dll", "gdi32.dll"},
     "modmee_core.dll": COMMON | {"winhttp.dll", "shell32.dll", "d2d1.dll", "dwrite.dll"},
     "character.bin": COMMON | {"bcrypt.dll", "api-ms-win-core-sysinfo-l1-1-0.dll",
                                 "api-ms-win-core-rtlsupport-l1-1-0.dll"},
@@ -29,9 +30,9 @@ for program in PROGRAMS:
     EXPORTS[program] = set()
 # Garment Studio's converter reads files and writes files: no network, no sign-in, no window. Nothing but Kernel32.
 IMPORTS["modmee_garment.exe"] = {"kernel32.dll"}
-# F5 -> Models: HTTPS (WinHTTP), pictures (WIC through COM), the profile folder (Shell32) and the Sketchfab sign-in
-# window (User32; Advapi32 is Microsoft's WebView2 loader). No sockets, no Credential Manager, no browser start.
-IMPORTS["modmee_online.exe"] = {"kernel32.dll", "winhttp.dll", "ole32.dll", "shell32.dll", "user32.dll", "advapi32.dll"}
+# F5 -> Models: the Sketchfab sign-in window (User32, COM), its profile folder (Shell32) and Microsoft's WebView2 loader
+# (Advapi32). No connection of its own (the editor searches and downloads), no sockets, no Credential Manager, no browser start.
+IMPORTS["modmee_online.exe"] = {"kernel32.dll", "ole32.dll", "shell32.dll", "user32.dll", "advapi32.dll"}
 NOT_IN_PROGRAMS = {"CredReadW", "CredWriteW", "CredDeleteW", "ShellExecuteW", "ShellExecuteExW"}
 PRODUCT = "Modmee Character Editor"
 

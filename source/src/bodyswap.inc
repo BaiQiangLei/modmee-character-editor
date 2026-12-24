@@ -803,6 +803,7 @@ bool bs_tick(int load)
         if (!B.dressed) {
             if (!B.dress_tried) {  // the person's look as read before (their record); without one, their own as the game made them
                 B.dress_tried = true;
+                const GroupOwn own(B.model);  // (#51)
                 PersonRead pr;
                 std::string why;
                 if (person_load(B.model, pr, &why) && pr.items.size() >= 3) {

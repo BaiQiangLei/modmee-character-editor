@@ -11,19 +11,6 @@ struct StreetLook {
 uint64_t lc_model();          // (below) the model of the look worn now
 std::string g_street_lost;    // why the last save could not keep the person ("" when it did); the note of the save says it
 const char* const STREET_AGAIN = " Stand beside them, choose The nearest person and save again.";
-// The same pieces in the same outfit give the same number.
-uint32_t street_read(const PersonRead& r)
-{
-    uint32_t n = 2166136261u;
-    const auto add = [&n](uint32_t v) {
-        for (int i = 0; i < 32; i += 8)
-            n = (n ^ (v >> i & 255u)) * 16777619u;
-    };
-    add(r.kit);
-    for (const auto& i : r.items)
-        add(i.h), add(i.v);
-    return n ? n : 1;
-}
 std::filesystem::path street_file(const StreetLook& s)
 {
     wchar_t b[64];
@@ -60,6 +47,7 @@ bool street_worn(const PersonRead& r)
 void street_write(FILE* f)  // cc_save_to, into a saved place only
 {
     g_street_lost.clear();
+    group_write(f);  // the people chosen from groups (#51)
     if (!g_cfg.street_looks || cc_look_now() != -3)
         return;
     StreetLook s{lc_model(), 0};

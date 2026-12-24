@@ -5,6 +5,8 @@ texture was loaded and stood on the actor's three materials, but nothing looked 
 the running frame on every material it draws with; Modmee reads that now. Here the game of eye_again.py also draws: with the actor's
 own copy of the material, or with the one that belongs to the model itself, which everybody who wears that model shares.
 What this cannot say: which of the two the real game does with Jason. That is one line in the log of the next run.
+0.42.6: that run said "our copy", and the picture showed no colour all the same. So the facts also have to name every other piece of
+the actor that has an iris, whatever texture is on it (case second), and the numbers of the material (case numbers).
 """
 from pathlib import Path
 import subprocess
@@ -53,6 +55,13 @@ uintptr_t new_group(uintptr_t texture) {
 // ---- the game draws somebody: a new list""")
 swap("put(mesh + 16, room(16));", """if (eye) { auto& own = models[uint64_t(pieces[i]) << 8 | k]; if (!own) own = new_group(pieces[i] == LUCIA_EYE ? LUCIAS : JASONS); put(mesh + 16, own); }
             else put(mesh + 16, room(16));""")
+# only eyes have an iris; SECOND is another pair of eyes, a piece Modmee knows nothing about, with a texture it does not know
+swap("std::map<uintptr_t, uint32_t> eye_of;", "constexpr uint32_t SECOND = 0x55;\nstd::map<uintptr_t, uint32_t> eye_of;")
+swap("            put(par + 32, TAG | (eye ? texture : 0x7000)); put(words, next_id++);\n", """            put(par + 32, TAG | (eye ? texture : pieces[i] == SECOND ? OTHER : 0x7000)); put(words, next_id++);
+            if (!eye && pieces[i] != SECOND) put(defs, 0x11111111u);
+""")
+swap("std::vector<uint32_t> clothes(uint32_t who, bool mask) {", "bool second;\nstd::vector<uint32_t> clothes(uint32_t who, bool mask) {")
+swap("if (mask) v.push_back(0x777); return v; }", "if (mask) v.push_back(0x777); if (second) v.push_back(SECOND); return v; }")
 game = game[:game.index("// A mask from the game's own wheel")]
 game = game.replace("void one() {                             // one picture of the game, 60 in a second\n", """// What the game draws the eyes of the played character and of F5's copy with, nearest detail level only
 enum With { COPY, MODEL, BOTH, NOTHING } with = COPY;
@@ -64,6 +73,9 @@ void game_draws() {
         if (!p || with == NOTHING) continue;
         unsigned k = 0;
         each_eye(p, [&](uintptr_t sh) { if (k++ == 2 && with != MODEL) draw(sh); });
+        const auto data = ptr(ptr(p + 40) + 0x150);
+        for (unsigned i = 0; i < at<uint32_t>(data + 28); ++i)
+            if (at<uint32_t>(ptr(data + 32) + 272 * i + 16) == SECOND) draw(ptr(ptr(ptr(ptr(data + 48) + 80 * i + 48 + 8) + 16)));
         if (with != COPY) draw(own_shader(eye_of[p] == LUCIA_EYE ? 1 : 2, 2));
     }
 }
@@ -139,6 +151,36 @@ void asked(uint32_t who) {
     f5(true); for (int i = 1; i < 14; ++i) { choose(0x010101 * (1 + i % 5), A_PREVIEW_RGB); seconds(2.5); }  // (five colours again and again: only six new ones may be tried)
     want(said("it is drawn. Frame") == 8 && !said("IRIS facts 9:"), "eye_facts=1: facts for a colour that works too, eight at most");
 }
+// Two pairs of eyes in one place, and the game shows the other one: every line about the known pair is right, and no colour is seen.
+void another(uint32_t who) {
+    g_cfg.eye_facts = second = true; game_starts(who);
+    want(said("is drawn (frame") == 1, "the known eyes are drawn with the colour");
+    want(said("also on piece 4 item 00000055 C own copy shader 0 slot 4: another, AN IRIS OF ITS OWN, drawn in frame ") == 1, "the piece with another iris is named");
+    want(said("AN IRIS OF ITS OWN, drawn in frame ") == 3 && said("AN IRIS OF ITS OWN, drawn in frame 0") == 2, "and the detail level of it that the game draws has a frame");
+    want(!said("no other piece of this actor has an iris"), "and the log does not say that there is none");
+}
+void alone(uint32_t who) {
+    g_cfg.eye_facts = true; game_starts(who);
+    want(said("no other piece of this actor has an iris (") == 1 && !said("AN IRIS OF ITS OWN"), "no second pair of eyes: the log says so");
+    want(said("IRIS facts 1: built from item") == 1, "and what the piece was built from");
+}
+// The numbers of the material, read the way the game reads one.
+void numbers(uint32_t who) {
+    g_cfg.eye_facts = true; game_starts(who);
+    int k = 0;
+    each_eye(me, [&](uintptr_t sh) {
+        const auto old = ptr(sh), eff = ptr(old), object = room(0xc90), table = room(256), defs = room(48), blocks = room(64), block = room(256);
+        for (int i = 0; i < 16; i += 8) put(defs + i, at<uint64_t>(ptr(eff + 80) + i));
+        put(defs + 16, 0xabcd1234u); put(defs + 24, uint16_t(5)); put(defs + 26, uint16_t(1)); put(defs + 28, uint8_t(3));
+        put(defs + 32, 0x77777777u); put(defs + 40, uint16_t(0)); put(defs + 42, uint16_t(0)); put(defs + 44, uint8_t(2));   // (something else than a number)
+        put(table, uint16_t(3)); put(table + 24 * 3 + 24 * 1 + 12, uint16_t(0x44));
+        put(blocks + 8 * 5, block); put(block + 0x44, 0.625f + float(k++));
+        put(sh + 8, blocks); put(object + 0xc88, table); put(eff + 80, defs); put(eff + 4, uint8_t(3)); put(object, eff); put(sh, object);
+    });
+    f5(true); seconds(3); choose(0x202020, A_APPLY); seconds(3); f5(false); seconds(5);
+    want(shows(me, 0x202020), "the colour is on");
+    want(said(": numbers abcd1234=2.625") == 1 && !said("77777777"), "the numbers of the nearest detail level stand in the log, and nothing else");
+}
 #endif
 
 int main(int, char** v) {
@@ -152,6 +194,9 @@ int main(int, char** v) {
     else if (c == "nothing") nothing(who);
     else if (c == "unknown") unknown(who);
     else if (c == "asked") asked(who);
+    else if (c == "second") another(who);
+    else if (c == "alone") alone(who);
+    else if (c == "numbers") numbers(who);
 #endif
     else return 9;
     if (bad || (v[3] && !strcmp(v[3], "log"))) for (const auto& l : lines) printf("      %s\n", l.c_str());
@@ -163,7 +208,7 @@ int main(int, char** v) {
 def main():
     cases = [(c, w) for c in ("silent",) for w in (1, 2)]
     if new:
-        cases += [(c, w) for c in ("drawn", "follow", "foreign", "both", "nothing", "unknown", "asked") for w in (1, 2)]
+        cases += [(c, w) for c in ("drawn", "follow", "foreign", "both", "nothing", "unknown", "asked", "second", "alone", "numbers") for w in (1, 2)]
     wanted = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix="modmee-eye-drawn-") as tmp:
         t = Path(tmp)

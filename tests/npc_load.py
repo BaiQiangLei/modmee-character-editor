@@ -151,12 +151,15 @@ record=r'''
 #include <cstring>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 namespace fs=std::filesystem;
 struct Item {uint32_t h=0,v=0;bool operator==(const Item&) const=default;};
 fs::path g_dir=".";
 #define swprintf(b,n,f,m) swprintf(b,n,L"modmee_person_%016llx.txt",m)
+struct {bool group_people=true;} g_cfg;
+void logf(const char*,...){}
 FILE* _wfopen(const char* f,const wchar_t* mode){return fopen(f,mode[0]=='r'?"rb":"wb");}
 bool src_adult(const std::vector<Item>&,uintptr_t,uint64_t,std::string&,float){return true;}
 bool contains(const std::vector<Item>& v,uint32_t h){for(auto i:v)if(i.h==h)return true;return false;}

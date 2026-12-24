@@ -8,8 +8,9 @@ it but two things, and this test runs the real code of all three:
 2. the height: "Their height too" (modmee.ini copy_height, off by default), on, off, Undo, own body back, the saved
    character, a height never read, a body of the other sex, a story character's body;
 3. the head of a look: 100 heads of adults the game has are not on the mod's list of heads. Their look counted as one with
-   no head. They are found by their place now; a head of the list is found as before.
-On 0.42.1 parts 2 and 3 fail."""
+   no head. They are found by their place now; a head of the list is found as before;
+4. the bodies of one group, one after the other (0.42.6, #51): the shape of the one before goes with that body.
+On 0.42.1 parts 2 and 3 fail, on 0.42.5 part 4."""
 from pathlib import Path
 import subprocess
 import sys
@@ -44,8 +45,8 @@ height = "bool height_switch(" in body
 check("copy_height is off by default, read from modmee.ini and in the template",
       all(s in plugin for s in ("bool copy_height = false;", '"copy_height=0\\n"', 'k == "copy_height"')), "no switch")
 people = between(creator, "    } else if (g_cc.page == P_PEOPLE) {", "    } else if (g_cc.page == P_PELOOK && g_pe.on) {")
-check("the row stands under Copy -> Body only, with its press",
-      'if (mode == CPY_BODY)\n                cc_row(v, 7, "Their height too\\x1f" "Off|On", A_COPY_HEIGHT, 0, cc_flags(2, g_cfg.copy_height ? 1 : 0));' in people
+check("the row stands under Copy -> Body, and under Copy -> Head when that brings the body too, with its press",
+      'if (mode == CPY_BODY || cpy_both())\n                cc_row(v, 7, "Their height too\\x1f" "Off|On", A_COPY_HEIGHT, 0, cc_flags(2, g_cfg.copy_height ? 1 : 0));' in people
       and "case A_COPY_HEIGHT:" in creator and "cpy_height_press(chip);" in creator, "no row")
 check("a copied body asks one place for its size, the own body takes the same size off",
       "body_preset::size_of(donor.model, donor)" in modes and "size_is(size_of(m, r))" in between(body, "void own_shape(", "\n}\n"), "two rules")
@@ -63,7 +64,7 @@ head = head.replace(stub, "bool (*g_test_fc)(uint32_t,const std::vector<Item>&) 
 head = head.replace(slot, "std::map<uint32_t,uint32_t> g_live_places;  // the game's own places, empty until they are read\n"
                           "uint32_t wd_slot(uint32_t h) { const auto i = g_live_places.find(h); return i == g_live_places.end() ? 0 : i->second; }")
 finder = between(plugin, "constexpr uint32_t SRC_HEAD_ITEM_DEFAULT", ";") + ";\n" + between(plugin, "void src_head_from(", "\n}\n") + "\n}\n"
-MAIN = finder + "\n#define HEIGHT " + ("1" if height else "0") + r"""
+MAIN = finder + "\n#define HEIGHT " + ("1" if height else "0") + "\n#define GROUP " + ("1" if "struct GroupRead {" in plugin else "0") + r"""
 int checks=0,failed=0;
 void expect(bool ok,const char* what,int line){++checks;if(!ok&&++failed<=12)printf("  line %d: %s\n",line,what);}
 #define CHECK(x) expect(bool(x),#x,__LINE__)
@@ -119,20 +120,24 @@ int main(){
     }
     int from=0,bad=0;
     // ---- 1. one person's head and body, both ways round: the rest is as it was
-    for(uint32_t who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(int k:{2,3})for(bool head_first:{true,false}){
+    // (way 2: both in one press, "Their body too" of 0.42.6 - the body is asked for and the head goes onto the set in the same
+    //  tick; way 3: the same, and the head's piece is on the character some steps later)
+    for(uint32_t who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(int k:{2,3})for(int way:{0,1,2,3}){
         setup(who);
         const List before=worn;
-        auto take_head=[&]{  // Copy -> Head: the face rides on the set, the copy's re-dress puts it on
+        auto take_head=[&](int later=0){  // Copy -> Head: the face rides on the set, the copy's re-dress puts it on
             const Item theirs=parts(k)[0];
-            for(auto& i:worn)if(place(i.h)==head)i=theirs;
             g_wear.face.model=ids[k];g_wear.face.pieces={theirs};g_wear.face.places={facecopy::P_HEAD};g_wear.face.name="Person"+std::to_string(k);
+            step(later);
+            for(auto& i:worn)if(place(i.h)==head)i=theirs;
             step(8);
         };
-        if(head_first)take_head();
+        if(way==0)take_head();
         bp::open();{CcView v;bp::rows(v);}
         CHECK(bp::take(ids[k],"Person"+std::to_string(k)).empty());
-        step(12);
-        if(!head_first)take_head();
+        if(way<2)step(12);
+        if(way)take_head(way==3?4:0);
+        if(way>1)step(12);
         const auto now=inspect(worn);
         CHECK(now.h==parts(k)[0] && now.u==parts(k)[1] && now.l==parts(k)[2]);
         CHECK(rest(worn)==rest(before));
@@ -209,6 +214,85 @@ int main(){
     part("their height: off as before, on, off, Undo, own body, saved character, never read, other sex, story bodies",from,bad);
 #else
     puts("FAIL their height: a person of the same sex brings none, there is no switch for it");++failed;++bad;
+#endif
+#if GROUP
+    // ---- 4. the bodies of one group: ids[3] is Person3 or, once chosen, somebody else of the group with a file of their own
+    g_bp_read=[](uint64_t m){return group_read_of(m);};
+    for(uint32_t who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        using Over=decltype(g_cc_over);
+        constexpr uint32_t A=0x722b3991u,B=0xefc858c0u,C=0xfbc18785u,mine=0x5ebebbe7u;
+        const Over none={{mine,.25f}},hers={{mine,.25f},{A,.65f},{B,.5f}},seven={{mine,.25f},{A,.2f},{C,.3f}},eight={{mine,.25f},{B,-.4f}};
+        auto person=[&](bool chosen,int pieces,const Over& shape){  // gives the number their file is known by (0: the model's own)
+            PersonRead r;r.model=ids[3];r.stature=1.77f;r.frame=1.f;r.items=parts(pieces);
+            for(auto [id,v]:shape)if(id!=mine)r.dofs.push_back({id,v});
+            const uint32_t read=chosen?street_read(r):0;
+            FILE* f=fopen((read?group_file(ids[3],read):person_file(ids[3])).c_str(),"wb");person_write(f,r);fclose(f);
+            return read;
+        };
+        person(false,3,hers);
+        const uint32_t no7=person(true,2,seven),no8=person(true,4,eight);
+        setup(who);
+        const auto first=inspect(worn);  // their own body
+        bp::open();{CcView v;bp::rows(v);}
+        auto choose=[&](uint32_t read){if(read)g_group_read[ids[3]].read=read;else g_group_read.erase(ids[3]);};
+        auto body=[&](uint32_t read,int pieces){  // the person chosen stands for the group, then Copy: Body (cpy_body writes the shape)
+            choose(read);
+            const auto n=g_cc_undo.size();
+            const bool on=bp::take(ids[3],"Person3").empty();
+            PersonRead r;CHECK(person_load(ids[3],r));
+            if(on)for(auto [id,v]:r.dofs)g_cc_over[id]=v;
+            step(12);
+            CHECK(g_cc_undo.size()==n+on && bp::saved.read==read && inspect(worn).u==parts(pieces)[1] && inspect(worn).l==parts(pieces)[2]);
+            return on;
+        };
+        g_cc_over=none;
+        CHECK(body(0,3) && g_cc_over==hers);
+        CHECK(body(no7,2) && g_cc_over==seven);   // nothing of Person3's
+        CHECK(body(no8,4) && g_cc_over==eight);   // nothing of 7's
+        CHECK(!body(no8,4) && g_cc_over==eight);  // on already
+        CHECK(body(0,3) && g_cc_over==hers);    // the entry's own person again
+        auto wears=[&](int pieces){step(12);return inspect(worn).u==parts(pieces)[1] && inspect(worn).l==parts(pieces)[2];};
+        cc_undo(false);choose(no8);  // (group_undo brings the person back with the step)
+        CHECK(g_cc_over==eight && bp::saved.read==no8 && wears(4));
+        cc_undo(true);choose(0);
+        CHECK(g_cc_over==hers && !bp::saved.read && wears(3));
+        g_cc_over[B]=.1f;                       // moved by the player since: theirs
+        Over moved=seven;moved[B]=.1f;
+        CHECK(body(no7,2) && g_cc_over==moved);
+        // the own body back while somebody else of the group stands for it already: 7's shape goes all the same
+        choose(no8);
+        CHECK(bp::take_own().empty());bp::own_shape(ids[3]);
+        moved=none;moved[B]=.1f;step(12);CHECK(g_cc_over==moved && inspect(worn).u==first.u && inspect(worn).l==first.l);
+        // and another model's body while somebody else of the group stands for it already: 7's goes, body and shape
+        CHECK(body(no7,2));choose(no8);
+        CHECK(bp::take(ids[1],"Person1").empty() && g_cc_over==moved && wears(1));
+        // drop() while 8, or the entry's own person, stands for the model already (a whole look, Repair body, Surprise me ...)
+        for(uint32_t next:{no8,0u}){
+            setup(who);g_cc_over=none;choose(0);
+            bp::open();{CcView v;bp::rows(v);}
+            CHECK(body(no7,2) && g_cc_over==seven);
+            choose(next);bp::drop();step(12);
+            CHECK(g_cc_over==none && !bp::saved.body && inspect(worn).u==first.u && inspect(worn).l==first.l);
+        }
+        // shape_goes_too=0: the shape stays, as in 0.42.5
+        setup(who);g_cc_over=none;choose(0);g_cfg.shape_goes_too=false;
+        bp::open();{CcView v;bp::rows(v);}
+        CHECK(body(no7,2));
+        choose(no8);bp::drop();
+        CHECK(g_cc_over==seven && !bp::saved.body);
+        g_cfg.shape_goes_too=true;
+        // body_keeps_face=0: the values stay on the next body, as in 0.42.4
+        setup(who);g_cc_over=none;g_cfg.body_keeps_face=false;
+        bp::open();{CcView v;bp::rows(v);}
+        CHECK(body(0,3) && body(no8,4));
+        moved=hers;moved[B]=-.4f;CHECK(g_cc_over==moved);
+        g_cfg.body_keeps_face=true;g_group_read.clear();g_cc_over.clear();bp::leave();
+    }
+    g_bp_read=nullptr;
+    tall(3,1.f);
+    part("the bodies of one group, one after the other: the shape of the one before goes with that body",from,bad);
+#else
+    puts("FAIL the bodies of one group: nobody else of a group can be chosen");++failed;++bad;
 #endif
     // ---- 3. the head of a look
     {

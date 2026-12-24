@@ -3,6 +3,7 @@
 #include "websession.hpp"
 #include "catalog.hpp"
 #include "delivery.hpp"
+#include "marker.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cwctype>
@@ -604,16 +605,14 @@ const char* kWhoAmI =
 
 std::filesystem::path defaultProfile()
 {
+    if (const auto own = webProfile(); !own.empty())
+        return own;  // the editor looks for the sign-in in the same place (marker.hpp)
     fs::path base;
-    if (const wchar_t* e = _wgetenv(L"LOCALAPPDATA"); e && *e)
-        base = e;
-    else {
-        PWSTR p = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p)) && p)
-            base = p;
-        if (p)
-            CoTaskMemFree(p);
-    }
+    PWSTR p = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p)) && p)
+        base = p;
+    if (p)
+        CoTaskMemFree(p);
     if (base.empty() || !base.is_absolute())
         fail("Local app data folder unavailable.");
     return base / L"Modmee" / L"SketchfabBrowser";

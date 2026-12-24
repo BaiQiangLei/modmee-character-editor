@@ -180,7 +180,7 @@ class InstallerTests
         Expect(known.Count==count,"list of old programs: "+name);
         bool part=ours.Contains(@"plugins\modmee_core\"+name);
         Expect(part==(name!="modmee_online.exe"),"is it a part of this version: "+name);
-        const string Not="modmee_online.exe is not part of this version", Later="come back inside the editor with the next version.";
+        const string Not="modmee_online.exe is not part of this version", Later="F5 > Models works without it. Downloads there need your own Sketchfab API token.";
         string root=Fresh("old "+name,"stock052"), core=Path.Combine(root,"plugins","modmee_core"), place=Path.Combine(core,name);
         Directory.CreateDirectory(core);
         File.WriteAllText(place,"stands in for an old "+name);
@@ -359,7 +359,7 @@ class InstallerTests
             "payload count, no file of VISE, no download program and no character.bin");
         ours=ours.Select(f=>f.Substring(7)).ToArray();
         ShapeChecks();
-        ProgramChecks("modmee_garment.exe",10);
+        ProgramChecks("modmee_garment.exe",11);
         ProgramChecks("modmee_online.exe",1);
         LackChecks(data,"modmee_garment.exe",false,"modmee_garment.exe");
         LackChecks(data,"a blocked modmee_garment.exe",true,"modmee_garment.exe");

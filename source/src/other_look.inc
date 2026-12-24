@@ -348,6 +348,8 @@ void lc_cancel();  // creator.inc
 void orig_cancel(uint32_t who);  // orig.inc
 void ol_fail(const char* why)
 {
+    if (!g_ol.read_only)
+        group_back();  // (#51)
     g_ol_bare = false;  // Naked asked for through the look: not on after a failure (the clothes list stays for the next time the look goes on)
     g_ol.delivery.reset();
     logf("whole look: stopped - %s", why);
@@ -582,9 +584,9 @@ const std::vector<Item>& person_cloth(uint64_t model)
 {
     // A partial early read can precede the adult owner's wardrobe entry.
     // Re-read once after discovery, keeping earlier references valid.
-    static std::map<std::pair<uint64_t, bool>, std::pair<std::vector<Item>, double>> cache;
+    static std::map<std::tuple<uint64_t, uint32_t, bool>, std::pair<std::vector<Item>, double>> cache;  // (the read: another person of the group)
     if (g_ol.exact && !g_ol.read_only && model == g_ol.model) return g_ol.exact_clothes;
-    auto& e = cache[{model, g_wd_extra_done}];
+    auto& e = cache[{model, group_read_of(model), g_wd_extra_done}];
     if (!model || !e.first.empty() || g_now < e.second)
         return e.first;
     e.second = g_now + 1.0;
@@ -1026,6 +1028,10 @@ void ol_tick()
             }
             o.st = OlState::Hold;
             o.at = g_now;
+            return;
+        }
+        if (!o.read_only && group_read_of(o.model)) {  // anybody of the model in the world would be somebody else of the group (#51)
+            ol_fail("the person chosen from that group could not be put on");
             return;
         }
         auto found = peds_of_model(o.model, me);

@@ -237,6 +237,8 @@ def main():
         subprocess.run(FLAGS + ['source/src/garment_studio/helper_main.cpp', '-o', str(helper)], cwd=root, check=True)
         subprocess.run(FLAGS + ['tests/garment_studio.cpp', '-o', str(test)], cwd=root, check=True)
         print(run(test, 'unit').stdout.rstrip())
+        from _model_unpack import exercise as unpack_exercise
+        unpack_exercise(run, answer, helper, tmp/'downloaded models')
         from _browser_character import exercise
         exercise(helper,tmp/'full character')
         from model_browser import fixtures

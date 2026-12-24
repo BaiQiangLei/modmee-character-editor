@@ -103,14 +103,28 @@ struct PanelGuard {
 //   down     it is held now
 //   tapped   Windows: it was pressed since it was asked last (GetAsyncKeyState's low bit; another program may take it)
 //   own      when the F5 window itself heard it go down (GetTickCount64, 0: never)
+//   over     ... and has heard it go up again
+//
+// The F5 window hears a press BEFORE Windows notes it: its keyboard hook is called first, then those of other programs, then
+// the key counts as down. A tick that fell in between closed F5 on the window's word, and in the next tick the same press went
+// down: F5 opened again by itself (seen once in 35 closings, 24 Dec: closed and opened 19 ms apart, the key held for 140 ms).
+// So a press the window has heard is left to the next tick as long as Windows can still show it. It counts on the window's
+// word alone when it is over (heard, or known from Windows), or when Windows has said nothing about it for STATE ms: then
+// another program keeps it. No press is waited out by time: two quick ones stay two.
 struct EditorKey {
-    static constexpr uint64_t late_ms = 500, gap_ms = 1000;  // GUESS
+    static constexpr uint64_t late_ms = 500, gap_ms = 1000, state_ms = 300;  // GUESS
     uint64_t last = 0, seen = 0, pressed = 0;
+    uint64_t heard = 0;  // since when the window's word waits for Windows' (0: it does not)
     bool was_down = false;
-    bool wants(uint64_t now, bool edge, bool down, bool tapped, uint64_t own)
+    bool wants(uint64_t now, bool edge, bool down, bool tapped, uint64_t own, bool over)
     {
         const bool running = last && now >= last && now - last <= gap_ms;  // no old press from before a pause of the mod
-        const bool missed = !edge && !down && !was_down && ((tapped && running) || own > seen);
+        if (own <= seen || edge || down)
+            heard = 0;
+        else if (!heard)
+            heard = now ? now : 1;
+        const bool alone = heard && (over || tapped || (now >= heard && now - heard >= state_ms));
+        const bool missed = !edge && !down && !was_down && ((tapped && running) || alone);
         last = now, was_down = down;
         if (edge || down || missed)
             seen = now;  // known from now on: the window can hear about the same press a little later

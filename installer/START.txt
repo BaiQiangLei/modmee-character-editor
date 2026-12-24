@@ -1,4 +1,4 @@
-Modmee Character Editor 0.42.5
+Modmee Character Editor 0.42.6
 Windows x64   |   Universal installer   |   GPL-3.0
 
 New in F5 > Clothes
@@ -36,17 +36,18 @@ Villain (GPL-3.0-or-later), see Licenses/NOTICE-villain-wear.md.
    vise.log. If installed, the VISE menu normally uses Insert on new
    installs and F4 on upgrades. Close it before using F5 in free roam.
 
-Not in this version
+Not in this package
 
 Microsoft Defender can delete a download that has one of two files in it:
 our modmee_online.exe, or vise-luau.asi, which belongs to VISE. So both are
-left out for now.
+left out since 0.42.5.
 
-* modmee_online.exe is not part of 0.42.5, and setup takes the one of
-  0.42.4 out of your game. So F5 > Models has no search, sign-in or
-  downloads in this version. Search and downloads come back inside the
-  editor with the next version. Until then you can still import files from
-  your own disk there, with Import local file.
+* modmee_online.exe is not in the package, and setup takes the one of 0.42.4
+  out of your game. 0.42.5 had no search and no downloads in F5 > Models.
+  Since 0.42.6 the editor itself searches, shows the pictures and downloads.
+  Only the window to sign in at Sketchfab is missing: a download needs your
+  own Sketchfab API token. GARMENT-STUDIO.md beside this file says where you
+  find it.
 * Setup no longer brings VISE 0.8.0 for an older VISE. It leaves the VISE in
   your game as it is.
 
@@ -55,7 +56,7 @@ Defender also deleted their character.bin, on 1 of 24 fresh Windows
 machines, where we handed it over alone. "Import as character" in F5 needs
 the optional Python setup and this second download, everything else in F5
 works without it. This page says where the tools are:
-https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.5
+https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.6
 Characters that you already imported stay as they are.
 
 If setup does not start or stops
@@ -92,7 +93,7 @@ items" in its protection history.
 * character.bin in plugins\modmee_core: an older version put it there, and
   this version neither brings nor needs it. Setup leaves it for the character
   tools of that older version. If a scanner names it, let the scanner remove
-  it and take the character tools of 0.42.5. Each imported character has a
+  it and take the character tools of 0.42.6. Each imported character has a
   copy of it, plugins\modmee_character_N.asi. Without that copy the
   character does not load.
 
@@ -287,12 +288,14 @@ Undo and troubleshooting
 
 Close the game, run the same installer, choose the same folder, and click
 Undo last install. Recover resumes an interrupted restoration. Backups live
-under Modmee-backups in that VISE folder. Files with later changes are
-preserved. Undo covers installer changes only. It does not restore saves,
-user settings or models installed separately.
+under Modmee-backups in that VISE folder. A missing file is put back. Files
+with later changes are preserved: setup stops and names the file. To go back
+all the same, move it to another folder and run setup again. Undo covers
+installer changes only. It does not restore saves, user settings or models
+installed separately.
 
 Two files do not come back. Setup keeps no copy of modmee_garment.exe and
-modmee_online.exe from the versions up to 0.42.4, because some virus
+modmee_online.exe from the versions up to 0.42.5, because some virus
 scanners block older ones, and deletes the copies that older setups left in
 Modmee-backups. It says both. After Undo, F5 of the older version says that
 a file is missing. To go back to an older version, install it from its own
@@ -315,7 +318,7 @@ Source
 
 The editor, installer, importer, build scripts and tests of this version
 are on its release page and here:
-https://github.com/Modmee/modmee-character-editor/tree/v0.42.5
+https://github.com/Modmee/modmee-character-editor/tree/v0.42.6
 REBUILD.md says how to build them, REVISION.txt names the source this
 package was made from. License texts are under Licenses.
 The editor is built with the SDK of VISE 0.8.0 by letilav0 (MIT):

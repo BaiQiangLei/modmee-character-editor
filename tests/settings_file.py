@@ -77,6 +77,7 @@ void logf(const char*,...){}
 const char* DEFAULT_INI="enabled=0\n";
 struct{bool ini_once=false,settings_beside=false;}g_cfg;  // every setting written at once: tests/settings_beside.py runs the other way
 void ini_beside(){}
+void group_switch(){}  // (#51: group_memory.py)
 bool ini_waits(size_t,char*,size_t);
 struct{bool give(auto){return false;}}g_disk;
 using FILETIME=long;

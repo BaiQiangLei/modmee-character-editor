@@ -434,13 +434,14 @@ uses = {str(f.relative_to(src)): len(re.findall(r'\bGtOwn\s+\w+\s*\(\s*[^)\s]', 
 uses = {k: v for k, v in uses.items() if v}
 check('every put-on of the mod\'s own says which ped it is for (no GtOwn without a ped, in any source file)',
       not plain and uses == {'plugin.cpp': 2, 'native_outfit_1021.inc': 1, 'layer_equip_1021.inc': 1,
-                             'characters/single.inc': 1, 'characters/model_outfit.inc': 1}, f'plain={plain} uses={uses}')
+                             'characters/single.inc': 1, 'characters/model_outfit.inc': 1, 'own_eyes.inc': 1}, f'plain={plain} uses={uses}')
 check('the character photo and the model copy name their ped (photo::equip h, the copy v.copy)',
       'GtOwn owned(h);' in (src / 'characters/single.inc').read_text() and
       'GtOwn owned(v.copy);' in (src / 'characters/model_outfit.inc').read_text())
 check('apply_request and the two collection put-ons pass the handle; the layer equip the actor',
       'GtOwn own(ped);' in (src / 'native_outfit_1021.inc').read_text() and
-      'GtOwn own(actor);' in (src / 'layer_equip_1021.inc').read_text() and plugin.count('GtOwn own(ped);') == 2)
+      'GtOwn own(actor);' in (src / 'layer_equip_1021.inc').read_text() and plugin.count('GtOwn own(ped);') == 2 and
+      'GtOwn own(b.actor);' in (src / 'own_eyes.inc').read_text())
 cfg = part(plugin, 'struct Config {', '\n};\n')
 check('ini: own_target and look_redress default on, read, written to a new ini and logged',
       'bool own_target = true;' in cfg and 'bool look_redress = true;' in cfg and

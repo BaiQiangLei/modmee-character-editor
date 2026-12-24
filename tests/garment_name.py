@@ -406,6 +406,7 @@ second = common + r'''
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include "core/file_lane.hpp"
 #include "core/garment_name.hpp"
 #include "garment_studio/gs_material.hpp"
 #include "garment_studio/gs_picnote.hpp"
@@ -503,7 +504,8 @@ struct Site { uintptr_t rva; std::vector<uint8_t> bytes; };
 bool stands(const Site& s, size_t from) { uint8_t b[32]; return safe_read(g_base + s.rva, b, s.bytes.size()) && !memcmp(b + from, s.bytes.data() + from, s.bytes.size() - from); }
 bool site_ok(const Site& s) { return stands(s, 0); }
 bool site_fronted(const Site& s) { uint8_t b = 0; return rd(g_base + s.rva, b) && b == 0xe9 && stands(s, 5); }
-struct { bool garment_picture = true; } g_cfg;
+struct { bool garment_picture = true, notes_beside = false; } g_cfg;  // (tests/notes_beside.py has the other way)
+modmee::FileLane g_disk;
 std::filesystem::path g_dir;
 double g_now = 100;
 std::vector<std::string> g_lines;

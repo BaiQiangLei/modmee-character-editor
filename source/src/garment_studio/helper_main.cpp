@@ -9,12 +9,15 @@
 //   save      --job DIR --plugins DIR      the fit (and its kit when the game files are set up) -> a saved garment
 //   build     --entry DIR --plugins DIR    a saved garment's kit, made again (after the game files were set up)
 //   reference --plugins DIR (--from DIR | --vicerpf EXE --game DIR) [--job DIR]
+//   unpack    --job DIR --plugins DIR --id ID --check TEXT --gltf 0|1
+//                                          a model F5 -> Models downloaded: job/model.part (one GLB, or a glTF archive) and
+//                                          job/listing.json (what the site says about it) -> modmee_garments/sketchfab/<hash>
 //   remove    --plugins DIR --lead lucia|jason --id ID
 //   restore   --plugins DIR --lead lucia|jason
-// This program has no network code, no sign-in and no stored passwords: searching, signing in and downloading are
-// modmee_online.exe (models/online_main.cpp). It reads only the picked file (and plainly named files beside it), the plugins
-// folder's modmee_garments, and the reference sources it is pointed at. The avatar command creates a fresh numbered
-// character slot and module.
+// This program has no network code, no sign-in and no stored passwords: F5 searches and downloads by itself
+// (models/inside.hpp), and signing in is modmee_online.exe (models/online_main.cpp). It reads only the picked file (and
+// plainly named files beside it), the plugins folder's modmee_garments, and the reference sources it is pointed at. The avatar
+// command creates a fresh numbered character slot and module.
 #include "gs_pipeline.hpp"
 #include "gs_furrvi.hpp"
 #include "gs_export.hpp"
@@ -564,6 +567,15 @@ int run(const Args& a)
             say("OK", "inspect");
             return 0;
         }
+        if (a.cmd == "unpack") {
+            const std::string id = a.get("--id");
+            models::Page page;
+            page.cards.push_back(models::recheck(json::parse(read_text(jobdir / "listing.json", 2u << 20)), models::sketchfab, id, a.get("--check")));
+            page.sha = models::store(plugins, page.cards[0], read_file(jobdir / "model.part", models::MaxModel, "download"), a.get("--gltf") == "1", job);
+            models::sendPage(page, [](const std::string& line) { puts(line.c_str()); });
+            say("OK", "unpack");
+            return 0;
+        }
         if (a.cmd == "finished") {
             const fs::path src = from_u8(trim(read_text(jobdir / "source.txt", 4096)));
             if (lower(u8(src.extension())) == ".fbx")
@@ -757,7 +769,7 @@ int main(int argc, char** argv)
     std::vector<std::string> v(argv + 1, argv + argc);
 #endif
     if (v.size() == 1 && v[0] == "--version") {
-        puts("Modmee Garment Studio 1 (0.42.5)");
+        puts("Modmee Garment Studio 1 (0.42.6)");
         return 0;
     }
 #ifdef MGS_TEST_PINS

@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from _group import stand_in
+
 root = Path(__file__).resolve().parents[1]
 src = root / "source/src"
 creator = (src / "creator.inc").read_text()
@@ -138,7 +140,8 @@ void cc_env_sync(vise::NativeHandle, int, int) {}
 void insert_items(uint32_t c, const std::vector<Item>& items, int*, std::string*) { for (auto& i : items) coll_insert(c, i.h, i.v); }
 bool wd_preview_complete(const std::vector<Item>& a, const std::vector<Item>& b) { return a == b; }
 bool wd_exact_same(const std::vector<Item>& a, const std::vector<Item>& b) { return a == b; }
-''' + cut("struct OutfitHold {\n", "// An outfit asked for only to try it") + cut("void holds_tick()\n{", "// A person's putting back ends") + \
+namespace group_pick { void shutdown() {} }
+''' + stand_in("group_kits_of", "group_kit_of") + cut("struct OutfitHold {\n", "// An outfit asked for only to try it") + cut("void holds_tick()\n{", "// A person's putting back ends") + \
     cut("bool mirror_loading(const CcDoll& d)\n{", "\n}\n", True) + \
     ('#define MODMEE_LOCAL_GARMENTS\n#include "copy_warm.inc"\nbool copy_warm::import_piece(uint32_t h) { return h == 0xAD000001; }\n' if later else "") + r'''
 constexpr uint32_t OWN_GARMENT = 0xAD000001;

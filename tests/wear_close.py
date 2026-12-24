@@ -57,6 +57,7 @@ ways = cut(studio, 'const char* put_on_its_way(uint32_t who, bool& guess)', '\n}
 looks = cut(studio, 'void picture_look(Worn& w)\n{', '\n}\n') + cut(studio, 'const ai::Added* listed(const std::filesystem::path& kit, uint32_t item)\n{', '\n}\n')
 tick = cut(studio, 'void world_tick()\n{', '\n}\n')
 ready = cut(studio, 'bool made_ready(const Pending& p)', '\n')  # 0.42.3: the kit is read and copied before it goes on
+ready += cut(studio, 'bool note_there(const Pending& p)\n{', '\n}\n') if 'bool note_there(' in studio else ''  # 0.42.6: its note is on the disk first
 finish = cut(plugin, '    // request-mode apply finishing\n', '        g_pending=0xFFFFFFFF;\n        return;\n    }\n')
 hold = cut(tick, '        {  // 0.41.2: a put-on still on its way goes first', '        if (!p.on) {', inclusive=False)
 
@@ -207,6 +208,15 @@ bool ready(const std::filesystem::path& kit, const std::string&, uint64_t, garme
     return true;
 }
 void seen_on() { ++g_seen; }
+// 0.42.6 (tests/notes_beside.py): the note is on the disk g_note_after s after it was asked for
+double g_note_after = 0, g_note_from = -1;
+std::vector<std::string> g_noted;
+bool noted(const std::string& label)
+{
+    g_noted.push_back(label);
+    if (g_note_from < 0) g_note_from = g_now;
+    return g_now - g_note_from >= g_note_after;
+}
 }
 namespace ai {
 struct Added { uint32_t kit = 0; uint32_t v = 0; bool in_cat = true; std::string label, kit_name; uint64_t picture = 0; uint32_t place = 0, donor = 0xD0; int kind = 3; };
@@ -222,6 +232,7 @@ double g_ready_after = 0;
 std::map<std::string, double> g_asked;
 bool want(const std::filesystem::path& dir, uint32_t) { return g_now - g_asked.emplace(dir.string(), g_now).first->second >= g_ready_after; }
 const garment_picture::Checked* picture(const std::filesystem::path&) { return nullptr; }
+std::string label(const std::filesystem::path& dir) { return "plan of " + dir.string(); }
 }
 void list_out(const Added& a) { g_out.push_back(a.kit); }
 uint64_t picture_of(uint32_t h) { return h; }
@@ -270,6 +281,7 @@ void reset(uint32_t who)
     ai::ahead::g_ready_after = 0, ai::ahead::g_asked.clear();
     ai::g_adds = 0, ai::g_refuse_picture.clear(), ai::g_out.clear(), g_colour_tries = 0, g_wear = {}, g_wear_alt = {}, g_touched = 0;
     garment_picture::g_ready = 0, garment_picture::g_lost.clear(), garment_picture::g_other = 0;
+    garment_picture::g_note_after = 0, garment_picture::g_note_from = -1, garment_picture::g_noted.clear();
     g_colours = [](int) { return std::string("no block"); };
     garment_picture::g_drawn = 1, garment_picture::g_looks = garment_picture::g_seen = 0;
     now_::gstudio::g_pending.clear(), now_::gstudio::g_worn.clear(), old_::gstudio::g_pending.clear(), old_::gstudio::g_worn.clear();
@@ -505,6 +517,32 @@ int main()
     run(NOW, 170);
     CHECK(!has(0xB001) && !has(0xA001) && g_applied == 1 && !garment_picture::g_looks && lines("0000b001 is not worn any more") == 1);
     puts("PASS GUESS garment_picture=1: the kit with the picture goes on; refused, or shown without it at the third look, the plain kit goes on once, in the sets too");
+    // 0.42.6, notes_beside: its note goes to the disk first. It waits for that, the one after it waits too, each goes on once
+    reset(PERSCHAR_LUCIA);
+    garment_picture::g_note_after = 0.5;
+    now_::gstudio::g_pending.push_back(wear<now_::gstudio::Pending>(0xA004, 95));
+    now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+    now_::gstudio::g_pending.push_back(wear<now_::gstudio::Pending>(0xA005, 96));
+    run(NOW, 140);
+    CHECK(g_body.size() == 6 && g_body[3].h == 0xA004 && g_body[4].h == 0xB001 && g_body[5].h == 0xA005 && g_replaced == 0 && ai::g_adds == 3);
+    CHECK(garment_picture::g_noted.size() >= 5 && garment_picture::g_noted.front() == "plan of b001" && garment_picture::g_noted.back() == "plan of b001");
+    CHECK(lines("imp1 waits") == 1 && lines("imp1 waited") == 1 && lines("imp1 worn") == 1 && lines("imp5 worn") == 1);
+    {   // it takes longer than the change may wait for the transition: it goes on all the same (that time is over by then)
+        reset(PERSCHAR_JASON);
+        garment_picture::g_note_after = 9.9;
+        now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+        run(NOW, 109.5);
+        CHECK(!has(0xB001) && !has(0xA001) && now_::gstudio::g_pending.size() == 1);
+        run(NOW, 112);
+        CHECK(has(0xB001) && now_::gstudio::g_pending.empty() && ai::g_adds == 1);
+        // worn before in this game: it is in the list, its name stands there
+        g_body = base(), garment_picture::g_noted.clear(), garment_picture::g_note_after = 0;
+        now_::gstudio::g_pending.push_back(both(0xA001, 0xB001));
+        now_::gstudio::g_pending.back().at = g_now;
+        run(NOW, 130);
+        CHECK(has(0xB001) && garment_picture::g_noted.size() == 1 && garment_picture::g_noted.front() == "kit b001");
+    }
+    puts("PASS notes_beside: a garment with its own picture waits until its note is on the disk; those after it keep their place");
     // a second Wear: the piece is in the list already; the picture and its name are asked for again (a load may have lost them)
     for (int k = 0; k < 3; ++k) {
         reset(PERSCHAR_LUCIA);

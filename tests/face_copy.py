@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from _group import stand_in
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "source" / "src"
@@ -1092,8 +1093,8 @@ def build_and_run():
     modes = read("copy_modes.inc")
     head = between(modes, "std::string cpy_who()", "// ---- the person clicked") + between(modes, "void cpy_head(const CcRow& r)", "// ---- Everything:")
     writer = between(wear, "void wd_write_both(", "// ---- The editor's wardrobe pages")
-    code = CPP.replace("@@WEAR_UI_CHECK@@", writer + saved_head + check_block).replace("@@OUTFIT_PICK@@", mark).replace("@@FACE_UI@@", ui).replace("@@CPY_HEAD@@", head)
-    code = code.replace("@@IMPEX_RECS@@", recs).replace("@@SNAP_FACE@@", snap_face + "\n    }")
+    code = CPP.replace("@@WEAR_UI_CHECK@@", writer + saved_head + check_block).replace("@@OUTFIT_PICK@@", mark).replace("@@FACE_UI@@", stand_in("group_nearest", "group_saved_other") + ui).replace("@@CPY_HEAD@@", head)
+    code = code.replace("@@IMPEX_RECS@@", stand_in("GroupOwn") + recs).replace("@@SNAP_FACE@@", snap_face + "\n    }")
     code = code.replace("g_wear.kinds == fresh_kinds()", "g_wear.kinds == std::map<int, std::vector<Item>>{{1, {{HAIR, 3}, {SHIRT, 1}}}}")
     compiler = shutil.which("clang++") or shutil.which("g++")
     if not compiler:

@@ -214,7 +214,7 @@ if __name__ == '__main__':
             subprocess.run([os.environ.get('CXX', 'clang++'), '-std=c++20', '-O0', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                             '-Isource/src', 'tests/model_delivery.cpp', '-o', folder / 'check'], cwd=ROOT, check=True)
 
-            # 1 MB of stack: what Windows gives the program that reads the archives (modmee_online.exe, main thread).
+            # 1 MB of stack: what Windows gives the program that reads the archives (modmee_garment.exe, main thread).
             import resource
             room = 1 << 20, resource.getrlimit(resource.RLIMIT_STACK)[1]
             subprocess.run([folder / 'check', folder / 'fixtures'], cwd=folder, check=True,

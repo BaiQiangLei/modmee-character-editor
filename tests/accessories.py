@@ -1,5 +1,6 @@
 """Offline wardrobe changes between callbacks, native choices and shared mask slots."""
 from pathlib import Path
+from _group import stand_in
 import subprocess
 import tempfile
 
@@ -46,7 +47,7 @@ struct OlState {enum {Hold,On} st=On; uint32_t who=PERSCHAR_JASON;
     uint64_t model=0,cloth_model=0; bool exact=false,read_only=false;Outfit items,own,own_cloth,exact_clothes;} g_ol;
 PersonRead fixture;
 bool person_load(uint64_t model,PersonRead& r){assert(model==vicki);r=fixture;return true;}
-""" + part('other_look.inc','const std::vector<Item>& person_cloth(uint64_t model)\n{',
+""" + stand_in("group_read_of") + part('other_look.inc','const std::vector<Item>& person_cloth(uint64_t model)\n{',
            'std::vector<Item> gt_game_cloth(uint32_t who);') + r"""
 const auto OL_JASON=PERSCHAR_JASON;
 bool g_ol_bare=false;

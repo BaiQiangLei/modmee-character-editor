@@ -32,12 +32,13 @@ struct{bool down=false,since=false;}board;                 // Windows' own memor
 short GetAsyncKeyState(int vk){if(vk!=VK_F5)return 0;const short s=static_cast<short>((board.down?0x8000:0)|(board.since?1:0));board.since=false;return s;}
 std::vector<std::string> lines;
 void logf(const char* f,...){char b[700];va_list v;va_start(v,f);vsnprintf(b,sizeof b,f,v);va_end(v);lines.push_back(b);if(getenv("SHOW"))puts(b);}
-struct{int editor_vk=VK_F5;bool f5_key_sure=true;}g_cfg;
+struct{int editor_vk=VK_F5;bool f5_key_sure=true,f5_once=true;}g_cfg;
 struct{bool open=false;}g_cc;
 struct{bool on=false;}g_subj;
 bool g_bs_on=false;uint32_t g_load_over_gen=0,g_cc_who=1,g_who_played=1;bool who_fresh(){return true;}
 struct{struct{int import_id=0;}v;}g_ccw;
 std::atomic<uint64_t> g_panel_key{0},g_panel_asked{0};
+std::atomic<bool> g_panel_over{true};
 int cc_type_char(int,bool,bool){return 0;}
 void cc_ev(int,int){}
 """

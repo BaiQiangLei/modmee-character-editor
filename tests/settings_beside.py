@@ -75,6 +75,7 @@ bool MoveFileExW(const char* a,const char* b,int){
     ++written;++replaced;return true;
 }
 void logf(const char*,...){}
+void group_switch(){}  // (#51: group_memory.py)
 const char* DEFAULT_INI="enabled=0\n";
 struct{bool ini_once=true,settings_beside=false;}g_cfg;  // (settings_beside=1: tests/settings_lane.py)
 """ + ("modmee::FileLane g_disk;\n" if new else "") + cut("std::string trim(std::string s)", "// editor_key=") + r"""

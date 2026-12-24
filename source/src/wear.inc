@@ -1061,6 +1061,23 @@ int wd_garment_arg(int arg, int body)
 }
 // An accessory's own cut for this body, or the piece itself (own_cut)
 int wd_own_cut(int arg, int body) { return g_wd_own_cut && wd_arg_ok(arg) && wd_fitted(wd_arg_kind(arg)) ? wd_garment_arg(arg, body) : arg; }
+// (saved_cut) The same for a whole set that a file brings: each accessory in the cut a click would take. Both cuts of one
+// piece in a row become one. Returns how many pieces changed.
+int wd_own_cuts(std::map<int, std::vector<Item>>& kinds, int body)
+{
+    int n = 0;
+    for (auto& [k, row] : kinds)
+        for (size_t i = 0; body && wd_fitted(k) && i < row.size(); ++i) {
+            const auto* p = wd_find(row[i].h);
+            const int arg = p ? int(p - wd::PIECES) : -1, own = p ? wd_own_cut(arg, body) : -1;
+            if (own == arg) continue;
+            const Item mine = wd_arg_item(own);
+            if (wd_item_in(row, mine.h)) row.erase(row.begin() + static_cast<ptrdiff_t>(i--));
+            else row[i] = mine;
+            ++n;
+        }
+    return n;
+}
 // Has catalogue row i of kind k its place in a list for `sex` (0: everybody's)? Not when this body's own cut is there too.
 bool wd_own_row(int i, int k, int body, int sex)
 {

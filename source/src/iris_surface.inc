@@ -115,7 +115,7 @@ struct Eye {
     uintptr_t ped=0, dh=0;
     uintptr_t appearance=0, rows=0, groups[3]{};
     unsigned index=0;
-    uint32_t tag=0,item=0;
+    uint32_t tag=0,item=0,worn=0;
     Material m[3]{};
     uintptr_t storage=0,slots=0;
     uint32_t stride=0,mask=0;
@@ -139,9 +139,9 @@ bool scan(uintptr_t p, uint32_t item, Eye& out) {
         n>at<uint32_t>(data+24) || nr>at<uint32_t>(data+40)) return false;
     unsigned found=0, i=0;
     for (unsigned j=0;j<n;++j)
-        if (at<uint32_t>(list+272*j+16)==item) { ++found; i=j; }
+        if (own_eyes::plain(at<uint32_t>(list+272*j+16))==item) { ++found; i=j; }  // (or our copy of it: own_eyes.inc)
     if (found!=1 || i>=nr) return false;
-    out.appearance=data; out.rows=rows; out.index=i;
+    out.appearance=data; out.rows=rows; out.index=i; out.worn=at<uint32_t>(list+272*i+16);
     for (unsigned k=0;k<3;++k) {
         out.groups[k]=ptr(rows+i*80+k*24+8);
         if (!inspect(rows+i*80+k*24,out.m[k])) return false;
@@ -361,7 +361,7 @@ void close_copy() {
     g_held_f5={};
     chosen();
     end_apply();
-    visit_waits=false;
+    visit_waits=eye_waits=false;
     reset(copy);
     visit={};
     wardrobe_ready_at=0;
@@ -518,12 +518,17 @@ bool prepare(Lease& s,uintptr_t p,uint32_t who,int rgb,bool preview_only=false,b
     Eye eye{};
     auto stock=tex::read(src.map);
     if (pool::g_fault) return fault();
-    const bool drawn=scan(p,src.item,eye);
+    bool drawn=scan(p,src.item,eye);
     if (retry.until && !same_owner(retry.owner,eye))
         return fail("owner changed","Actor changed while loading. Select the colour again.");
     if (!stock.known) return fail("lookup",probe_advice("Eye colours"),for_good);
     if (drawn && !independent(eye))
         return fail("shared","Eye material shared or ownership unknown. Try another look.");
+    // A piece of own_eyes.inc is on that carries a colour by itself: his own picture goes on its materials, the rest is as always
+    if (drawn && stock.ready() && own_eyes::ours(eye.worn) && !all(eye,stock.entry) && all(eye,eye.m[0].entry)) {
+        for (const auto& m:eye.m) if (!assign(m,m.entry,stock.entry)) break;
+        drawn=scan(p,src.item,eye);
+    }
     if (!stock.ready() || !drawn || !all(eye,stock.entry)) {
         const char* reason=!stock.ready()?"stock not streamed":!drawn?"eye drawing incomplete":"detail texture mismatch";
         if (deliberate && preview && eye.ped && eye.dh) {
@@ -734,7 +739,7 @@ void editor(uint32_t who) {
         const auto request=g_preview;
         g_preview.on=false;
         copy.save_when_ready=false;
-        again_now(copy,rgb,alone);
+        if (!retry.until) again_now(copy,rgb,alone);  // a look whether the eyes are drawn by now is no new try
         const auto preview_source=(created || changed)?source_for(who,true):visit.source;
         visit={p,g_doll.h,g_wd_gen,g_doll.mir_at,rgb,preview_source};
         if (rgb>=0 || copy.entry) {
@@ -844,7 +849,7 @@ void tick() {
     g_held_player={};
     g_look_at=-1;
     g_ask.on=false;
-    again_now(player,rgb,!asked);
+    if (!eye_waits || !asked) again_now(player,rgb,!asked);  // while the picture is being made, the same try goes on
     if ((rgb>=0 || player.entry) && !prepare(player,real_player_ptr(),who,rgb)) {
         if (eye_waits) look_due(0.05);  // again in a moment, the eyes stay as they are until then
         else {

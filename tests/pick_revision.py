@@ -25,8 +25,8 @@ KEEPS = {
 }
 # The choice is over there, or none can be there: how many places, and why.
 ENDS = {
-    ("creator.inc", "cc_snap_put"): (1, "an undo of everything puts another set in place"),
-    ("creator.inc", "cc_undo"): (2, "the undo of a hairstyle's release, and of Original look"),
+    ("creator.inc", "cc_snap_put"): (1, "an undo of everything puts another set in place, see 3"),
+    ("creator.inc", "cc_undo"): (2, "the undo of a hairstyle's release, and of Original look, see 3"),
     ("creator.inc", "cc_original"): (2, "Original look"),
     ("creator.inc", "cc_slot_wardrobe"): (1, "another saved character, one without clothes, was loaded"),
     ("creator.inc", "lc_tick"): (1, "a whole person's look was put on"),
@@ -87,6 +87,12 @@ for (file, name), places in sorted(moved.items()):
 for key in list(KEEPS) + list(ENDS):
     if key not in moved:
         check(False, f"{key[0]}, {key[1]}(): on a list here, but it moves nothing any more")
+
+# 3. An Undo gives back the choice that stood before its step, after the last line that moves the revision on (undo_keeps_look).
+undo = helper[helper.index("void cc_undo(bool redo)"):]
+undo = undo[:undo.index("\n}\n")]
+check(undo.count("picks_again(f.picks);") == 1 and undo.rindex("picks_again(f.picks);") > undo.rindex("++g_wd_gen;") and
+      undo.rindex("picks_again(f.picks);") < undo.rindex("from.pop_back();"), "Undo and Redo: the choice from before the step counts again")
 
 print("PASS every change of the wardrobe's revision says what becomes of a look chosen again" if not wrong else f"FAIL {wrong} wrong")
 sys.exit(1 if wrong else 0)

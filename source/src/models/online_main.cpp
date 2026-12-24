@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// modmee_online.exe - Modmee Online: everything of F5 -> Models that talks to Sketchfab or VRoid Hub. F5 starts it for one
-// request at a time, in a job object that ends it with the game or on Cancel, and reads its lines:
-//   PROGRESS <pct> <text> | M <page, card or picture> | OK <answer> | FAIL <reason>
-//   models --provider sf|hub --mode search  --query TEXT --sort N --cursor TEXT --plugins DIR
-//   models --provider sf|hub --mode load    --id ID --check TEXT --plugins DIR
-//   models --provider sf     --mode login   opens Modmee's Sketchfab window (websession.hpp); only with F5's pipes
-//                                           (--title plain: one fixed title, as in 0.42.4)
-//   models --provider sf     --mode session | logout
-// It converts nothing and reads no file the player picked: that is modmee_garment.exe, which has no network code.
+// modmee_online.exe - Modmee's Sketchfab sign-in window (F5 -> Models), and nothing else. F5 starts it for one request at a
+// time, in a job object that ends it with the game or on Cancel, and reads its lines:
+//   PROGRESS <pct> <text> | M <where the file lies> | OK <answer> | FAIL <reason>
+//   models --provider sf --mode login     opens the window (websession.hpp); only with F5's pipes
+//                                         (--title plain: one fixed title, as in 0.42.4)
+//   models --provider sf --mode logout    forgets the sign-in on this PC
+//   models --provider sf --mode address --id ID    asks the signed-in window where the file of that model lies
+// Searching, pictures and the download itself are requests of the editor (inside.hpp), and the converter modmee_garment.exe
+// looks into the file. Without this program F5 still searches; until 0.42.5 it did all of that.
 #include <windows.h>
 #include <cstdio>
 #include <filesystem>
@@ -30,7 +30,7 @@ int wmain(int argc, wchar_t** argv)
         return 0;
     }
     if (v.empty() || v[0] != "models") {
-        puts("FAIL usage: modmee_online models --provider sf|hub --mode search|load|login|session|logout ...");
+        puts("FAIL usage: modmee_online models --provider sf --mode login|logout|address ...");
         return 2;
     }
     std::map<std::string, std::string> options;

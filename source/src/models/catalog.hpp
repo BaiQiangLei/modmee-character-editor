@@ -2,11 +2,15 @@
 #pragma once
 #include "../garment_studio/gs_json.hpp"
 #include "../gtafits.hpp"
+#include <type_traits>
 
 namespace mgs::models {
 using std::string;
 using V=json::Value;
 constexpr size_t MaxModel=96u<<20;
+// Which site: a bool where both are possible, `sketchfab` where it is always that one. VRoid Hub needs a registration Modmee does
+// not have, so the editor and the converter are built without that site's addresses and words; the tests keep both.
+inline constexpr std::false_type sketchfab{};
 inline bool yes(const V& v){return v.kind==V::Bool && v.b;}
 inline bool no(const V& v){return v.kind==V::Bool && !v.b;}
 inline bool ident(const string& s,bool hub){
@@ -54,7 +58,7 @@ inline string host(const string& url){
        name.front()=='.'||name.find("..")!=string::npos)return {};
     return name;
 }
-inline bool cdn(const string& url,bool hub,bool image){
+template<class Hub> bool cdn(const string& url,Hub hub,bool image){
     const string h=host(url);
     if(!hub)return image ? h=="media.sketchfab.com" : h=="media.sketchfab.com"||h=="sketchfab-prod-media.s3.amazonaws.com"||h=="sketchfab-prod-media.s3.us-east-1.amazonaws.com";
     if(image)return h=="hub.vroid.com" || h.ends_with(".vroid.com") || h.ends_with(".pximg.net");
@@ -69,7 +73,9 @@ struct Card{
     string credit() const {return title+" by "+author+" / "+license+" / "+source;}
     string fingerprint()const{return sha256_hex(credit()+"\n"+conditions+"\n"+version);}
 };
-struct Page{std::vector<Card> cards;string next,sha;int slotsUsed=-1;};
+// Where the file of one model lies: a signed address that is good for a few minutes and for nothing else. Never logged.
+struct Delivery{string url;bool gltf=false;long long size=-1;};  // size: bytes as announced, -1 = not said
+struct Page{std::vector<Card> cards;string next,sha;int slotsUsed=-1;Delivery file;string listing;};  // listing: the site's own answer about one model
 inline string condition(const V& v){
     if(yes(v)||v.str()=="allow")return "Allow";
     if(no(v)||v.str()=="disallow")return "Do not allow";
@@ -104,7 +110,7 @@ inline string conditions(const V& a,bool modern){
     if(!l["otherLicenseUrl"].str().empty())add("Additional terms",clean(l["otherLicenseUrl"].str(),320));
     return r;
 }
-inline Card parseCard(const V& a,bool hub){
+template<class Hub> Card parseCard(const V& a,Hub hub){
     Card c;
     c.id=a[hub?"id":"uid"].str();
     if(!ident(c.id,hub))fail("Invalid model identifier.");
@@ -139,7 +145,7 @@ inline Card parseCard(const V& a,bool hub){
         int best=100000;
         for(auto& i:a["thumbnails"]["images"].items()){
             int d=int(std::abs(std::clamp(i["width"].num(),0.,10000.)-320));
-            if(d<best&&cdn(i["url"].str(),false,true))best=d,c.image=i["url"].str();
+            if(d<best&&cdn(i["url"].str(),sketchfab,true))best=d,c.image=i["url"].str();
         }
     }else{
         auto& ch=a["character"];
@@ -186,7 +192,7 @@ inline string hubCursor(const string& url){
     if(r.empty()||r.size()>800)fail("Unsupported VRoid pagination.");
     return r;
 }
-inline string searchUrl(bool hub,string q,int filter,string cursor){
+template<class Hub> string searchUrl(Hub hub,string q,int filter,string cursor){
     q=clean(q,80);
     if(q.empty()||filter<0||filter>2||cursor.size()>800)fail("Choose a search or enter a keyword.");
     if(hub){
@@ -199,7 +205,7 @@ inline string searchUrl(bool hub,string q,int filter,string cursor){
         (filter==1?"&sort_by=-publishedAt":filter==2?"&licenses=cc0":"")+
         (cursor.empty()?"":"&cursor="+encode(cursor));
 }
-inline Page searchPage(const V& doc,bool hub){
+template<class Hub> Page searchPage(const V& doc,Hub hub){
     Page page;
     auto& list=doc[hub?"data":"results"];
     if(!list.is_arr()||list.size()>6)fail("Unexpected provider response. Try again later.");

@@ -154,12 +154,13 @@ const modmee::panel::Layout& su_layout()
         int width,height;
         int cardStyle;
         bool open,fonts;
+        unsigned pack;  // the language: a page that says the same in English keeps its version
         bool operator==(const Key&) const = default;
     };
     static Key prior{};
     const auto& w=g_ccw;
     const auto& rows=w.v.rows;
-    const Key key{w.v.ver,rows.size(),w.s,w.W,w.H,w.v.card_style,w.v.open,su_help_ready()};
+    const Key key{w.v.ver,rows.size(),w.s,w.W,w.H,w.v.card_style,w.v.open,su_help_ready(),ui_pack_taken};
     if (!(prior==key)) {
         layout.build(static_cast<int>(rows.size()),[&](int i){
             const auto& r=rows[i];
@@ -761,8 +762,9 @@ std::string su_keep_tail(SuFont f, const std::string& t, float room)
             return t;
     static std::map<std::string, std::string> memo;
     static float memo_s = 0;
-    if (memo_s != g_ccw.s || memo.size() > 600)
-        memo.clear(), memo_s = g_ccw.s;
+    static unsigned memo_p = 0;
+    if (memo_s != g_ccw.s || memo_p != ui_pack_taken || memo.size() > 600)
+        memo.clear(), memo_s = g_ccw.s, memo_p = ui_pack_taken;
     const std::string key = std::to_string(static_cast<int>(f)) + "|" + std::to_string(static_cast<int>(room)) + "|" + t;
     if (const auto it = memo.find(key); it != memo.end())
         return it->second;
@@ -821,10 +823,11 @@ int su_help_h(const std::string& t)
     static std::map<std::string, int> memo;
     static float memo_s = 0;
     static int memo_w = 0;
+    static unsigned memo_p = 0;
     const CcLay L = su_lay_of(false);
     const int width = L.list_x1 - L.list_x0 - cc_px(8);
-    if (memo_s != g_ccw.s || memo_w != width || memo.size() > 400)
-        memo.clear(), memo_s = g_ccw.s, memo_w = width;
+    if (memo_s != g_ccw.s || memo_w != width || memo_p != ui_pack_taken || memo.size() > 400)
+        memo.clear(), memo_s = g_ccw.s, memo_w = width, memo_p = ui_pack_taken;
     if (const auto it = memo.find(t); it != memo.end())
         return it->second;
     const std::wstring ws = cc_w(su_help_text(t), false);
@@ -842,10 +845,11 @@ int su_help_h(const std::string& t)
 // an option row's value box ("<  CHOICE  >"): as wide as its longest choice needs
 float su_opt_vw(const CcRow& r)
 {
-    static std::map<std::string, float> memo;  // (by the row's text and the scale: the choices do not change often)
+    static std::map<std::string, float> memo;  // (by the row's text, the scale and the language)
     static float memo_s = 0;
-    if (memo_s != g_ccw.s || memo.size() > 400)
-        memo.clear(), memo_s = g_ccw.s;
+    static unsigned memo_p = 0;
+    if (memo_s != g_ccw.s || memo_p != ui_pack_taken || memo.size() > 400)
+        memo.clear(), memo_s = g_ccw.s, memo_p = ui_pack_taken;
     if (const auto it = memo.find(r.text); it != memo.end())
         return it->second;
     const auto k = r.text.find('\x1f');
@@ -863,8 +867,9 @@ float su_opt_vw_page(const CcView& v)
 {
     static std::map<std::string, float> lab;  // the names' widths (bold, as the chosen row has it)
     static float lab_s = 0;
-    if (lab_s != g_ccw.s || lab.size() > 400)
-        lab.clear(), lab_s = g_ccw.s;
+    static unsigned lab_p = 0;
+    if (lab_s != g_ccw.s || lab_p != ui_pack_taken || lab.size() > 400)
+        lab.clear(), lab_s = g_ccw.s, lab_p = ui_pack_taken;
     float w = 0, need = 0;
     for (const auto& r : v.rows)
         if (r.kind == 7) {
@@ -2270,6 +2275,14 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
     const int n = static_cast<int>(v.rows.size());
     const int total = cc_row_y(n), room = L.bot - L.top;
     const bool to_top = v.tab != w.last_tab || v.top != w.last_top, new_page = v.tab != w.last_tab;
+    // Another menu size (Settings > Menu size, or another game window): the list stands where it stood, in the new size's
+    // pixels, and a chosen row that was in view stays in view. Before, the row just changed slid out of the picture.
+    const bool resized = w.scroll_s > 0 && w.scroll_s != g_ccw.s;
+    if (resized) {
+        const float by = g_ccw.s / w.scroll_s;
+        w.scroll = static_cast<int>(std::lround(w.scroll * by)), w.fitsScroll = static_cast<int>(std::lround(w.fitsScroll * by));
+    }
+    w.scroll_s = g_ccw.s;
     if (v.fitsList<0 && w.lastFits==-v.fitsList) w.fitsScroll=w.scroll;
     const bool restoreFits=v.fitsList>0 && w.lastFits==-v.fitsList;
     w.lastFits=v.fitsList;
@@ -2277,7 +2290,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
         w.scroll = v.lead > 0 && v.lead < n ? su_row_top(v, v.lead) - cc_px(10) : 0;  // (page_scroll=1: what the page is about)
     w.last_top = v.top;
     const int vsel = v.sel >= 0 && v.sel < n ? su_card_head(v, v.sel) : v.sel;  // ui1 snap 2: a style's card stands for it
-    if ((to_top || v.sel != w.last_sel) && v.sel >= 0 && v.sel < n && w.drag < 0) {
+    if ((to_top || v.sel != w.last_sel || (resized && w.sel_shown)) && v.sel >= 0 && v.sel < n && w.drag < 0) {
         const int y0 = su_row_top(v, vsel), h0 = su_row_hh(v, vsel);
         if (to_top && v.lead < 0 && y0 + h0 > room)  // a page opened on a row far down (what is worn): it stands a third of the way down
             w.scroll = y0 - (su_is_card(v.rows[vsel]) ? std::min(room / 3, std::max(0, room - h0)) : room / 3);
@@ -2292,6 +2305,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
     w.last_sel = v.sel;
     w.last_tab = v.tab;
     w.scroll = std::clamp(w.scroll, 0, std::max(0, total - room));
+    w.sel_shown = v.sel >= 0 && v.sel < n && su_row_top(v, vsel) >= w.scroll && su_row_top(v, vsel) + su_row_hh(v, vsel) <= w.scroll + room;
     {  // motion: about 45 ms to close most of the gap; a new page, a held scroll bar: at once
         const double tn = su_motion_ms();
         const float dt = g_sua.t ? std::min(0.05f, static_cast<float>(tn - g_sua.t) / 1000.f) : 1.f;
@@ -2304,13 +2318,13 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
             else
                 cur += (to - cur) * k, g_sua.busy = true;
         };
-        glide(g_sua.scroll, static_cast<float>(w.scroll), to_top || w.sdrag >= 0);
+        glide(g_sua.scroll, static_cast<float>(w.scroll), to_top || resized || w.sdrag >= 0);
         const bool barred = v.sel >= 0 && v.sel < n && v.rows[v.sel].kind != 2 && v.rows[v.sel].kind != 3 && v.rows[v.sel].kind != 4 && !su_is_card(v.rows[v.sel]) &&
                             !su_is_tile(v.rows[v.sel]);  // (ui3: a place of the strip draws its own)
         if (!barred)
             g_sua.bar_y = -1;
         else {
-            const bool snap = to_top || g_sua.bar_y < 0;
+            const bool snap = to_top || resized || g_sua.bar_y < 0;
             glide(g_sua.bar_y, static_cast<float>(cc_row_y(vsel)), snap);
             glide(g_sua.bar_h, static_cast<float>(cc_row_h(v.rows[vsel])) - 1 * s, snap);
         }

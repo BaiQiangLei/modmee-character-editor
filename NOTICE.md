@@ -22,6 +22,10 @@ The wardrobe catalog `wardrobe.inc` in `source/src` is generated from the wardro
 (letilav0, MIT), which comes from **Kerosene** (ACDevkit and the Kerosene contributors, MIT). Their notices
 are in `NOTICE-wardrobe.md`.
 
+That a model's looks are numbered, and that one of them can be asked for by its number, is also how **Kerosene** (ACDevkit and
+the Kerosene contributors, MIT) picks the look of a person. Its public source was read for the rows **Next person of this
+group** and **Previous one** in F5. No code of it is included.
+
 The names of the game's body controls (the labels of the body sliders) come from **SixNG** by
 holdmysocks (`crates/sixng-core/src/bodyshape.rs`, GPL-3.0), the library behind **OpenVI** by
 TheoBIET (GPL-3.0).
@@ -53,7 +57,7 @@ The drawable and texture readers in `tools/characters` follow SixNG (holdmysocks
 
 ## Microsoft Edge WebView2
 
-The program `modmee_online.exe` is not in the package of 0.42.5. Its source is in `source/`. It links the Microsoft Edge WebView2 loader (Microsoft.Web.WebView2 1.0.4402.50, static x64 loader) for the Sketchfab sign-in window. Its licence:
+The program `modmee_online.exe` is not in the package since 0.42.5. Its source is in `source/`. It links the Microsoft Edge WebView2 loader (Microsoft.Web.WebView2 1.0.4402.50, static x64 loader) for the Sketchfab sign-in window. Its licence:
 
 ```
 Copyright (C) Microsoft Corporation. All rights reserved.

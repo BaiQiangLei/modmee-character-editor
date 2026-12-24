@@ -89,7 +89,7 @@ bool g_su_still = false;
 void list_step(int target)
 {
     struct { int scroll; int sdrag = -1; } w{target};
-    const bool to_top = false;
+    const bool to_top = false, resized = false;
 ''' + glide + r'''
 }
 int main()

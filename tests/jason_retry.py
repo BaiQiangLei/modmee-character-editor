@@ -3,6 +3,7 @@ Compile the complete look tick and menu dispatch, plus repair and layer composit
 Only scratch profiles are written. Run with python3 tests/jason_retry.py.
 """
 from pathlib import Path
+from _group import stand_in
 import subprocess
 import tempfile
 from story_selection import plugin, code, src, other, editor, function as fn, section as part
@@ -119,7 +120,7 @@ std::string dump(const List&){return {};}
 int look_off(uint32_t,bool){return 0;}
 """ + part(plugin,'bool is_body_mesh(uint32_t h) {','bool is_known_identity(') + fn(other,'std::vector<Item> ol_pieces(') + r"""
 void finish_outfit(uint32_t){}
-""" + fn(other,'bool ol_hold_make()\n{') + part(other,'void ol_prev_drop()', '// The pieces of a person') + \
+""" + stand_in("group_read_of","group_back") + fn(other,'bool ol_hold_make()\n{') + part(other,'void ol_prev_drop()', '// The pieces of a person') + \
 part(other,cache, 'std::vector<Item> gt_game_cloth(uint32_t who);') + \
 fn(other,'std::vector<Item> ol_want(') + fn(other,'bool ol_marks_again(') + \
 uncache + fn(other,'void ol_tick()') + r"""

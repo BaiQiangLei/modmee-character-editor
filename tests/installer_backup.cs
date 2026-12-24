@@ -23,10 +23,10 @@ class InstallerBackup
     const string Old1 = "old converter, the first", Old2 = "old converter, number two", Old3 = "old converter, version three",
         New = "the converter of this version", Own = "a converter that somebody built", Last = "the converter of the version before this one";
     // SHA-256 and size of the two in the public ZIP of the version before this one
-    const string LastVersion = "0.42.4";
-    static string LastHash { get { return Converter == Garment ? "b01b6222c44e5007588dee3fa49cda793cf76d90faf6f7f188e1bbbf51a49d51" :
+    static string LastVersion { get { return Converter == Garment ? "0.42.5" : "0.42.4"; } }
+    static string LastHash { get { return Converter == Garment ? "c728e12a182b18a603cf3910d134c10e75b12fa70203e1228c8148244fc886b9" :
         "31ec2184ac9e0bb65249ce79ede053bde2a9b1dce2561071d05483d79d54e7eb"; } }
-    static long LastSize { get { return Converter == Garment ? 1867264 : 775680; } }
+    static long LastSize { get { return Converter == Garment ? 1868800 : 775680; } }
     const BindingFlags Hidden = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
     // OldConverter: the setup before this one, which knew only the converter. null: one that has no rule at all
     static readonly Type Rules = typeof(Payload).Assembly.GetType("Modmee.Setup.Helper") ?? typeof(Payload).Assembly.GetType("Modmee.Setup.OldConverter");
@@ -365,7 +365,216 @@ class InstallerBackup
         });
     }
 
+    // A normal file of Modmee that is simply gone (somebody deleted it, a scanner took it, Windows stopped between taking the old
+    // one away and putting the new one there) is no newer edit. Up to 0.42.5 setup took it for one: then neither Undo nor Recover
+    // went through, and after a cut-off update every installation asked for Recover first.
+    static string Later(string name, bool cut, out string dir, out List<string> before)
+    {
+        string root = Fresh(name, Own);
+        Put(root, Relative(Data), "older data");
+        before = Snapshot(root);
+        dir = new Transaction(files, root).Install();
+        if (cut) File.Move(Path.Combine(dir, "installed.txt"), Path.Combine(dir, "pending.txt"));
+        return root;
+    }
+
+    // Setup is asked again as somebody would who starts it once more, and the way is free for an installation after that
+    static void Back(string root, List<string> before, string what)
+    {
+        var tx = new Transaction(files, root);
+        tx.Undo(tx.Last());
+        Same(Snapshot(root), before, what);
+        Need(Note(tx) == null && tx.KeptConfig == null, "it says: " + Note(tx) + tx.KeptConfig);
+        Need(!tx.Interrupted() && new Transaction(files, root).Install() != null && files.Select(new Installation(root)).Count == 0,
+            "no installation after it");
+    }
+
+    static void Gone()
+    {
+        string[] names = { Relative(Plugin), Relative(Core), Relative(Data) };
+        foreach (bool cut in new[] { false, true })
+        {
+            string way = cut ? "Recover after a cut-off update" : "Undo", tag = cut ? "cut" : "undo";
+            string dir; List<string> before;
+            foreach (string name in names)
+                Case(way + ", and " + name + " is gone: it is put back like the rest", () => {
+                    string root = Later("gone" + tag + Path.GetFileNameWithoutExtension(name), cut, out dir, out before);
+                    File.Delete(At(root, name));
+                    Back(root, before, "after " + way);
+                });
+            Case(way + ", and every file of Modmee is gone with its folder: all of them are put back", () => {
+                string root = Later("folder" + tag, cut, out dir, out before);
+                Directory.Delete(At(root, "plugins/modmee_core"), true);
+                File.Delete(At(root, Relative(Plugin)));
+                Back(root, before, "after " + way);
+            });
+            Case(way + ", and files that this update added are gone with their folder: nothing is made up for them", () => {
+                string root = Fresh("added" + tag, null);
+                Directory.Delete(At(root, "plugins/modmee_core"), true);
+                before = Snapshot(root);
+                dir = new Transaction(files, root).Install();
+                if (cut) File.Move(Path.Combine(dir, "installed.txt"), Path.Combine(dir, "pending.txt"));
+                Directory.Delete(At(root, "plugins/modmee_core"), true);
+                var tx = new Transaction(files, root);
+                tx.Undo(tx.Last());
+                Same(Snapshot(root), before, "after " + way);
+                Need(!Directory.Exists(At(root, "plugins/modmee_core")), "an empty folder was made");
+            });
+            Case(way + ", and a file was changed: never overwritten, and moved out of the way it is gone too, so the rest comes back", () => {
+                string root = Later("changed" + tag, cut, out dir, out before), core = At(root, Relative(Core)), away = Path.Combine(work, "my core " + tag + ".dll");
+                Put(root, Relative(Core), "a core that somebody built");
+                File.Delete(At(root, Relative(Plugin)));
+                var now = Snapshot(root);
+                for (int i = 0; i < 2; i++)
+                {
+                    var tx = new Transaction(files, root);
+                    Says(Refused(() => tx.Undo(tx.Last()), "a changed file"), new[] { "A newer edit is present. Kept " + core, "move that file to another folder" });
+                    Same(Snapshot(root), now, "nothing may change");
+                    Need(File.Exists(Path.Combine(dir, cut ? "pending.txt" : "installed.txt")), "the backup counts as something else now");
+                }
+                File.Move(core, away);
+                Back(root, before, "after " + way);
+                Need(Holds(away, "a core that somebody built"), "the changed file");
+            });
+            Case(way + ", and a changed file is open in another program: nothing changes, and it is not overwritten later either", () => {
+                string root = Later("locked" + tag, cut, out dir, out before), core = At(root, Relative(Core));
+                Put(root, Relative(Core), "a core that somebody built");
+                var now = Snapshot(root);
+                var tx = new Transaction(files, root);
+                using (File.Open(core, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Refused(() => tx.Undo(tx.Last()), "a file in use");
+                Same(Snapshot(root), now, "nothing may change");
+                Says(Refused(() => tx.Undo(tx.Last()), "a changed file"), new[] { "A newer edit is present. Kept " + core });
+                Same(Snapshot(root), now, "nothing may change");
+            });
+            // Windows replaces no read-only file, and a copy of one is read-only as well. mono on Linux replaces it all the same, so there
+            // these cases say nothing: they have to be run on Windows too.
+            foreach (bool copies in new[] { false, true })
+                Case(way + ", and the files of the update are read-only" + (copies ? ", and the copies too" : "") + ": the old ones come back all the same", () => {
+                    string root = Later("readonly" + tag + copies, cut, out dir, out before);
+                    foreach (string name in names.Concat(new[] { Place })) File.SetAttributes(At(root, name), FileAttributes.ReadOnly);
+                    if (copies) foreach (string copy in Directory.GetFiles(dir, "*.bak")) File.SetAttributes(copy, FileAttributes.ReadOnly);
+                    Back(root, before, "after " + way);
+                });
+            Case(way + ", the file is gone and its copy is read-only: it is put back", () => {
+                string root = Later("copyreadonly" + tag, cut, out dir, out before);
+                foreach (string copy in Directory.GetFiles(dir, "*.bak")) File.SetAttributes(copy, FileAttributes.ReadOnly);
+                foreach (string name in names) File.Delete(At(root, name));
+                Back(root, before, "after " + way);
+            });
+            Case(way + ", and the file is gone and its copy too: nothing changes, and it says what to do", () => {
+                string root = Later("nocopies" + tag, cut, out dir, out before);
+                string copy = Path.Combine(dir, Array.FindIndex(Journal(dir, cut ? "pending.txt" : "installed.txt"), l => l.StartsWith(Core + " ")) + ".bak");
+                File.Delete(At(root, Relative(Core)));
+                File.Delete(copy);
+                var now = Snapshot(root);
+                var tx = new Transaction(files, root);
+                string said = Refused(() => tx.Undo(tx.Last()), "no copy");
+                Says(said, new[] { "Original backup missing or changed: " + copy });
+                Same(Snapshot(root), now, "nothing may change");
+                Need(cut == said.Contains("move this folder out of Modmee-backups:\n" + dir), "the way out: " + said);
+                // what it says works: without that folder nothing is cut off any more, and an installation puts every file in its place
+                if (cut) Directory.Move(dir, Path.Combine(work, "moved " + tag));
+                tx = new Transaction(files, root);
+                Need(!tx.Interrupted() && tx.Install() != null && files.Select(new Installation(root)).Count == 0, "no installation after it");
+            });
+            Case(way + " was cut off itself, at any step: started again it goes on", () => {
+                for (int done = 0; ; done++)
+                {
+                    string root = Later("twice" + tag + done, cut, out dir, out before);
+                    string list = Path.Combine(dir, cut ? "pending.txt" : "installed.txt");
+                    var rows = File.ReadAllLines(list).Select(l => l.Split(' ')).ToArray();
+                    if (done == rows.Length) { Need(done > 3, "too few files"); break; }
+                    if (!cut) File.Move(list, Path.Combine(dir, "pending.txt"));
+                    // setup goes from the last file to the first: "done" of them are back, and the next one is taken away and not there yet
+                    for (int i = 0; i <= done; i++)
+                    {
+                        int row = rows.Length - 1 - i;
+                        string dest = At(root, Relative(rows[row][0])), copy = Path.Combine(dir, row + ".bak");
+                        File.Delete(dest);
+                        if (rows[row][1] == "-") continue;
+                        if (i < done) File.Copy(copy, dest); else File.Copy(copy, Path.Combine(dir, new string('e', 32) + ".restore"));
+                    }
+                    Back(root, before, "stopped after " + done);
+                }
+            });
+        }
+        Case("an update stops before a file has its turn, and the copy of that file is gone: nobody needs it, and Recover goes through", () => {
+            string dir; List<string> before;
+            string root = Later("unneeded", true, out dir, out before);
+            int row = Array.FindIndex(Journal(dir, "pending.txt"), l => l.StartsWith(Core + " "));
+            File.Copy(Path.Combine(dir, row + ".bak"), At(root, Relative(Core)), true);
+            File.Delete(Path.Combine(dir, row + ".bak"));
+            Back(root, before, "after Recover");
+        });
+    }
+
     static bool Holds(string path, string text) { return File.Exists(path) && File.ReadAllText(path) == text; }
+
+    // File.Replace takes the file in place away, and then it puts the new one there. When Windows cannot do the second half, it says
+    // 1176 or 1177. After 1177 the file it took away is still in the folder, under a name that Windows made up.
+    static Exception Half(int code, string path)
+    {
+        if (code == 1177) File.Move(path, path + "~RF1a2b3c4.TMP"); else File.Delete(path);
+        return new IOException("Unable to move the replacement file to the file to be replaced.", unchecked((int)0x80070000) | code);
+    }
+
+    static void Halfway()
+    {
+        foreach (int code in new[] { 1176, 1177 })
+        {
+            foreach (var old in new[] { Old1, Own })
+                Case("Windows takes " + (old == Own ? "a converter that is not on the list" : "the old converter") + " away and cannot put the new one there (" +
+                    code + "): the update is complete, and nothing is left under another name", () => {
+                    string name = "half" + code + (old == Own ? "own" : "old"), root = Fresh(name, old), easy = Fresh(name + "easy", old), place = At(root, Place);
+                    // a copy that the player made stays
+                    foreach (var game in new[] { root, easy }) Put(game, "plugins/modmee_core/copy of " + Name, old);
+                    var before = Snapshot(root);
+                    new Transaction(files, easy).Install();
+                    int asked = 0;
+                    // when the other files are new, setup looks at the old one and then replaces it: the second question
+                    Scanner(path => { if (path == place && Is(root, "plugins/modmee.asi", "new plugin") && asked++ == 1) throw Half(code, path); });
+                    var tx = new Transaction(files, root);
+                    string dir = tx.Install();
+                    Need(asked > 1, "setup never got that far");
+                    Same(Snapshot(root), Snapshot(easy), "not the same as after an update where all goes well");
+                    Need(Is(root, Place, New) && Copies(root, old) == (old == Own ? 1 : 0), "the new one, or the copy of the old one");
+                    if (old == Own) Need(Note(tx) == null, "it says: " + Note(tx)); else Says(Note(tx), Lost, "during the installation");
+                    Scanner(null);
+                    tx.Undo(dir);
+                    Same(Snapshot(root), old == Own ? before : Without(before, Place), "after undo");
+                });
+            Case("Windows takes the old converter away (" + code + "), and a scanner takes the new one before it is there: the update goes on and says it", () => {
+                string root = Fresh("halftaken" + code, Old1), place = At(root, Place);
+                var before = Snapshot(root);
+                int asked = 0;
+                Scanner(path => {
+                    if (path == place && Is(root, "plugins/modmee.asi", "new plugin") && asked++ == 1) throw Half(code, path);
+                    if (asked > 1 && path.EndsWith(".new")) { File.Delete(path); throw Virus(225); }
+                });
+                var tx = new Transaction(files, root);
+                string dir = tx.Install();
+                Need(asked > 1 && !File.Exists(place), "the converter is there");
+                Need(Directory.GetFiles(Path.GetDirectoryName(place)).All(f => !Path.GetFileName(f).StartsWith(Name)), "the old one is left under another name");
+                Says(Note(tx), new[] { Name + " was blocked or taken away during the installation", "The old " + Name + " went too" });
+                Scanner(null);
+                tx.Undo(dir);
+                Same(Snapshot(root), Without(before, Place), "after undo");
+            });
+            Case("the same error while undo brings back a converter that is not on the list (" + code + ")", () => {
+                string root = Fresh("halfundo" + code, Own), place = At(root, Place);
+                var before = Snapshot(root);
+                var tx = new Transaction(files, root);
+                string dir = tx.Install();
+                int asked = 0;
+                // undo looks at it, asks whether it is in use, looks again and then replaces it: the fourth question
+                Scanner(path => { if (path == place && asked++ == 3) throw Half(code, path); });
+                tx.Undo(dir);
+                Need(asked > 3, "undo never got that far");
+                Same(Snapshot(root), before, "after undo");
+                Need(Note(tx) == null, "it says: " + Note(tx));
+            });
+        }
+    }
 
     static void Scanners()
     {
@@ -749,7 +958,7 @@ class InstallerBackup
         Case("the list: every one of the public versions, none of them is the one of this package", () => {
             Need(Rules != null, "there is no list");
             var list = Known().ToArray();
-            Need(list.Length == (Converter == Garment ? 10 : 1), list.Length + " on the list");
+            Need(list.Length == (Converter == Garment ? 11 : 1), list.Length + " on the list");
             Need(list.All(k => k.Key.Length == 64 && k.Key.All(c => "0123456789abcdef".IndexOf(c) >= 0) && k.Value > 700000 && k.Value < 2200000), "a hash or a size");
             var own = (Dictionary<string, string>)typeof(Payload).GetField("Expected", Hidden).GetValue(new Payload(work));
             Need(own.ContainsKey(Garment) && !own.ContainsKey(Online), "this version has the converter and no modmee_online.exe");
@@ -764,7 +973,8 @@ class InstallerBackup
 
     static string Short(string key) { return key.Substring(key.LastIndexOf('/') + 1); }
     static string Text(string key) { return key == Garment ? New : NewOnline; }
-    static string Cannot(string key) { return key == Garment ? "import clothes or models" : "search, sign in or download in F5 > Models"; }
+    static string Cannot(string key) { return key == Garment ? "import clothes or models" : "open the sign-in window of F5 > Models"; }
+    static string Before(string key) { return key == Garment ? "import clothes or models" : "search, sign in or download in F5 > Models"; }
 
     // The whole package of this version. gone: what a scanner took out of it, or what the ZIP never had
     static Payload Whole(string name, params string[] gone)
@@ -926,7 +1136,7 @@ class InstallerBackup
                 Says(Note(tx), new[] { names, " too: " });
                 Need(Copies(root, Old3) == 0, "a copy of an old program");
                 tx.Undo(dir);
-                Says(Note(tx), new[] { "not kept in the backup", "To get " + them + " back, install that version from its own ZIP." }.Concat(cannot).ToArray());
+                Says(Note(tx), new[] { "not kept in the backup", "To get " + them + " back, install that version from its own ZIP." }.Concat(gone.Select(Before)).ToArray());
             });
         }
         // The scanner wakes up while setup works: before the n-th time that setup touches the new program, in the package, in the
@@ -1108,8 +1318,10 @@ class InstallerBackup
             files = Package("this", new[] { Plugin + "=new plugin", Core + "=new core", Data + "=new data", key + "=" + New,
                 "editor/profiles/input.txt=new profile", "editor/plugins/modmee_people.txt=new people", "editor/plugins/modmee_src_shape.txt=new shape" }.Concat(key == Garment ? new[] { Online + "=new online" } : new string[0]).ToArray());
             Updates();
+            Gone();
             Before();
             Scanners();
+            Halfway();
             Stops();
             Chains();
             Lmb();

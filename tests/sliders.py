@@ -134,6 +134,7 @@ STUB = r'''
 #include <vector>
 std::filesystem::path g_dir;
 constexpr uint32_t PERSCHAR_LUCIA = 1, PERSCHAR_JASON = 0x072b3ff4u;
+struct { bool lucia_apart = true; } g_cfg;
 #include <utility>
 #include "builtin_lists.inc"
 uint32_t g_cc_who = 0;

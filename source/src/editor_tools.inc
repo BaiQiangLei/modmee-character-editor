@@ -168,6 +168,10 @@ void cc_load_part(int n)
                 g_cc_note="That body needs its saved base look. Select All to switch looks.";
                 return;
             }
+            if (group_saved_other(doc.lines,id.body)) {  // (#51)
+                g_cc_note="That body is from another person of its group than the one in use. Select All to load it.";
+                return;
+            }
         }
     }
     WearSet selected;

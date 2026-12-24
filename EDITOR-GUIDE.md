@@ -1,14 +1,14 @@
-# Modmee 0.42.5 editor guide
+# Modmee 0.42.6 editor guide
 
 **Thank you to [worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) and the WorldSmith contributors.** Their camera and distance targeting, tracking of displaced clothing, multilingual search, numeric entry and step controls, regional shape weighting and checks for module dependencies and exports inspired all six changes. Modmee implements these methods with its own editor, actor checks and packaging tools. No WorldSmith artwork or binaries are included.
 
-Open **F5 → Settings → Credits** to see the credit in the editor. The [full notice](https://github.com/Modmee/modmee-character-editor/blob/v0.42.5/NOTICE-worldsmith.md) is also in `Licenses/NOTICE-worldsmith.md` in the Universal ZIP. Modmee retains the research credits for **KLVS and Z-ROX**. The importers for characters and clothes build on **[VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots** (MIT, `Licenses/NOTICE-vicepeds.md`).
+Open **F5 → Settings → Credits** to see the credit in the editor. The [full notice](https://github.com/Modmee/modmee-character-editor/blob/v0.42.6/NOTICE-worldsmith.md) is also in `Licenses/NOTICE-worldsmith.md` in the Universal ZIP. Modmee retains the research credits for **KLVS and Z-ROX**. The importers for characters and clothes build on **[VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots** (MIT, `Licenses/NOTICE-vicepeds.md`).
 
 **LMB performance warning.** Installing or repairing on supported LMB setups disables the bundled lock, job queue and frame heap optimizations for **every launch from the selected folder** until reverted. Setup may also disable conflicting recomp sync. FPS may drop. This release has no FPS fix or live performance results.
 
 ## Models
 
-Use **F5 → Models** for a playable character or a wearable mesh. **Import local file** works without an account. Review credits, permissions and capacity on the result. A slot is replaced only when you choose **Replace** at 8 of 8. The search, sign-in and downloads at Sketchfab are not part of 0.42.5. Search and downloads come back inside the editor with the next version. VRoid Hub sign-in is unavailable in this build. See [the Models guide and the character rig checklist](GARMENT-STUDIO.md#browse-models). The original Clothes route still works.
+Use **F5 → Models** for a playable character or a wearable mesh. **Import local file** and public Sketchfab search work without an account. Review credits, permissions and capacity on the result. A slot is replaced only when you choose **Replace** at 8 of 8. Direct downloads from Sketchfab are experimental and need your own Sketchfab API token. The window to sign in at Sketchfab is not in the package since 0.42.5. VRoid Hub sign-in is unavailable in this build. See [the Models guide and the character rig checklist](GARMENT-STUDIO.md#browse-models). The original Clothes route still works.
 
 ## GTAFits
 
@@ -34,6 +34,14 @@ Open **F5 → Clothes → Custom clothing**. See [the garment guide](GARMENT-STU
 * **Body → Regional fat / Regional muscle** adds a weighted change to the current shape. The regular whole-body sliders still set all parts together. Mixed means that individual values differ. The fraction reports available members. Both inputs must exist for a native fat pair. Delete or reset to zero removes the regional change while retaining later fine adjustments within the bounds. Undo and Redo include the offset. The separate imported model Body panel uses its own integer fit slots and mesh preview. Save fit keeps the resulting individual controls. Saved profiles store the shape only. On a fresh load that shape becomes the new starting point. This is visual shaping and does not change native fitness stats.
 * **Character → Any person → NPC variants → Choose nearby adult** freezes up to eight eligible adults from the closest twelve candidates inside 4 m. The Camera label suggests an angle within about 20 degrees of the final camera direction. Walls and nearer people can obscure it. Select a numbered person, then confirm the private preview. The list shows distance and outfit ID. Rescan if the person changed, moved away or became unreadable. Capture nearest adult remains available. See [NPC variants](NPC-VARIANTS.md) for saving, sharing and preview limitations.
 * **Saved characters → Save local diagnostic report** writes modmee_diagnostics.txt beside the plugin. The latest 32 distinct consecutive wardrobe events identify lead, actor handle, load, wardrobe revision and dress sequence. Item and variant IDs are hexadecimal. Selected and requested pairs can differ from observed ones. A variant means the same item was seen in a different state. Cleared entries and empty kinds represent explicit removals. Pending and incomplete records do not infer absence. At most 256 pair fields appear per record. The trace cannot restore anything. The existing checked wardrobe code retains control of recovery.
+
+## Other people of a group
+
+Many entries of **F5 → Someone's look** stand for a whole group of people with one name, and an entry gives you one of them. **The rows to choose another one are switched off in 0.42.6.** Seen wrong in the game on 24 December 2026: the game made none of the other people of a group. F5 said so and stayed as it was.
+
+`group_people=1` in `modmee.ini` shows the rows all the same. This is how they are meant to work: press such an entry once, and **Next person of this group** and **Previous one** stand under it, with the number of the person ("3 of 40"). They show the others in F5, one after another. Nothing is put on yet. **Put this one on** puts on the person you see, or the part your **Copy** mode names. **Stop looking** or Esc brings F5's own copy back.
+
+Each person is made for a moment and checked as an adult first. Somebody the check cannot confirm is left out and never shown, and the line under the rows says how many were. For the whole look, the body and the head, one person of a group can be used at a time. Clothes, hair, makeup and the walk are copied once, from anybody.
 
 ## F5 menu scale
 

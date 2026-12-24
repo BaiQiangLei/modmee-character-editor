@@ -8,6 +8,7 @@ appearance::Owner preview_owner() {
 }
 appearance::VerifiedPreview session;
 Choice saved, preview;
+Choice was_saved;  // the choice until the last select(): its shape may still stand among the sliders
 bool browsing = false;
 Checked kept; // the last committed overlay, independent of a temporary preview
 Checked played; // the last verified pair on the actual player, possibly older than kept
@@ -74,6 +75,7 @@ void select(Choice choice)
 {
     cancel();
     transfer = {};
+    was_saved = saved;
     saved = choice;
     tries = 0;
     gave = {};
@@ -99,6 +101,7 @@ void write(FILE* f)
         fprintf(f,"bodypreset %08x %016llx %016llx %016llx\n",saved.who,
                 (unsigned long long)saved.look,(unsigned long long)saved.head,(unsigned long long)saved.body);
 }
+uint32_t read_of(uint64_t body) { return g_bp_read && body && body != original && !storySex(body) ? g_bp_read(body) : 0; }
 Choice parse(const char* line)
 {
     unsigned who = 0;
@@ -106,7 +109,7 @@ Choice parse(const char* line)
     char extra;
     if (sscanf(line,"bodypreset %8x %16llx %16llx %16llx %c",&who,&l,&h,&b,&extra) != 4 ||
         (who != PERSCHAR_LUCIA && who != PERSCHAR_JASON) || !b || (h && (!l || who != PERSCHAR_LUCIA))) return {};
-    return {who,l,h,b};
+    return {who,l,h,b,read_of(b)};
 }
 int index_of(uint64_t model)
 {
@@ -130,7 +133,15 @@ Choice current(uint64_t body)
     const bool j = g_cc_who == PERSCHAR_JASON;
     const uint64_t l = j ? (ol_on() && g_ol.who == g_cc_who ? g_ol.model : 0) :
                            (g_cfg.enabled ? g_cfg.src_model : 0);
-    return {g_cc_who,l,!j && l && head_on() ? g_cfg.head_model : 0,body};
+    return {g_cc_who,l,!j && l && head_on() ? g_cfg.head_model : 0,body,read_of(body)};
+}
+// Does a body worn now still belong to the head and look of now? Which person of its group stands for the model by now does
+// not count: the pieces worn are theirs all the same, and the next body can only go on when these come off (0.42.6, #51).
+bool still(const Choice& worn)
+{
+    Choice now = current(worn.body);
+    now.read = worn.read;
+    return worn == now;
 }
 bool eligible(uint64_t m, int sex)
 {
@@ -220,6 +231,13 @@ bool cross_of(uint64_t m)
 {
     const int theirs = m && m != original ? wd_sex_of_model(m) : 0;
     return theirs && theirs != (g_cc_who == PERSCHAR_JASON ? 2 : 1);
+}
+// The chosen body a saved character has just brought is one of the other sex (body_of says so once it is on).
+bool cross_saved()
+{
+    if (!g_cfg.body_align || !g_cfg.body_meshes || !saved.body || saved.who != g_cc_who) return false;
+    const int story = storySex(saved.body);
+    return story ? story != (g_cc_who == PERSCHAR_JASON ? 2 : 1) : cross_of(saved.body);
 }
 // bodysteal: the body the character shows is a person's of the other sex (body_align): their sex and model, so the
 // anatomy (anatomy.inc bn_dress / bn_body_now) is that body's, not the story character's own. false: their own sex.
@@ -339,13 +357,13 @@ bool slot_ok(const modmee::Document& document)
 float control(uint32_t who, uint32_t id, float value)
 {
     if (g_cfg.body_meshes && active.id.body && active.id.who == who && !g_bs_on && !g_pe.on && !g_subj.cross &&
-        active.id == current(active.id.body))
+        still(active.id))
         for (const auto& p : active.controls) if (p.first == id) return p.second;
     return value;
 }
 const Shape* shape(const Shape* base, uint32_t who)
 {
-    if (!g_cfg.body_meshes || !active.id.body || active.id.who != who || active.id != current(active.id.body) ||
+    if (!g_cfg.body_meshes || !active.id.body || active.id.who != who || !still(active.id) ||
         g_bs_on || g_pe.on || g_subj.cross || base->empty()) return base;
     static Shape values;
     values = *base;
@@ -581,7 +599,7 @@ void compose(uint32_t who, Items& items)
         return;
     }
     if (g_cfg.body_meshes && active.id.body && who == g_cc_who && !g_bs_on && !g_pe.on && !g_subj.cross &&
-        active.id == current(active.id.body)) active.compose(who,items);
+        still(active.id)) active.compose(who,items);
 }
 void changed()
 {
@@ -628,7 +646,7 @@ void follow()
     if (!g_cfg.body_keep || !saved.body || preview.body || saved.who != g_cc_who)
         return;
     const Choice now = current(saved.body);
-    if (now == saved || now.look != saved.look || (now.head && (g_stage != Stage::Ready || g_head_active != g_cfg.head_model)))
+    if (now == saved || now.look != saved.look || now.read != saved.read || (now.head && (g_stage != Stage::Ready || g_head_active != g_cfg.head_model)))
         return;
     logf("body copy: %s's body stays chosen under the new head (%016llx -> %016llx)", name(saved.body).c_str(),
          static_cast<unsigned long long>(saved.head), static_cast<unsigned long long>(now.head));
@@ -757,10 +775,10 @@ void tick()
         // A slot's original look may still be loading. Do not transfer its
         // body to a different head or infer a replacement from the list.
         if (job.actor) stop();
-        if (active.id != current(active.id.body)) active = kept = played = {};
+        if (!still(active.id)) active = kept = played = {};
         return;
     }
-    if (active.id.body && active.id != current(active.id.body)) {
+    if (active.id.body && !still(active.id)) {
         active = kept = played = {};
         if (!target.body) return;
     }
@@ -1267,6 +1285,12 @@ std::string worn_line()
         out += " - not the chosen body (" + name(saved.body) + "'s) yet";
     return out;
 }
+// The person a chosen body was copied from, also when somebody else of their group stands for the model by now (0.42.6, #51)
+bool person_of(const Choice& c, PersonRead& r)
+{
+    const GroupOwn own(c.body);  // (c.read 0: the model's own record)
+    return person_load(c.body, r, nullptr, c.read);
+}
 // A person's height as the size slider holds it, 0 when it was never read.
 float size_read(const PersonRead& r)
 {
@@ -1327,7 +1351,7 @@ void own_shape(uint64_t m)
     if (!m || m == original || storySex(m))
         return;
     PersonRead r;
-    if (!person_load(m, r))
+    if (!(was_saved.body == m ? person_of(was_saved, r) : person_load(m, r)))
         return;
     const int n = shape_values(m, r, false, true);
     const bool sized = size_is(size_of(m, r));
@@ -1336,6 +1360,18 @@ void own_shape(uint64_t m)
     if (n || sized)
         cc_touch();
     logf("body copy: %s's body controls off with the own body (%d of them%s)", name(m).c_str(), n, sized ? ", and their size" : "");
+}
+// Something else takes the copied body's place (another head, a whole look, the repair, Surprise me): its shape, which Copy: Body
+// wrote among the sliders, goes with it. Up to 0.42.5 that stayed, on a body that is not theirs (shape_goes_too=0).
+void drop()
+{
+    if (!saved.body)
+        return;
+    const uint64_t had = saved.who == g_cc_who ? saved.body : 0;
+    select({});
+    cc_touch();
+    if (g_cfg.shape_goes_too)
+        own_shape(had);
 }
 void commit(Choice id)
 {
@@ -1381,6 +1417,11 @@ std::string take(uint64_t m, const std::string& who)
     if (saved == id)
         return (g_cc_who == PERSCHAR_JASON ? "Jason" : "Lucia") + std::string(" has ") + who + "'s body already.";
     commit(id);
+    // The body until now is from somebody who does not stand for their group any more: what Copy: Body wrote of their shape
+    // goes with it here (everybody else's cpy_body finds by the model and takes off).
+    if (g_cfg.body_keeps_face && was_saved.who == id.who && was_saved.read != read_of(was_saved.body) &&
+        person_of(was_saved, b) && shape_values(was_saved.body, b, false, true))
+        cc_touch();
     return {};
 }
 // own_head_back (copy_modes.inc): could person m's body stand under the character's own head? (take() without the head and

@@ -7,17 +7,22 @@
 #include <cstdio>
 #include <source_location>
 #ifdef _WIN32
-// Exercise the actual Winsock listener with an in-process synthetic browser.
+// Exercise the actual Winsock listener with an in-process synthetic browser (no program has it: app_signin.hpp).
 // No ShellExecute, WinHTTP, or Windows Credential Manager calls.
-#include "models/windows.cpp"
+#include "models/app_signin.hpp"
 #endif
 #include "models/service.hpp"
 #include "models/wire.hpp"
 #include "models/slots.hpp"
 #include "models/oauth.hpp"
 #include "garment_studio/gs_ui.hpp"
+#if __has_include("models/inside.hpp")
+#include "models/inside.hpp"
+#define JOBS_INSIDE
+#endif
 #define MODMEE_LOCAL_GARMENTS
 #include "core/view.hpp"
+#include "core/last_answer.hpp"
 using namespace mgs;
 namespace mb=mgs::models;
 using std::string;
@@ -130,18 +135,64 @@ ui::Studio g_studio(g_host);
 mb::Page reply;
 int status=1;
 string failure="Provider connection failed. Check your network and retry.";
+// What net_windows.cpp says when a connection of the game gets no answer (model_browser.py compares the two).
+const string NoAnswer="Could not reach Sketchfab. Check your network, and that no firewall blocks the game.";
 string lastMode;
 std::vector<string> lastArgs;
-struct{bool clear_words=true;}g_cfg;  // 0.42.5: three places say more, 0 = the words of 0.42.4
-bool start(const std::vector<string>& args,string&){
-    assert(args[0]=="models");lastMode=args.at(4);lastArgs=args;
+struct{bool clear_words=true,fault_guard=true;}g_cfg;  // clear_words, 0.42.5: three places say more, 0 = the words of 0.42.4
+int programs=0;  // how often F5 started one
+fs::path exe_path(bool online){return fs::path("/plugins/modmee_core")/(online?"modmee_online.exe":"modmee_garment.exe");}
+bool noProgram=false;  // it is not there (or did not start)
+bool start(const std::vector<string>& args,string& why){
+    if(noProgram){why="modmee_online.exe is missing";return false;}
+    ++programs;lastArgs=args;
+    // The look into a downloaded file is the converter's (garment_studio/helper_main.cpp), the rest the online program's.
+    if(args[0]=="unpack"){lastMode=args[0];runner.cancelled=false;return true;}
+    assert(args[0]=="models");lastMode=args.at(4);
     // The one thing a sign-in may carry: the title of its window stays as it was (clear_words=0, Sketchfab only).
     const bool plain=args.size()==7&&args[5]=="--title"&&args[6]=="plain"&&lastMode=="login"&&args[2]=="sf"&&!g_cfg.clear_words;
     if(lastMode=="login"||lastMode=="session"||lastMode=="logout")
         assert((args.size()==5||plain)&&args[1]=="--provider"&&args[3]=="--mode");
     runner.cancelled=false;return true;
 }
-int poll(int&,string&,string& answer,mb::Page* p){*p=reply;answer=failure;return status;}
+int percent=-1;string saying;  // what the program says on its way
+int poll(int& pct,string& step,string& answer,mb::Page* p){
+    if(percent>=0){pct=percent;step=saying;}
+    *p=reply;answer=failure;return status;
+}
+#ifdef JOBS_INSIDE
+// The editor's own jobs (0.42.6) get the same answers, at the next turn(). silent: a server that says nothing.
+struct OnItsWay{std::shared_ptr<mb::inside::Task> task;mb::inside::Ask ask;};
+std::vector<OnItsWay> jobs;
+bool silent=false,noThread=false;
+bool models_beside(std::shared_ptr<mb::inside::Task> task,mb::inside::Ask ask){
+    if(noThread)return false;
+    using Ask=mb::inside::Ask;
+    lastMode=ask.what==Ask::Search?"search":ask.what==Ask::Listing?"load":ask.what==Ask::File?"file":ask.what==Ask::Paste?"token":
+        ask.what==Ask::Address?"address":ask.what==Ask::Session?"session":"logout";
+    jobs.push_back({std::move(task),std::move(ask)});return true;
+}
+std::vector<fs::path> forgotten;  // folders of downloads that are over
+void models_forget(fs::path folder){forgotten.push_back(std::move(folder));}
+void answerJobs(){
+    if(!silent)for(auto& j:std::exchange(jobs,{}))j.task->end(status==1,failure,status==1?reply:mb::Page{});
+}
+#else
+void answerJobs(){}
+#endif
+// The list of the imported characters, looked at again while the page is open. asleep: a disk that has not answered yet.
+std::vector<std::function<void()>> looks;
+bool asleep=false,beside=true;  // beside: pages_beside=1
+int watched=-1;std::atomic<int> stayed{-1};  // a look that takes its time, on a thread: does this character's folder stay until its end?
+std::vector<std::thread> lookers;
+bool models_look(modmee::LastAnswer<mb::slots::Scan>& list,fs::path plugins){
+    return beside&&list.ask(0,[](auto job){
+            if(watched>=0)lookers.emplace_back(std::move(job));else if(asleep)looks.push_back(std::move(job));else job();
+            return true;},
+        [plugins=std::move(plugins),n=watched]{
+            if(n>=0){std::this_thread::sleep_for(std::chrono::milliseconds(60));stayed=fs::is_directory(plugins/"modmee_characters"/std::to_string(n));}
+            return mb::slots::scan(plugins);});
+}
 void cc_row(CcView& v,int k,string t,int a=0,int i=0,string val={}){
     CcRow r;r.kind=k;r.text=t;r.value=val;r.act=a;r.arg=i;v.rows.push_back(r);
 }
@@ -152,6 +203,8 @@ void logf(const char* f,...){
     g_log.push_back(line);
 }
 #include "models/browser.inc"
+void turn(){answerJobs();browser::tick();}
+void finishLoad(){for(int i=0;i<4&&browser::b.busy;++i)turn();}  // the four parts of a download
 int position(int action){
     CcView v;browser::rows(v);
     for(size_t i=0;i<v.rows.size();++i)if(v.rows[i].act==action)return int(i);
@@ -193,8 +246,11 @@ bool showsPart(const string& part){
     return std::any_of(v.rows.begin(),v.rows.end(),[&](const CcRow& r){return r.text.find(part)!=string::npos;});
 }
 void clickArg(int action,int arg,std::source_location at=std::source_location::current()){assert(browser::press(findArg(action,arg,at),-1));}
-void openBrowser(){
-    CcRow r;r.act=ui::Models;browser::press(r,0);assert(browser::b.open);
+void home(){g_studio.run=ui::Run::None;g_studio.page=ui::Page::Home;}  // (as after Cancel on the converter's page)
+void openBrowser(std::source_location at=std::source_location::current()){
+    CcRow r;r.act=ui::Models;browser::press(r,0);
+    if(!browser::b.open)fprintf(stderr,"Models did not open for line %u: page %d, run %d\n",unsigned(at.line()),int(g_studio.page),int(g_studio.run));
+    assert(browser::b.open);
 }
 }
 int main(int argc,char** argv){
@@ -374,7 +430,9 @@ int main(int argc,char** argv){
     g_studio.tick();openBrowser();
     b.direct=true;g_cc.page=P_MODELS;g_open=false;
     reply=list;reply.cards.assign(5,c);g_cc.search="shirt";
-    click(Search);tick();assert(b.open&&b.direct&&!b.busy);
+    programs=0;
+    click(Search);turn();assert(b.open&&b.direct&&!b.busy);
+    assert(programs==0&&"0.42.6: a search starts no program");
     CcView grid;rows(grid);
     int first=position(Review);
     assert(grid.modelShelf&&first==g_cc.sel&&grid.rows[first].modelTile);
@@ -413,17 +471,337 @@ int main(int argc,char** argv){
         assert(!fs::exists(lib/"7")&&!fs::exists(root/"modmee_character_7.asi")&&backups(root,7)==1);
         assert(g_log.back()=="MODEL slot 7 replaced (moved now), F5 Models: Firefighter removed. Slot 7 is free.");
         assert(b.busy&&lastMode=="load"&&!b.choose&&b.slot<0);  // the freed slot goes straight to the download
-        click(Stop);tick();assert(!b.busy&&b.message=="Cancelled.");
+        click(Stop);turn();assert(!b.busy&&b.message=="Cancelled.");
     }
     clearSlots(root);refreshSlots(true);
     click(Back);assert(g_cc.sel==first);
     click(Source,1);assert(b.direct&&position(Search)<0&&position(Local)>=0);
     click(Exit);assert(!b.open&&g_open&&g_cc.page==P_WD-3);
     puts("PASS first-class grid, incomplete last row, pointer review, focus and collection return");
+    {   // While the page is open it looks at the imported characters once a second: beside the game, which never waits for that
+        // disk. The look when the page opens and the one at a press that moves files are the page's own.
+        openBrowser();turn();assert(!b.busy&&b.scanned&&b.slots.valid&&!b.slots.used);
+        const auto second=[&]{b.scanned-=1000;turn();};
+        asleep=true;
+        makeSlot(root,0,"Synthetic");second();
+        assert(looks.size()==1&&!b.slots.used);            // asked, not waited for: the page keeps its list
+        second();second();assert(looks.size()==1);         // a disk that says nothing is not asked a second time
+        std::exchange(looks,{})[0]();turn();
+        assert(b.slots.used==1&&b.slots.slot[0].name=="Synthetic"&&rowsWith(Slot)==1);
+        second();assert(looks.size()==1);
+        clearSlots(root);refreshSlots(true);assert(!b.slots.used);
+        std::exchange(looks,{})[0]();turn();assert(!b.slots.used);
+        makeSlot(root,1,"Another");second();assert(looks.size()==1);
+        clearSlots(root);refreshSlots(true);                 // (asked before the files went, answered after)
+        makeSlot(root,2,"Later");std::exchange(looks,{})[0]();clearSlots(root);turn();assert(!b.slots.used&&rowsWith(Slot)==0);
+        beside=false;makeSlot(root,3,"At once");second();assert(looks.empty()&&b.slots.used==1);  // pages_beside=0: as in 0.42.5
+        // Windows moves no folder while a file in it is open, and a look opens some: Remove waits for the one on its way
+        beside=true;clearSlots(root);makeSlot(root,1,"Synthetic");refreshSlots(true);
+        clickArg(Slot,1);click(Remove);watched=1;second();click(Remove);
+        for(auto& t:lookers)t.join();
+        assert(lookers.size()==1);
+        assert(stayed==1&&"the folder went while a look had its files open");
+        assert(!fs::exists(root/"modmee_characters"/"1")&&!b.slots.used);
+        watched=-1;turn();assert(!b.slots.used&&b.slot<0);
+        asleep=false;clearSlots(root);refreshSlots(true);click(Exit);assert(!b.open);
+        puts("PASS the list of imported characters is read again beside the game");
+    }
+#ifdef JOBS_INSIDE
+    {   // Search, pages and pictures in the editor itself: what they are given, and that nothing about them can hold F5 up.
+        openBrowser();programs=0;
+        g_cc.search="  red boots ";reply=list;click(Sort,2);click(Search);
+        assert(jobs.size()==1&&b.busy&&b.inside&&programs==0);
+        assert(jobs[0].ask.query=="red boots"&&jobs[0].ask.sort==2&&jobs[0].ask.cursor.empty()&&jobs[0].ask.plugins==root&&jobs[0].ask.guard);
+        assert(shows("0%   Starting")&&position(Stop)>=0);
+        jobs[0].task->say(28,"Loading thumbnails");browser::tick();assert(b.busy&&shows("28%   Loading thumbnails"));
+        turn();assert(!b.busy&&!b.inside&&position(Review)>=0);
+        assert(g_log.back().starts_with("MODEL F5 Models: search done after 0.")&&g_log.back().find("boots")==string::npos);
+        click(Next);assert(jobs.size()==1&&jobs[0].ask.cursor=="6");turn();
+        assert(b.history.size()==1&&shows("Provided by Sketchfab   /   Page 2   /   red boots"));
+        click(Prev);assert(jobs[0].ask.cursor.empty());turn();
+        // A server that says nothing. Cancel shows at the next look, and what the old request still brings is dropped.
+        silent=true;click(Search);turn();assert(b.busy&&position(Stop)>=0);
+        auto old=jobs.back().task;
+        click(Stop);assert(b.cancelling&&old->stopped());browser::tick();
+        assert(!b.busy&&!b.inside&&b.message=="Cancelled."&&g_log.back().starts_with("MODEL F5 Models: search cancelled after 0."));
+        old->end(true,"models",list);browser::tick();assert(!b.busy&&position(Review)<0&&b.page.cards.empty());
+        // Four that nobody waits for are the most. A fifth is refused in words, and the page goes on when one has come back.
+        old.reset();jobs.clear();
+        for(int i=0;i<4;++i){click(Search);assert(b.busy);click(Stop);browser::tick();assert(b.message=="Cancelled.");}
+        assert(jobs.size()==4);
+        click(Search);assert(!b.busy&&jobs.size()==4&&b.message=="Sketchfab has not answered the last requests yet. Try again in a moment.");
+        assert(position(Search)>=0&&position(Stop)<0);
+        jobs.pop_back();click(Search);assert(b.busy&&jobs.size()==4);
+        // F5 closed in the middle: the request is told to end, the page is empty the next time.
+        old=jobs.back().task;g_cc.open=false;browser::tick();
+        assert(!b.open&&!b.busy&&old->stopped()&&g_log.back().starts_with("MODEL F5 Models: search cancelled after 0."));
+        g_cc.open=true;old.reset();jobs.clear();silent=false;
+        // The end of the game in the middle of a request, and a PC that gives no thread.
+        openBrowser();g_cc.search="hat";click(Search);old=jobs.back().task;shutdown();assert(old->stopped());
+        browser::tick();assert(!b.busy);old.reset();jobs.clear();
+        noThread=true;click(Search);assert(!b.busy&&b.message=="Could not start the request. Try again.");noThread=false;
+        // A failure: our words on the page and in the log, Retry only where another try can help.
+        status=2;failure=NoAnswer;
+        click(Search);turn();assert(b.message==failure&&position(Retry)>=0);
+        assert(g_log.back().starts_with("MODEL F5 Models: search failed ("+NoAnswer+") after 0."));
+        failure.clear();click(Retry);turn();assert(b.message=="Could not complete the request."&&position(Retry)<0);
+        status=1;failure="models";assert(programs==0);
+        // Signed in? A look at a small file, also beside the game.
+        g_host.configured=true;b.configured=true;b.checked=false;b.expiry=0;turn();
+        assert(b.busy&&jobs.size()==1&&jobs[0].ask.what==mb::inside::Ask::Session);
+        failure="models until "+std::to_string(std::time(nullptr)+3600);turn();
+        assert(!b.busy&&b.expiry&&position(Logout)>=0&&programs==0);
+        g_host.configured=false;failure="Provider connection failed. Check your network and retry.";
+        click(Exit);assert(!b.open);
+        puts("PASS search, pages, pictures and the sign-in state start no program: cancel, silence, four at most, F5 closed, end of the game, log words");
+    }
+    {   // A download is four jobs, one after the other: the listing (editor), the address of the file (sign-in window), the
+        // file (editor, straight to disk), the look into it (converter). Cancel, a failure and the end of F5 work in each.
+        auto good=imported;good.listing=R"({"uid":"listing"})";good.file={"https://media.sketchfab.com/x.glb?token=SIGNED",true,1234};
+        const auto until="models until "+std::to_string(std::time(nullptr)+3600);
+        const string retry="Provider connection failed. Check your network and retry.";
+        auto fresh=[&](bool character=false){
+            if(b.open)reset();
+            jobs.clear();forgotten.clear();g_cc.open=true;g_host.configured=true;
+            status=1;failure=until;percent=-1;reply=list;home();
+            openBrowser();turn();turn();assert(b.expiry&&!b.busy);
+            g_cc.search="bag";click(Search);turn();click(Review);
+            failure="models";reply=good;programs=0;
+            click(character?Character:Load);
+            assert(b.busy&&b.part==Part::Listing&&jobs.size()==1);
+        };
+        auto reach=[&](int at){fresh();for(int i=0;i<at;++i)turn();assert(b.busy&&int(b.part)==at+1);};
+        fresh();
+        assert(jobs[0].ask.what==mb::inside::Ask::Listing&&jobs[0].ask.id==c.id&&jobs[0].ask.check==c.fingerprint()&&jobs[0].ask.guard);
+        const auto stop=find(Stop);const int cursor=g_cc.sel;
+        jobs[0].task->say(5,"Rechecking author and conditions");browser::tick();assert(shows("5%   Rechecking author and conditions")&&programs==0);
+        turn();assert(b.busy&&b.part==Part::Address&&!b.inside&&programs==1);
+        assert((lastArgs==std::vector<string>{"models","--provider","sf","--mode","address","--id",c.id}));
+        status=0;percent=0;saying="Starting";turn();assert(shows("5%   Starting"));
+        percent=28;saying="Requesting the file address";turn();assert(shows("28%   Requesting the file address"));
+        status=1;turn();assert(b.busy&&b.part==Part::File&&b.inside&&programs==1&&jobs.size()==1);
+        const auto ask=jobs[0].ask;
+        assert(ask.what==mb::inside::Ask::File&&ask.file.url==good.file.url&&ask.file.gltf&&ask.file.size==1234&&ask.listing==good.listing);
+        assert(ask.into.parent_path()==mgs::lib::jobs_dir(root)&&u8(ask.into.filename()).starts_with("download-")&&!fs::exists(ask.into));
+        jobs[0].task->say(47,"Downloading a glTF archive   /   12 of 48 MB");browser::tick();
+        assert(shows("47%   Downloading a glTF archive   /   12 of 48 MB")&&forgotten.empty());
+        turn();assert(b.busy&&b.part==Part::Unpack&&!b.inside&&programs==2);
+        assert((lastArgs==std::vector<string>{"unpack","--job",u8(ask.into),"--plugins",u8(root),"--id",c.id,"--check",c.fingerprint(),"--gltf","1"}));
+        status=0;percent=0;saying="Starting";turn();assert(shows("47%   Starting"));
+        // One download, one Cancel: nothing moved under the cursor, and the button of the first part still counts in the last.
+        assert(g_cc.sel==cursor&&find(Stop).transaction==stop.transaction&&forgotten.empty());
+        status=1;turn();assert(!b.open&&g_studio.run==ui::Run::Inspect&&forgotten==std::vector<fs::path>{ask.into});
+        // The next one lies in a folder of its own.
+        reach(2);assert(jobs[0].ask.into!=ask.into);
+        for(int at=0;at<4;++at){
+            const bool editor=at==0||at==2;const size_t kept=at>=2;
+            reach(at);auto task=b.inside;runner.cancelled=false;
+            click(Stop);assert(b.cancelling&&(editor?bool(task->stopped()):runner.cancelled));
+            turn();assert(!b.busy&&b.message=="Cancelled."&&b.part==Part::None&&b.listing.empty()&&b.selected==0&&position(Load)>=0&&forgotten.size()==kept);
+            // A failure where another try can help starts again with the listing, the others say what is wrong.
+            const string& no=editor?NoAnswer:retry;
+            reach(at);status=2;failure=no;turn();
+            assert(!b.busy&&b.message==no&&position(Retry)>=0&&forgotten.size()==kept&&b.selected==0);
+            status=1;failure="models";programs=0;click(Retry);assert(b.busy&&b.part==Part::Listing&&programs==0);
+            reach(at);status=2;failure="Listing changed. Search again to review.";turn();
+            assert(!b.busy&&b.message==failure&&position(Retry)<0&&forgotten.size()==kept);
+            // F5 closed, and the end of the game.
+            reach(at);task=b.inside;runner.cancelled=false;g_cc.open=false;turn();
+            assert(!b.open&&!b.busy&&(editor?bool(task->stopped()):runner.cancelled)&&forgotten.size()==kept&&g_studio.run==ui::Run::None);
+            reach(at);task=b.inside;shutdown();assert(!editor||task->stopped());
+            if(at==3)continue;
+            // The next part cannot start.
+            reach(at);(at==1?noThread:noProgram)=true;turn();noThread=noProgram=false;
+            assert(!b.busy&&b.message==(at==1?"Could not start the request. Try again.":"modmee_online.exe is missing")&&position(Retry)<0);
+            assert(b.part==Part::None&&position(Load)>=0);
+        }
+        // Answers that do not fit: no address, another model, no checked file.
+        reach(1);reply.file={};turn();assert(!b.busy&&b.message=="Incomplete browser response."&&forgotten.empty());
+        reach(3);reply.cards[0].title="Another";turn();assert(!b.busy&&b.message=="The selection changed. Search again."&&b.open&&forgotten.size()==1);
+        reach(3);reply.sha="../x";turn();assert(!b.busy&&b.message=="No checked GLB was returned."&&b.open&&forgotten.size()==1);
+        // Four requests nobody waits for any more hold a download up as well.
+        fresh();turn();
+        {
+            std::vector<std::shared_ptr<mb::inside::Task>> silent4;
+            for(int i=0;i<4;++i){silent4.push_back(std::make_shared<mb::inside::Task>());onTheirWay.push_back(silent4.back());}
+            turn();assert(!b.busy&&b.message=="Sketchfab has not answered the last requests yet. Try again in a moment.");
+        }
+        // Not one line of modmee.log holds an address, a search, a token or what a server said.
+        size_t told=0;
+        for(auto& l:g_log){
+            assert(l.find("SIGNED")==string::npos&&l.find("://")==string::npos&&l.find("listing\"")==string::npos&&l.find("bag")==string::npos);
+            told+=l.starts_with("MODEL F5 Models: load, listing done after ")||l.starts_with("MODEL F5 Models: load, file done after ");
+        }
+        assert(told>8);
+        // An imported character goes the same way.
+        fresh(true);finishLoad();assert(!b.open&&g_studio.run==ui::Run::Inspect);
+        home();
+        status=1;failure=retry;percent=-1;jobs.clear();g_host.configured=false;reply=list;
+        puts("PASS a download in four parts: exact questions, one Cancel, and every end of every part clears up after itself");
+    }
+    {   // The player's own API token (0.42.6): a second way in without a window and a program. On the page it is dots, elsewhere nothing.
+        using Ask=mb::inside::Ask;
+        const string secret="0a1b2c3d4e5f60718293a4b5c6d7e8f9",part="0a1b2c",dots=mb::Token::Dots;
+        const auto own=mb::Token::from(secret.data(),secret.size());
+        const auto hidden=[&]{
+            CcView v;rows(v);
+            for(auto& r:v.rows)for(auto& s:{r.text,r.value,r.var,r.sub})assert(s.find(part)==string::npos);
+            for(auto& s:lastArgs)assert(s.find(part)==string::npos);
+            for(auto& s:g_log)assert(s.find(part)==string::npos);
+            assert(b.message.find(part)==string::npos&&b.step.find(part)==string::npos&&g_cc.search.find(part)==string::npos);
+        };
+        const auto paste=[&]{
+            status=1;failure="models";click(TokenPaste);
+            assert(b.busy&&jobs.size()==1&&jobs[0].ask.what==Ask::Paste&&!jobs[0].ask.token&&position(Stop)>=0);
+            jobs[0].task->keep(own);turn();
+            assert(!b.busy&&bool(token)&&b.tokenPage&&b.message=="Your API token is in. You can import models now, until the game ends.");
+            assert(g_cc.sel==position(Back)&&position(TokenPaste)<0&&position(Retry)<0&&find(TokenRemove).text=="Remove API token"&&shows("Your token:  "+dots));
+            hidden();
+        };
+        auto good=imported;good.listing=R"({"uid":"listing"})";good.file={"https://media.sketchfab.com/x.glb?token=SIGNED",true,1234};
+        const auto toModel=[&]{
+            if(b.open)reset();
+            jobs.clear();forgotten.clear();g_cc.open=true;g_host.configured=true;home();
+            status=1;failure="models";percent=-1;reply=list;
+            openBrowser();turn();turn();assert(!b.expiry&&!b.busy);
+            g_cc.search="bag";click(Search);turn();click(Review);programs=0;reply=good;
+        };
+        toModel();const auto c=b.page.cards[0];
+        assert(!token&&position(Login)==g_cc.sel&&position(Load)<0&&position(Character)<0&&find(TokenPage).text=="Use an API token"&&find(TokenPage).value=="No window needed");
+        assert(position(TokenPage)==position(Login)+1);
+        click(TokenPage);
+        assert(b.tokenPage&&g_cc.sel==position(TokenPaste)&&position(TokenRemove)<0&&position(Login)<0&&position(Load)<0&&find(Back).text=="Back to model");
+        assert(shows("Open sketchfab.com/settings/password in your browser and copy your API token there."));
+        assert(shows("Modmee keeps it in memory until the game ends, never on disk, and sends it to api.sketchfab.com only."));
+        {   // Nothing is typed there: the page has no search box, so no key ends up in one.
+            CcView v;rows(v);for(auto& r:v.rows)assert(r.kind!=3);
+            assert(v.modelBack>=0&&v.rows[v.modelBack].act==Back);
+        }
+        click(Back);assert(!b.tokenPage&&b.selected==0&&g_cc.sel==position(TokenPage));
+        // Something else was copied: our words, no token, nothing to repeat.
+        click(TokenPage);click(TokenPaste);status=2;failure="There is no API token in the clipboard. Copy the whole token, then paste it here.";turn();
+        assert(!b.busy&&!token&&b.message==failure&&b.tokenPage&&g_cc.sel==position(TokenPaste)&&position(Retry)<0);
+        // Cancelled in the middle: not taken, even when it was there already.
+        status=1;failure="models";click(TokenPaste);jobs[0].task->keep(own);click(Stop);turn();
+        assert(!token&&!b.busy&&b.message=="Cancelled."&&b.tokenPage);
+        noThread=true;click(TokenPaste);assert(!b.busy&&!token&&b.message=="Could not start the request. Try again.");noThread=false;
+        paste();
+        click(Back);
+        assert(!b.tokenPage&&b.selected==0&&g_cc.sel==position(Character)&&position(Load)>=0&&position(Login)<0&&find(TokenPage).text=="Your API token"&&find(TokenPage).value==dots);
+        assert(!shows("Sign in to Sketchfab to download this model straight into Modmee."));
+        // The download: only the question for the address gets the token, and no program starts before the converter.
+        noProgram=true;click(Load);
+        assert(b.part==Part::Listing&&jobs[0].ask.what==Ask::Listing&&!jobs[0].ask.token);
+        turn();assert(b.busy&&b.part==Part::Address&&b.inside&&programs==0&&jobs.size()==1);
+        assert(jobs[0].ask.what==Ask::Address&&jobs[0].ask.id==c.id&&bool(jobs[0].ask.token)&&jobs[0].ask.listing.empty()&&jobs[0].ask.file.url.empty());
+        turn();assert(b.part==Part::File&&b.inside&&programs==0&&jobs[0].ask.what==Ask::File&&!jobs[0].ask.token&&jobs[0].ask.file.url==good.file.url);
+        noProgram=false;turn();assert(b.part==Part::Unpack&&!b.inside&&programs==1&&lastArgs[0]=="unpack");
+        hidden();
+        turn();assert(!b.open&&g_studio.run==ui::Run::Inspect&&bool(token));
+        // It stays for the next model, also after F5 was closed. A failure keeps it, a refusal of the token itself does not.
+        for(const string& no:{string("Access denied. Check permissions."),string("Provider connection failed. Check your network and retry."),string("Session expired. Sign in again.")}){
+            toModel();assert(bool(token)&&position(Load)>=0&&position(Login)<0);
+            click(Load);turn();assert(b.part==Part::Address);status=2;failure=no;turn();
+            assert(!b.busy&&bool(token)&&b.message==no&&position(Load)>=0&&b.part==Part::None&&forgotten.empty());
+        }
+        toModel();click(Load);turn();status=2;failure=mb::net::TokenRefused;turn();
+        assert(!b.busy&&!token&&b.message==mb::net::TokenRefused&&position(Load)<0&&position(Login)>=0&&position(Retry)<0&&find(TokenPage).text=="Use an API token");
+        // Cancel while the address is asked for ends that question.
+        click(TokenPage);paste();click(Back);click(Load);turn();assert(b.part==Part::Address);
+        {const auto task=b.inside;click(Stop);assert(task->stopped());turn();assert(!b.busy&&b.message=="Cancelled."&&bool(token)&&b.part==Part::None);}
+        // VRoid Hub knows no such token.
+        g_host.configured=true;click(Back);click(Source,1);assert(b.hub&&!signedIn()&&position(TokenPage)<0&&position(Login)>=0);
+        click(Source,0);assert(!b.hub&&signedIn());
+        // Beside a sign-in: it is offered there too, for a player whose program is gone, and then it is used first.
+        b.expiry=std::time(nullptr)+3600;b.checked=true;assert(position(Logout)>=0&&find(TokenPage).text=="Your API token");
+        // The search page has it as well. Removed: forgotten at once.
+        b.expiry=0;click(TokenPage);assert(find(Back).text=="Back to search"&&g_cc.sel==position(Back));
+        click(TokenRemove);assert(!token&&b.message=="Your API token is forgotten."&&g_cc.sel==position(TokenPaste));
+        click(Back);assert(!b.tokenPage&&g_cc.sel==position(TokenPage)&&position(Login)>=0);
+        // The end of the game.
+        click(TokenPage);paste();shutdown();assert(!token);
+        hidden();
+        reset();status=1;failure="Provider connection failed. Check your network and retry.";percent=-1;jobs.clear();g_host.configured=false;reply=list;
+        puts("PASS the player's own API token: dots on the page, one question gets it, no program before the converter, gone when refused, removed or over");
+    }
+    {   // A package without Modmee's sign-in window (0.42.6) is no fault: the page offers what works, the player's API token, and
+        // says in one sentence that there is no such window. With the window everything is as in the cases above.
+        using Ask=mb::inside::Ask;
+        const string secret="0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+        const auto own=mb::Token::from(secret.data(),secret.size());
+        const string none="models no window",before="models no window, signed in before";  // what the session job answers (model_net.cpp)
+        const string sentence="There is no sign-in window in this installation. Downloads work with your own Sketchfab API token.";
+        auto good=imported;good.listing=R"({"uid":"listing"})";good.file={"https://media.sketchfab.com/x.glb?token=SIGNED",true,1234};
+        // On every page: nobody is told to sign in, nothing is called missing, and no virus scanner is blamed.
+        const auto plain=[&](std::source_location at=std::source_location::current()){
+            CcView v;rows(v);
+            for(auto& r:v.rows)for(auto& s:{r.text,r.value}){
+                string low=lower(s);
+                if(const auto at=low.find("windows");at!=string::npos)low.erase(at,7);  // (the system's name)
+                for(const char* no:{"sign in","sign-in","missing","scanner","virus","window"})if(low.find(no)!=string::npos&&s!=sentence){
+                    fprintf(stderr,"line %u, on the page: %s\n",unsigned(at.line()),s.c_str());assert(false);
+                }
+            }
+            assert(position(Login)<0&&!b.expiry);
+        };
+        const auto opened=[&](const string& answer,bool fails=false){
+            if(b.open)reset();
+            jobs.clear();forgotten.clear();g_log.clear();g_cc.open=true;g_cc.search.clear();g_host.configured=true;home();
+            status=fails?2:1;failure=answer;percent=-1;reply=list;programs=0;noProgram=true;  // (starting it would say that it is missing)
+            openBrowser();turn();assert(b.busy&&jobs.size()==1&&jobs[0].ask.what==Ask::Session);
+            const auto asks=[](const auto& a){if constexpr(requires{a.window;})return a.window;else return fs::path();};
+            assert(asks(jobs[0].ask)==exe_path(true));  // the job looks for the program, beside the game
+            turn();assert(!b.busy);status=1;failure="models";
+        };
+        // The search page.
+        opened(none);plain();
+        assert(b.message.empty()&&position(Logout)<0&&position(Local)>=0&&position(Search)>=0&&find(TokenPage).text=="Use an API token"&&find(TokenPage).value=="To download models");
+        assert(g_log.back().starts_with("MODEL F5 Models: session done (no sign-in window here) after "));
+        g_cc.search="bag";click(Search);turn();assert(position(Review)==g_cc.sel&&b.page.cards.size()==list.cards.size()&&programs==0);plain();
+        // A model: the one way to download it is under the cursor.
+        click(Review);plain();
+        assert(g_cc.sel==position(TokenPage)&&position(Load)<0&&position(Character)<0&&shows("To download this model straight into Modmee, use your Sketchfab API token."));
+        click(TokenPage);plain();
+        assert(b.tokenPage&&g_cc.sel==position(TokenPaste)&&shows(sentence)&&!showsPart("second way")&&shows("Open sketchfab.com/settings/password in your browser and copy your API token there."));
+        click(TokenPaste);jobs[0].task->keep(own);turn();assert(bool(token));plain();
+        click(Back);assert(g_cc.sel==position(Character)&&position(Load)>=0);plain();
+        // The download, all of it, with the converter as the only program.
+        reply=good;noProgram=false;click(Load);turn();turn();assert(b.part==Part::File&&programs==0);
+        turn();assert(b.part==Part::Unpack&&programs==1&&lastArgs[0]=="unpack");turn();assert(!b.open&&g_studio.run==ui::Run::Inspect);
+        // A file that the site gives to its own page only: the advice is one that works here.
+        const string only="Sketchfab gives this file to its own page only. Use Sign in with Sketchfab for this model.";
+        const auto address=[&](const string& no){
+            opened(none);g_cc.search="bag";click(Search);turn();click(Review);reply=good;click(Load);turn();
+            assert(b.part==Part::Address);status=2;failure=no;turn();status=1;assert(!b.busy&&b.part==Part::None);plain();
+        };
+        address(only);assert(bool(token)&&position(Retry)<0&&position(Load)>=0);
+        assert(b.message=="Sketchfab gives this file to its own page only. Download its GLB there, then use Import local file.");
+        address(mb::net::TokenRefused);assert(!token&&b.message==mb::net::TokenRefused&&position(Load)<0&&position(TokenPage)>=0);
+        // Somebody signed in with an older version: that sign-in opens nothing here, and it can still be ended.
+        opened(before);assert(!signedIn()&&position(Login)<0&&find(Logout).text=="Sign out on this PC"&&find(Logout).value=="Signed in with an older version");
+        g_cc.search="bag";click(Search);turn();click(Review);
+        assert(position(Load)<0&&position(Logout)>=0&&g_cc.sel==position(TokenPage));
+        const auto ending=[&]{
+            click(Logout);assert(b.busy&&programs==0&&jobs.size()==1&&lastMode=="logout"&&shows("Signing out...")&&position(Stop)<0);
+        };
+        ending();status=2;failure="Could not sign out on this PC. Restart Windows and try again.";turn();
+        assert(!b.busy&&b.message==failure&&position(Logout)>=0&&position(Retry)<0);
+        status=1;failure="models";ending();turn();
+        assert(!b.busy&&b.message=="Signed out on this PC."&&position(Logout)<0&&b.selected==0);b.message.clear();plain();
+        // The look itself failed: the row for the window is there, as before.
+        opened("Could not complete the request.",true);assert(position(Login)>=0&&find(TokenPage).value=="No window needed");
+        // The window is there: not a word of this.
+        opened("models");assert(position(Login)>=0&&find(TokenPage).value=="No window needed"&&g_log.back().starts_with("MODEL F5 Models: session done after "));
+        click(TokenPage);assert(!shows(sentence)&&shows("A second way to import models, without the sign-in window."));click(Back);
+        opened("models until "+std::to_string(std::time(nullptr)+3600));assert(b.expiry&&find(Logout).value=="Sketchfab"&&position(Login)<0);
+        reset();status=1;failure="Provider connection failed. Check your network and retry.";percent=-1;jobs.clear();noProgram=false;g_host.configured=false;reply=list;
+        puts("PASS a package without the sign-in window: search and downloads with the player's token, one plain sentence, an old sign-in can be ended");
+    }
+#endif
     openBrowser();
     assert(position(Login)<0&&position(Logout)<0&&position(Local)>=0);
     click(Account);assert(position(Login)<0&&position(Retry)<0);click(Back);
-    g_cc.search="hat";reply=list;click(Search);tick();
+    g_cc.search="hat";reply=list;click(Search);turn();
     assert(position(Review)==g_cc.sel&&position(Account)>position(Review));
     click(Review);
     assert(position(Character)<0&&position(Load)<0&&position(Local)<0&&position(Login)<0);
@@ -601,25 +979,25 @@ int main(int argc,char** argv){
     assert(position(Local)>=0&&position(Search)<0&&position(Login)<0);
     click(Account);assert(position(Login)<0&&position(Retry)<0);click(Back);
     click(Exit);g_host.configured=true;openBrowser();
-    tick();assert(lastMode=="session");failure="models";tick();
+    turn();assert(lastMode=="session");failure="models";turn();
     assert(!b.expiry&&position(Login)>=0&&position(Logout)<0);
-    g_cc.search="bag";reply=list;click(Search);tick();click(Review);
+    g_cc.search="bag";reply=list;click(Search);turn();click(Review);
     assert(position(Login)>=0&&position(Load)<0);
     auto loginButton=find(Login);
     click(Login);assert(lastMode=="login"&&b.busy&&position(Stop)>=0);
-    click(Stop);assert(runner.cancelled);tick();assert(!b.expiry&&!b.busy&&b.message=="Cancelled.");
+    click(Stop);assert(runner.cancelled);turn();assert(!b.expiry&&!b.busy&&b.message=="Cancelled.");
     press(loginButton,-1);assert(!b.busy);
     for(string error:{"Sign-in expired. Try again.","Sign-in declined. Try again.","Network unavailable."}){
-        click(Login);status=2;failure=error;tick();
+        click(Login);status=2;failure=error;turn();
         assert(position(Retry)<0&&!b.expiry&&b.message==error&&position(Login)>=0);
     }
     auto success="models until "+std::to_string(std::time(nullptr)+3600);
-    click(Login);status=1;failure=success;tick();
+    click(Login);status=1;failure=success;turn();
     assert(position(Login)<0&&position(Logout)>=0&&position(Load)>=0);
     assert(b.selected==0&&b.page.cards[0].id==c.id&&g_cc.search=="bag");
-    click(Logout);assert(lastMode=="logout");tick();
+    click(Logout);assert(lastMode=="logout");turn();
     assert(!b.expiry&&b.selected==0&&position(Login)>=0&&position(Load)<0&&g_cc.search=="bag");
-    click(Login);tick();b.expiry=std::time(nullptr)-1;tick();
+    click(Login);turn();b.expiry=std::time(nullptr)-1;turn();
     assert(!b.expiry&&position(Login)>=0&&b.selected==0);
     {   // #116: while the window is open F5 says to read its title, and for how long the sign-in lasts; again when it worked.
         auto said=[&](const char* s){CcView v;rows(v);for(auto& r:v.rows)if(r.text.find(s)!=string::npos)return true;return false;};
@@ -629,32 +1007,33 @@ int main(int argc,char** argv){
             click(Login);assert(lastMode=="login"&&b.busy);
             assert((lastArgs.size()==7)==!clear);
             assert(said("Modmee never sees your password.")&&said("names the site that is open")==clear&&said(lasts)==clear);
-            tick();assert(b.expiry&&position(Logout)>=0&&said("Signed in to Sketchfab on this PC.")&&said(lasts)==clear);
-            click(Logout);assert(lastArgs.size()==5);tick();
+            turn();assert(b.expiry&&position(Logout)>=0&&said("Signed in to Sketchfab on this PC.")&&said(lasts)==clear);
+            click(Logout);assert(lastArgs.size()==5);turn();
             assert(!b.expiry&&b.message=="Signed out on this PC.");
         }
         g_cfg.clear_words=true;
         puts("PASS a sign-in says which title to read, that it lasts up to 30 days and what ends it (clear_words)");
     }
-    click(Login);tick();click(Load);status=2;failure="Session expired. Sign in again.";tick();
+    click(Login);turn();click(Load);turn();assert(lastMode=="address");status=2;failure="Session expired. Sign in again.";turn();
     assert(!b.expiry&&position(Login)>=0&&b.selected==0);
-    click(Back);click(Source,1);status=1;failure=success;tick();tick();
+    click(Back);click(Source,1);status=1;failure=success;turn();turn();
     assert(b.expiry&&position(Search)>=0&&position(Logout)>=0);
-    b.page=avatars;b.preview=avatar.cards[0].photo;click(Logout);tick();
+    b.page=avatars;b.preview=avatar.cards[0].photo;click(Logout);turn();
     assert(!b.preview&&b.page.cards.empty()&&position(Search)<0);
-    click(Login);tick();assert(position(Search)>=0&&position(Login)<0);
+    click(Login);turn();assert(position(Search)>=0&&position(Login)<0);
     click(Preset,0);failure="Network unavailable.";
     status=1;click(Search);
     puts("PASS explicit login, cancel, retry guards, restored session, expiry, sign-out, unchanged selection and Hub purge");
     puts("PASS anonymous search focus and local routes, hidden missing setup, no retry on sign-in or configuration");
-    assert(b.busy&&b.hub);click(Stop);assert(cancelled);tick();assert(!b.busy);
-    assert(position(Retry)<0);click(Search);status=2;tick();assert(!b.message.empty());
-    status=1;reply=avatars;click(Retry);tick();
+    assert(b.busy&&b.hub);click(Stop);assert(cancelled);turn();assert(!b.busy);
+    assert(position(Retry)<0);click(Search);status=2;turn();assert(!b.message.empty());
+    status=1;reply=avatars;click(Retry);turn();
     auto old=find(Review);
-    click(Next);tick();press(old,-1);assert(b.selected<0);click(Prev);tick();
-    click(Review);reply=avatar;click(Load);tick();assert(b.preview&&!g_studio.fitted);
-    click(Back);click(Source,0);failure=success;tick();tick();reply=list;click(Preset,1);click(Search);tick();
-    click(Review);reply=imported;click(Load);tick();assert(!b.open&&g_studio.run==ui::Run::Inspect);
+    click(Next);turn();press(old,-1);assert(b.selected<0);click(Prev);turn();
+    click(Review);reply=avatar;click(Load);turn();assert(b.preview&&!g_studio.fitted);
+    click(Back);click(Source,0);failure=success;turn();turn();reply=list;click(Preset,1);click(Search);turn();
+    imported.file.url="https://media.sketchfab.com/x.glb";
+    click(Review);reply=imported;click(Load);finishLoad();assert(!b.open&&g_studio.run==ui::Run::Inspect);
     g_studio.tick();assert(g_studio.page==ui::Page::Meshes);
     auto plan=parse_plan(g_studio.plan.text());
     assert(plan.source==glb&&plan.credit.find(c.source)!=string::npos);
@@ -685,10 +1064,10 @@ int main(int argc,char** argv){
     puts("PASS lead change during conversion completes and preserves the new slot");
     puts("PASS local-only VRM handoff to new character job");
     g_host.avatarJob=false;
-    openBrowser();failure=success;tick();tick();click(Category,1);assert(g_cc.search=="Rigged character"&&g_cc.sel==position(Search));
+    openBrowser();failure=success;turn();turn();click(Category,1);assert(g_cc.search=="Rigged character"&&g_cc.sel==position(Search));
     click(Preset,1);assert(g_cc.search=="Humanoid"&&g_cc.sel==position(Search));
     click(Sort,1);assert(b.sort==1&&g_cc.sel==position(Search));
-    reply=list;click(Search);tick();click(Review);reply=imported;click(Character);tick();g_studio.tick();
+    reply=list;click(Search);turn();click(Review);reply=imported;click(Character);finishLoad();g_studio.tick();
     assert(g_studio.page==ui::Page::Avatar&&g_studio.plan.credit.find(c.source)!=string::npos);
     auto count=g_studio.inspected.parts[0].triangles;
     // Above 65,535 triangles the converter brings a model down, so only its memory limit stops one here.

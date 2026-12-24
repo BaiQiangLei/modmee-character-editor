@@ -4,7 +4,9 @@
 // Lucia or Jason, adjust it, see a private preview, save it by name and wear it - all inside F5.
 //  - The heavy work runs in modmee_core\modmee_garment.exe: no window, below normal priority, in a job object that
 //    ends it with the game, on Cancel or past 2 GiB. The game thread never waits: a reader thread takes its lines.
-//  - F5 -> Models starts modmee_core\modmee_online.exe the same way: it alone talks to Sketchfab and VRoid Hub.
+//  - F5 -> Models starts modmee_core\modmee_online.exe the same way, for one thing: Sketchfab's sign-in window, which also asks
+//    where a file lies. The search, the pictures and the downloads are jobs of the editor on threads of their own
+//    (models/inside.hpp).
 //  - The picked file is read where it is (never copied); outputs stay in plugins\modmee_garments.
 //  - Wearing uses the existing additem path (local_garment.inc): a NEW wardrobe piece copied from a donor, bound to a
 //    spare host slot. The donor, other people wearing it and the game's files are untouched. Only the played lead the
@@ -13,6 +15,7 @@
 // ------------------------------------------------------------------------------------------------
 #include "garment_studio/gs_ui.hpp"
 #include "garment_studio/gs_aim.hpp"
+#include "models/inside.hpp"
 
 bool vw_on();  // vise_wardrobe.inc
 std::function<void()> furrvi_beside(const std::vector<std::string>& args, std::function<void()> after);  // furrvi_workshop.inc
@@ -64,21 +67,23 @@ std::filesystem::path exe_path(bool online) { return g_dir / L"modmee_core" / (o
 // Why a helper program is not there or was not started (`error` is what Windows says), in words the player can act on (#116,
 // #131, #132): most often a virus scanner took it away or blocks it. 225 and 226 are Windows' words for a virus, 5 is a refusal,
 // 1260 and 4551 a rule of Windows such as Smart App Control. The scanner stays on; its name for the file helps us to have the
-// file looked at.
+// file looked at. A package may come without the sign-in window: that one is only not there, and F5 -> Models offers the rest.
 std::string helper_words(bool online, bool there, unsigned long error)
 {
     const std::string name = online ? "modmee_online.exe" : "modmee_garment.exe";
     const char* tell = " Leave it on, look in its history for the name it gives the file, and tell us that name in GitHub issue #116.";
-    // 0.42.5 comes without modmee_online.exe: nobody took it away.
-    if (online && !there)
-        return name + " is not part of 0.42.5, so F5 > Models has no search, sign-in or downloads. Search and downloads come back inside the editor with the next version. Importing your own files works as before.";
+    // The online program is the sign-in window of F5 -> Models and nothing else (0.42.6): what works without it comes first.
+    const std::string rest = online ? "Only the sign-in window is missing: search works, and so do downloads with an API token. " : "";
+    if (!there && online)
+        return "There is no sign-in window in this installation (" + name + "). Search works without it, and so do downloads with an API token.";
     if (!there)
-        return name + " is missing from plugins\\modmee_core. Most often a virus scanner took it away." + tell + " If its history has nothing, install this version again.";
+        return name + " is missing from plugins\\modmee_core. Most often a virus scanner took it away." + tell +
+               " If its history has nothing, install this version again.";
     if (error == 225 || error == 226)
-        return "your virus scanner blocks " + name + " (error " + std::to_string(error) + ")." + tell;
+        return rest + (online ? "Your" : "your") + " virus scanner blocks " + name + " (error " + std::to_string(error) + ")." + tell;
     if (error == 5 || error == 1260 || error == 4551)
-        return "Windows does not let " + name + " start (error " + std::to_string(error) + "). Most often a virus scanner or Smart App Control does this." + tell;
-    return "it did not start (error " + std::to_string(error) + ")";
+        return rest + "Windows does not let " + name + " start (error " + std::to_string(error) + "). Most often a virus scanner or Smart App Control does this." + tell;
+    return rest + (online ? "It" : "it") + " did not start (error " + std::to_string(error) + ")";
 }
 
 void read_lines(Runner* r)
@@ -753,6 +758,22 @@ GameHost g_host;
 mgs::ui::Studio g_studio(g_host);
 bool g_open = false;
 mgs::ui::Opening g_opening;  // where its page was opened (gs_aim)
+// F5 -> Models: a job of models/inside.hpp, on a thread of its own beside the questions about folders and drives.
+bool models_beside(std::shared_ptr<mgs::models::inside::Task> task, mgs::models::inside::Ask ask)
+{
+    return g_folders.give([task = std::move(task), ask = std::move(ask)] { mgs::models::inside::run(*task, ask); });
+}
+// The folder of a download that is over goes the same way: a disk may take its time.
+void models_forget(std::filesystem::path folder)
+{
+    g_folders.give([folder = std::move(folder)] { mgs::models::inside::forget(folder); });
+}
+// Another look at the imported characters while the page is open (pages_beside=1). False: the page looks by itself.
+bool models_look(modmee::LastAnswer<mgs::models::slots::Scan>& list, std::filesystem::path plugins)
+{
+    return g_cfg.pages_beside && list.ask(0, [](auto job) { return g_folders.give(std::move(job)); },
+                                          [plugins = std::move(plugins)] { return mgs::models::slots::scan(plugins); });
+}
 #include "models/browser.inc"
 material_rgb::Colour g_wheel[8];
 uint32_t g_drawn = 0;
@@ -886,6 +907,14 @@ const ai::Added* listed(const std::filesystem::path& kit, uint32_t item)
 // 0.42.3, import_steps: the kit that is tried first is read, checked and copied beside the game (garment_ahead.inc)
 bool made_ready(const Pending& p) { return p.picture_kit.empty() ? ai::ahead::want(p.kit, p.item) : ai::ahead::want(p.picture_kit, p.picture_item); }
 
+// 0.42.6, notes_beside: is the note on the disk that a garment is being put on with its own picture (garment_picture.inc)?
+bool note_there(const Pending& p)
+{
+    const ai::Added* in = ai::added(p.picture_item);
+    std::string label = in ? in->label : ai::ahead::label(p.picture_kit);
+    return garment_picture::noted(label.empty() ? p.id : label);
+}
+
 void world_tick()
 {
     static double closed = -1;  // 0.41.2: when F5 closed (the first pass here that saw it closed)
@@ -954,6 +983,13 @@ void world_tick()
                     ai::put(*a, false);
             g_worn.erase(std::remove_if(g_worn.begin(), g_worn.end(), [&](const Worn& w) { return w.item == p.item || w.item == p.picture_item; }), g_worn.end());
             world_note(p, "Taken off.", false);
+            continue;
+        }
+        if (!p.picture_kit.empty() && !note_there(p)) {
+            Pending q = p;
+            q.hold = {};
+            g_pending.push_back(std::move(q));  // (some pictures; those after it wait too, in their order)
+            files_wait = true;
             continue;
         }
         // its own picture first; where the game does not take that, the plain piece in one colour, as in 0.42.0
@@ -1169,7 +1205,7 @@ bool gs_models_back(){
     }
     if(b.busy){mb::stopJob();return true;}
     // (an imported character opened from the Models home list is a sub-view too: Esc / B closes it)
-    if(!b.local&&!b.account&&b.selected<0&&b.slot<0&&!b.choose)return false;
+    if(!b.local&&!b.account&&!b.tokenPage&&b.selected<0&&b.slot<0&&!b.choose)return false;
     CcRow r;r.act=mb::Back;r.transaction=mb::rev;
     return mb::press(r,-1);
 }
@@ -1209,7 +1245,7 @@ void gs_models_page(CcView& v){
 }
 bool gs_model_search(int action){return action==gstudio::browser::Search;}
 bool gs_models_open(){return gstudio::browser::b.open;}
-void gs_shutdown() { garment_picture::seen_on(); gstudio::stop(true); gstudio::browser::shutdown(); }  // joins the F5 slot-picture worker before unload
+void gs_shutdown() { garment_picture::over(); gstudio::stop(true); gstudio::browser::shutdown(); }  // joins the F5 slot-picture worker before unload
 
 // wear_ui.inc: the Clothes page. Closed: one button above the wardrobe. Open: its pages instead of the wardrobe.
 bool gs_rows(CcView& v, int page)

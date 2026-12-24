@@ -9,6 +9,7 @@ The real scan(), drawing(), step_lease(), prepare(), editor(), tick() and press(
 like the game's: an actor, its drawing, three materials for the eyes. What the game does to it, and when, is written in each case.
 Also: a game that takes the colour off every time is left alone after eight tries, a look that is built all the time does not
 keep Modmee busy, a refusal that is final is not repeated, and eye_again=0 is 0.42.3.
+Waiting for a picture or for eyes that are not drawn yet is no new try: a colour taken off right after comes back at once.
 """
 from pathlib import Path
 import subprocess
@@ -20,6 +21,7 @@ src = root / "source/src"
 live = (src / "iris_live.inc").read_text()
 surface = (src / "iris_surface.inc").read_text()
 new = (src / "core/eye_again.hpp").exists()
+pieces = '#include "core/own_eyes.hpp"\n' if (src / "core/own_eyes.hpp").exists() else ""  # 0.42.6, its own test: own_eyes.py
 
 
 def cut(text, a, b):
@@ -49,7 +51,7 @@ fixture = r"""
 #include <string>
 #include <string_view>
 #include <vector>
-""" + ('#include "core/eye_again.hpp"\n' if new else "") + faults + r"""
+""" + ('#include "core/eye_again.hpp"\n' if new else "") + pieces + faults + r"""
 double g_now = 100;
 std::vector<std::string> lines;
 void logf(const char* f, ...) {
@@ -130,8 +132,9 @@ int mount(const std::string&, uint64_t k, std::string&) { in.insert(k); ++g_moun
 }
 enum class EyeMade { here, later, yes, no };
 std::map<uint64_t, int> asked_for;       // the picture of a colour takes a few pictures of the game to make, beside it
+int picture_takes = 4;                   // (so often it is looked for until it is there)
 bool eye_making() { return false; }
-EyeMade eye_beside(uint64_t, uint32_t, uint64_t key, bool, std::filesystem::path& file, std::string&) { file = "eye.ttpf"; return ++asked_for[key] < 4 ? EyeMade::later : EyeMade::yes; }
+EyeMade eye_beside(uint64_t, uint32_t, uint64_t key, bool, std::filesystem::path& file, std::string&) { file = "eye.ttpf"; return ++asked_for[key] < picture_takes ? EyeMade::later : EyeMade::yes; }
 bool own_pool(uint64_t, uint32_t, uint64_t, std::filesystem::path&, std::string&, bool) { return true; }
 std::string narrow(const std::filesystem::path& p) { return p.string(); }
 """ + asks + r"""
@@ -355,6 +358,42 @@ void apply(uint32_t who) {
     want(saved_rgb(who) == 0x202020 && g_left.text.find("Not saved") != std::string::npos, "F5 closed before it was on: not saved, and F5 says so next time");
 #endif
 }
+// A picture can take long: it waits behind other work on the preparing thread. Looking whether it is there is no new try. Up to
+// 0.42.4 each look used one of the twenty tries, so a colour the game took off right after came back only seconds later.
+void slow_picture(uint32_t who) {
+    game_starts(who);
+    g_load_now = true; seconds(1); g_load_now = false; ++g_load_over_gen;  // a game is loaded: the colour needs its picture again
+    picture_takes = 30; asked_for.clear();
+    build(me, clothes(who, false), own(who));
+    for (const double t = g_now; !shows(me, COLOUR[who]) && g_now - t < 60;) one();
+    want(shows(me, COLOUR[who]), "a colour whose picture takes long comes on");
+    seconds(0.3);
+    game_puts(me, OTHER); in(0.15, [who] { game_puts(me, own(who)); });
+    const double s = back(me, COLOUR[who], 60);
+    told((std::string(lead(who)) + ", taken off right after a slow picture").c_str(), s);
+    want(s >= 0 && s < 1.5, "and comes back at once when the game takes it off right after");
+#ifdef NEW
+    // F5 closes while the picture of a colour chosen there is still being made: that wait is over, the character's look is a try.
+    f5(true); seconds(4); picture_takes = 1000;
+    material_rgb::irisColour.rgb = 0x202020; press(A_APPLY); seconds(0.5);
+    const bool waited = visit_waits;
+    f5(false); const double closed = g_now; seconds(1);
+    want(waited && again_player.ask.spent > closed, "a picture F5 was waiting for does not hide the character's next try");
+#endif
+}
+// The same in F5 while the eyes of the preview are not drawn yet: that wait is one try, not one for every look at them.
+void slow_drawing(uint32_t who) {
+    game_starts(who);
+    f5(true); seconds(4);
+    material_rgb::irisColour.rgb = 0x202020; press(A_APPLY); one(); one();
+    build(doll, clothes(who, false), own(who), false);
+    seconds(4); whole(doll, true);
+    const double s = back(doll, 0x202020, 60);
+    told((std::string("Apply for ") + lead(who) + ", the copy's eyes drawn after four seconds").c_str(), s);
+    want(s >= 0 && s < 1.5, "the colour comes onto the preview right after its eyes are drawn");
+    want(saved_rgb(who) == 0x202020, "and is saved");
+    f5(false);
+}
 #ifdef NEW
 // The game takes the colour off every time: a few tries, then quiet, and again only with another look.
 void every_time() {
@@ -436,7 +475,7 @@ void off() {
 
 int main(int, char** v) {
     const std::string c = v[1]; const uint32_t who = uint32_t(atoi(v[2]));
-    const std::map<std::string, void (*)(uint32_t)> each{{"mask", mask}, {"refresh", refresh}, {"dressing", dressing}, {"slow", slow}, {"change", change}, {"tables", tables}, {"anew", anew}, {"preview", preview}, {"apply", apply}};
+    const std::map<std::string, void (*)(uint32_t)> each{{"mask", mask}, {"refresh", refresh}, {"dressing", dressing}, {"slow", slow}, {"change", change}, {"tables", tables}, {"anew", anew}, {"preview", preview}, {"apply", apply}, {"slow_picture", slow_picture}, {"slow_drawing", slow_drawing}};
     if (const auto i = each.find(c); i != each.end()) i->second(who);
 #ifdef NEW
     else if (c == "every_time") every_time();
@@ -456,7 +495,7 @@ def main():
     import os
     import sys
     from concurrent.futures import ThreadPoolExecutor
-    cases = [(c, w) for c in ("mask", "refresh", "dressing", "slow", "change", "tables", "anew", "preview", "apply") for w in (1, 2)]
+    cases = [(c, w) for c in ("mask", "refresh", "dressing", "slow", "change", "tables", "anew", "preview", "apply", "slow_picture", "slow_drawing") for w in (1, 2)]
     if new:
         cases += [(c, 1) for c in ("every_time", "restless", "final", "others", "off")]
     wanted = sys.argv[1:]

@@ -140,7 +140,8 @@ void live_tick()
         g_stage=Stage::Ready;
         g_next=g_now;
     }
-    if (editor && body_preset::saved.body) { body_preset::select({}); cc_touch(); }
+    if (editor) body_preset::drop();
+    if (group_own(read.model) && !jason) look_save();  // (#51: the one above keeps nobody while somebody chosen stands for the model)
     person_save(read);
     g_cc_note="Selected person read.";
 }

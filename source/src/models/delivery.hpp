@@ -120,7 +120,7 @@ inline Offer offer(const V& v, const string& id, bool gltf)
     if (v["textureMaxResolution"].index() > 0 && v["textureMaxResolution"].index() <= 65536)
         o.texture = v["textureMaxResolution"].index();
     if (url.starts_with("https://")) {
-        if (cdn(url, false, false)) {
+        if (cdn(url, sketchfab, false)) {
             o.kind = Plan::Direct;
             o.url = url;
         }
@@ -245,13 +245,34 @@ inline Address address(const V& answer)
     if (!answer.is_obj())
         fail("Sketchfab did not return a file address. Retry.");
     a.url = answer["url"].str();
-    if (!cdn(a.url, false, false))
+    if (!cdn(a.url, sketchfab, false))
         fail("Sketchfab returned an unknown file host. Nothing was downloaded.");
     if (answer["size"].index() >= 0)
         a.size = answer["size"].index();
     if (a.size > (long long)MaxModel)
         fail("This model's download is " + detail::megabytes(a.size) + ", over the 96 MiB limit. Use a permitted local file.");
     return a;
+}
+
+// Asks the site where one model's file lies. `ask` takes a path and brings the answer: the sign-in window does.
+template<class Ask>
+Delivery locate(Ask ask, const string& id, const Job& job)
+{
+    if (!ident(id, false))
+        fail("Invalid model selection.");
+    job.step(20, "Requesting a GLB");
+    const Plan offer = plan(json::parse(ask("/v3/models/" + id + "/download")), id);
+    if (offer.kind == Plan::None)
+        fail(offer.reason);
+    Delivery file{offer.url, offer.gltf, offer.size};
+    if (offer.kind == Plan::Archive) {
+        job.step(28, "Requesting the file address");
+        const Address found = address(json::parse(ask(offer.url)));
+        file.url = found.url;
+        if (found.size >= 0)
+            file.size = found.size;
+    }
+    return file;
 }
 
 }  // namespace mgs::models::delivery

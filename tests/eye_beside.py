@@ -20,6 +20,7 @@ surface = (src / "iris_surface.inc").read_text()
 steady = (src / "steady.inc").read_text() if (src / "steady.inc").exists() else ""
 new = "EyeMade eye_beside(" in live
 again = '#include "core/eye_again.hpp"\n' if (src / "core/eye_again.hpp").exists() else ""  # 0.42.4, its own test: eye_again.py
+again += '#include "core/own_eyes.hpp"\n' if (src / "core/own_eyes.hpp").exists() else ""  # 0.42.6, its own test: own_eyes.py
 
 
 def cut(text, a, b):
@@ -163,7 +164,7 @@ struct Material { uintptr_t entry = 0; uint32_t id = 0; };
 struct Shown { enum { open, ours, both, other } is = open; uint32_t frame = 0; bool waited = false; };  // (eye_drawn.py has the real one)
 struct Colour { const char* who; int rgb; uint64_t map; uintptr_t stock, entry; };
 void give_back(uintptr_t) {}
-struct Eye { uintptr_t ped = 0, dh = 1; uint32_t item = 0, tag = 1; Material m[3]{}; };
+struct Eye { uintptr_t ped = 0, dh = 1; uint32_t item = 0, tag = 1, worn = 0; Material m[3]{}; };
 std::map<uintptr_t, uintptr_t> on;      // actor -> the texture on its eyes
 constexpr uintptr_t STOCK = 0x500;
 bool eye_ready = true;                  // the drawing of the eye is complete

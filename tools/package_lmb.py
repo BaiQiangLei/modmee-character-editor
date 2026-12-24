@@ -17,7 +17,7 @@ RUNTIME = (
 )
 ROOT = Path(__file__).resolve().parents[1]
 # modmee_online.exe is built from the same source and is in neither package: Microsoft Defender deletes many downloads that have it
-# in them (#132). The search and the downloads of F5 > Models move into modmee_core.dll with the version after 0.42.5.
+# in them (#132). The search and the downloads of F5 > Models are in modmee_core.dll since 0.42.6.
 # character.bin is in neither package either: only the tools for importing a whole character use it, and Defender deleted it on 1 of 24
 # fresh machines. It comes with those tools, as a download of its own (package_characters.py).
 BINARIES = {

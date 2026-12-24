@@ -1,6 +1,7 @@
 """Replay the shipped F5 picker, body request, story guard, character I/O
 and undo stack. Synthetic actors, native requests, UI and filesystem only."""
 from pathlib import Path
+from _group import stand_in
 import subprocess
 import tempfile
 
@@ -29,8 +30,8 @@ def fn(text, start):
 fixture = (root/'tests/story_visibility.cpp').read_text().split('int main()')[0]
 fixture = fixture.replace('bool wd_piece_of_item(uint32_t) { return false; }','const Item* wd_piece_of_item(uint32_t) { return nullptr; }')
 fixture = fixture.replace('struct WdExact {};','struct WdExact {uint32_t who=0,gen=0,load=0;double at=0;uintptr_t actor=0;List items,before;};')
-fixture = fixture.replace('body_meshes=true;', 'save_worker=false,saves_beside=false,street_looks=true,clear_words=true,body_keeps_face=true,body_meshes=true,look_stays=true,skin_owner=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,copy_height=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false,refused_outfit=true;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
-fixture = fixture.replace('List items; uint64_t model=0;', 'List items,settled,own,own_cloth; uint64_t model=0,cloth_model=0; bool loaded=true,kill=false;struct {uintptr_t actor; unsigned load; List source;} played;')
+fixture = fixture.replace('body_meshes=true;', 'save_worker=false,saves_beside=false,street_looks=true,clear_words=true,body_keeps_face=true,shape_goes_too=true,undo_keeps_look=true,undo_waits=true,body_meshes=true,look_stays=true,skin_owner=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,copy_height=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false,refused_outfit=true;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
+fixture = fixture.replace('List items; uint64_t model=0;', 'List items,settled,own,own_cloth; uint64_t model=0,cloth_model=0; bool loaded=true,kill=false,read_only=false;struct {uintptr_t actor; unsigned load; List source;} played;')
 fixture = fixture.replace('uint32_t real_who=0;', '''uint32_t real_who=0,who=0;
     void changed(){assert(false);} bool tick=true,cross=false,look_in=true; double since=1;''')
 fixture = fixture.replace('Off, Apply, On','Off, Apply, On, Hold')
@@ -114,7 +115,12 @@ void cc_cmp(bool){}  // Compare: tests/profile_safe.py
 bool cc_ui3_on(){return false;}
 const std::filesystem::path g_dir=".";
 float src_stature(uintptr_t){return 0;}
-""" + part(plugin,'constexpr float SRC_MIN_STATURE', '// People the adult check refused') + fn(plugin,'bool person_load(') + r"""
+""" + part(plugin,'constexpr float SRC_MIN_STATURE', '// People the adult check refused') + stand_in("group_slot", "group_saved_other") + r"""
+GroupReads undone;bool another_person=false;  // group_undo: tests/group_pick.py runs the real one
+bool group_undo(GroupReads m,bool){undone=m;g_group_read=m;return another_person;}
+bool group_undo_other(const GroupReads&){return false;}  // (he can take a look at any time here: tests/undo_waits.py runs the real gate)
+void ol_stop_replay(){} bool ol_pick_blocked(){return false;} std::string hv_status(){return {};}
+""" + fn(plugin,'bool person_load(') + r"""
 bool not_offered(uint64_t){return false;}
 #include "face_copy.inc"  // WearSet::face (Copy face); no face is copied in this test
 bool fc_pending(){return false;} void fc_cancel(const char*,bool=false){} void fc_next_gen(){}
@@ -204,12 +210,13 @@ void cc_slot_wardrobe(int);
 void street_write(FILE*){}  // somebody who is not on the list: tests/street_look.py
 bool street_load(const std::vector<std::string>&,const std::string&){return g_cfg.street_looks;}
 std::filesystem::path cc_slot_file(int){return "slot.txt";}
+void cc_slot_cuts(){}  // tests/saved_cut.py
 """ + fn(plugin,'std::string trim(std::string s)') + fn(editor,'std::string cc_lower(') + \
     part(editor,'enum CcAct {','struct CcState {') + fn(editor,'void cc_row(CcView& v, int kind,') + \
     part(editor,'struct CcName {','bool g_cc_ctl_v2') + fn(editor,'int cc_look_now()\n{') + \
     fn(editor,'std::string cc_look_name()\n{') + fn(editor,'int cc_head_now()') + fn(editor,'std::string cc_head_name()\n{') + \
     part(editor,'namespace body_preset {','void cc_load()') + \
-    'constexpr unsigned WD_BASE_HISTORY=0x44e21c90u;\n'+part(catalog,'bool wd_restore_cut(', 'bool wd_salon_cut(' if 'bool wd_salon_cut(' in catalog else 'Item wd_salon_cut(').replace('WD_BASE','WD_BASE_HISTORY')+part(editor,'struct CutHistory {','CcSnap g_cc_cmp_keep') + fn(editor,'void cc_slot_load(int n)') + r"""
+    'constexpr unsigned WD_BASE_HISTORY=0x44e21c90u;\n'+part(catalog,'bool wd_restore_cut(', 'bool wd_salon_cut(' if 'bool wd_salon_cut(' in catalog else 'Item wd_salon_cut(').replace('WD_BASE','WD_BASE_HISTORY')+part(editor,'struct CutHistory {','CcSnap g_cc_cmp_keep') + (part(editor,'PicksThen picks_then(const std::map<int, std::vector<Item>>& kinds)\n{','// A copy that goes: everything the mod keeps') if 'struct PicksThen {' in editor else '') + fn(editor,'void cc_slot_load(int n)') + r"""
 List wd_merge(const List& w,const WearSet&,bool,bool=false){assert(false);return w;}
 namespace hairwear {
 constexpr uint32_t choppy=0x5063c02a;
@@ -571,6 +578,7 @@ void tryon_then_body(){
     }
     puts("PASS a look tried on again still goes on at the F5 close after a body preset is applied or previewed, both leads; look_stays=0 as 0.42.3");
 }
+int looks_again=0;  // Undo steps that put another person of the same group on again
 int main(){
     std::filesystem::create_directory("modmee_people");
     for(int i=0;i<8;i++){
@@ -814,6 +822,26 @@ int main(){
         assert(g_walk_pick==beforeWalk && g_full_model==fullBefore);
         cc_snap_put(priorSnapshot,true);
         assert(g_finish==finishBefore);
+        {   // An Undo step knows who stood for a group of people (#51): somebody else of the same model is put on again.
+            const auto kept=g_group_read;
+            g_group_read={{ids[0],{11,{1}}}};
+            auto step=cc_snap_take();
+            step.look_ok=true;  // (as cc_press_do does for a press on the people page)
+            assert(step.group_ok && step.group==g_group_read);
+            g_group_was=g_group_read;g_group_read={{ids[0],{22,{2}}}};
+            g_group_press=true;  // a press that changes it just now: its step keeps the one from before
+            assert(cc_snap_take().group==g_group_was);
+            g_group_press=false;
+            const int look=cc_look_now(),old=picked;
+            picked=-9;cc_snap_put(step,true);
+            assert(undone==step.group && picked==-9);
+            another_person=true;cc_snap_put(step,true);
+            assert(picked==(look>=0?look:-9));
+            looks_again+=look>=0;
+            undone.clear();cc_snap_put(step,false);  // (what a preview puts back is no Undo)
+            assert(undone.empty());
+            another_person=false;g_group_read=kept;picked=old;
+        }
         g_finish={};
         assert(g_cc_skin==22 && body_preset::saved==beforeChoice);
         const auto undoBefore=g_cc_undo.size();
@@ -965,6 +993,8 @@ int main(){
     printf("PASS %d shortened copy closes with exact unrelated layers including two tattoo variants\n",5*routes);
     printf("PASS %d shortened readbacks restored on copies and played actors\n",2*routes);
     printf("PASS %d routes, %d failed/late requests, %d simulated applications\n",routes,9*routes,writes);
+    assert(looks_again>0);
+    printf("PASS %d Undo steps put another person of the same group on again\n",looks_again);
 }
 """
 with tempfile.TemporaryDirectory() as d:

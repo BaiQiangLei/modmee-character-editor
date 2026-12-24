@@ -181,12 +181,39 @@ int main(){
     assert(fs::is_directory(folder()/"0")&&note=="The converter is writing slot 0. Try again when it finishes.");
     fs::remove(folder()/".install-0");
     puts("PASS Character page Remove: twice within 4 s, unloadable entries, loaded slots wait for the next start, in-use, switch and lock refusals");
+    // The page looks at the folders beside the game (pages_beside=1). Windows moves no folder while a file in it is open, and that
+    // look opens some: Remove lets it end first. A disk that does not answer holds the game for half a second at the most.
+    g_cfg.pages_beside=true;
+    for(const int takes:{60,2500}){
+        const auto root=folder()/"0";
+        if(takes>60){fs::create_directories(root);std::ofstream(root/"custom.txt")<<"Trevor";}
+        const auto page=[&](int a){ms+=501;for(int n=0;n<200;++n,std::this_thread::sleep_for(std::chrono::milliseconds(2)))if(has(a,0))return true;return false;};
+        assert(page(985));picker=true;assert(page(986)&&(press(986,0),true)&&page(988));press(988,0);
+        while(placesLook.on_its_way()){CcView v;rows(v);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        slow=takes;ms+=501;{CcView v;rows(v);}assert(placesLook.on_its_way()&&fs::is_directory(root));  // the next one, a slow one
+        while(!began)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        began=0;
+        const auto from=std::chrono::steady_clock::now();
+        press(988,0);
+        const auto took=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-from).count();
+        slow=0;
+        assert(!fs::exists(root)&&note=="Trevor removed. Slot 0 is free.");
+        if(takes==60)assert(stayed==1&&"the folder went while a look had its files open");
+        else assert(took>400&&stayed==-1);
+        while(stayed==-1)std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));stayed=-1;  // (what that look saw is older than the removal)
+        for(int n=0;n<40;++n,ms+=20,std::this_thread::sleep_for(std::chrono::milliseconds(1)))assert(!has(986,0)&&!has(981,0)&&!has(988,0));
+    }
+    puts("PASS Remove waits for a look at the folders that is on its way, half a second at the most");
 }
 '''
 head=cpp[:cpp.index('int main(){')]
+look='{return askPlaces(mod);}'  # the look of the page, on a thread: it can take its time, and says whether the folder was there until then
+assert head.count(look)==1
+head=head.replace(look,'{const int n=slow;if(n){++began;std::this_thread::sleep_for(std::chrono::milliseconds(n));stayed=fs::is_directory(folder()/"0");}return askPlaces(mod);}')
 with tempfile.TemporaryDirectory() as d:
     out=Path(d)/'remove'
-    source='#include "models/slots.hpp"\nbool slotInUse(int);\n'+head+'bool slotInUse(int i){extern bool g_inuse[8];return i>=0&&i<8&&g_inuse[i];}\n'+remove_main
+    source='#include "models/slots.hpp"\n#include <atomic>\n#include <thread>\nstd::atomic<int> slow{0},stayed{-1},began{0};\nbool slotInUse(int);\n'+head+'bool slotInUse(int i){extern bool g_inuse[8];return i>=0&&i<8&&g_inuse[i];}\n'+remove_main
     subprocess.run(['clang++','-std=c++20','-pthread','-DMODMEE_LOCAL_GARMENTS','-I',src,'-fsanitize=address,undefined',
                     '-x','c++','-','-o',out],input=source.encode(),cwd=d,check=True)
     subprocess.run([out],cwd=d,check=True)

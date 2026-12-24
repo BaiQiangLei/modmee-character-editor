@@ -31,7 +31,7 @@ constexpr uint32_t PERSCHAR_LUCIA=1, PERSCHAR_JASON=0x072b3ff4u;
 #include "builtin_lists.inc"
 uint32_t g_cc_who=0;
 struct { bool on; } g_pe;
-struct { bool ui3=false; } g_cfg;  // overhaul 12-19: the grouped rail (both layouts are replayed)
+struct { bool ui3=false, lucia_apart=true; } g_cfg;  // overhaul 12-19: the grouped rail (both layouts are replayed)
 bool g_npc_browse=false;
 int FS_N=1, WD_NPAGES=5;
 void logf(const char*,...){}

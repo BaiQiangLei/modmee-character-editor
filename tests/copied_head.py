@@ -72,6 +72,7 @@ uint32_t gt_who_of(uintptr_t){return g_who_played;}
 bool fresh=true,resting=false,layers=true,style=false,saving=false,naked=false;
 bool who_fresh(){return fresh;}
 bool shower_active(uint32_t){return resting;}
+void owed_pick_tick(uint32_t){}  // tests/lead_change.py
 bool game_layers(uint32_t){return layers;}
 bool game_style_due(uint32_t){return style;}
 struct { bool holds(uintptr_t,uint32_t,uint32_t) const {return false;} } g_wd_yield;

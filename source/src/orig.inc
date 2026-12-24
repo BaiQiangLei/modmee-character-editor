@@ -60,29 +60,71 @@ OrigKeep& orig_read(uint32_t who)
     }
     return k;
 }
-bool orig_write(uint32_t who)
+std::string orig_text(uint32_t who)
 {
     const OrigKeep& k = *orig_slot(who);
-    const auto p = orig_file(who), t = std::filesystem::path(p).concat(L".tmp");
-    FILE* f = _wfopen(t.c_str(), L"wb");
-    if (!f)
-        return false;
-    fprintf(f, "# Modmee: %s as the game had them, for \"Back to the original\" (delete this file to have it taken again)\n", orig_name(who));
+    std::string s = std::string("# Modmee: ") + orig_name(who) + " as the game had them, for \"Back to the original\" (delete this file to have it taken again)\n";
     const auto put = [&](const char* tag, const std::vector<Item>& v) {
         if (v.empty())
             return;
-        fprintf(f, "%s", tag);
+        s += tag;
+        char b[24];
         for (const auto& i : v)
-            fprintf(f, " %08x:%08x", i.h, i.v);
-        fprintf(f, "\n");
+            snprintf(b, sizeof b, " %08x:%08x", i.h, i.v), s += b;
+        s += "\n";
     };
     put("before", k.before);
     put("default", k.deflt);
-    const bool ok = fclose(f) == 0;
+    return s;
+}
+bool orig_put(const std::filesystem::path& p, const std::string& text)  // a stage first: half a file never takes its place
+{
+    const auto t = std::filesystem::path(p).concat(L".tmp");
+    FILE* f = _wfopen(t.c_str(), L"wb");
+    if (!f)
+        return false;
+    const bool all = fwrite(text.data(), 1, text.size(), f) == text.size();
+    if (fclose(f) != 0 || !all)
+        return false;
     std::error_code ec;
-    if (ok)
-        std::filesystem::rename(t, p, ec);
-    return ok && !ec;
+    std::filesystem::rename(t, p, ec);
+    return !ec;
+}
+// notes_beside (0.42.6): this file was written inside a picture: 37.6 ms at the start of a run of 23 December and 8.2 ms
+// after a load, once for each of the two on every PC. The text is taken here and the file lane writes it. Nobody reads the
+// file again while the game runs (orig_read reads it once, before the first write).
+struct OrigSaving {
+    uint32_t who = 0;
+    std::filesystem::path file;
+    std::string text;
+    bool kept = false;
+    std::atomic<bool> done{false};  // set last
+};
+std::vector<std::shared_ptr<OrigSaving>> g_orig_saving;
+bool orig_write(uint32_t who)
+{
+    auto s = std::make_shared<OrigSaving>();
+    s->who = who, s->file = orig_file(who), s->text = orig_text(who);
+    if (g_cfg.notes_beside && g_disk.give([s] {
+            struct Done {
+                OrigSaving& s;
+                ~Done() { s.done.store(true, std::memory_order_release); }
+            } over{*s};
+            s->kept = orig_put(s->file, s->text);
+        })) {
+        g_orig_saving.push_back(std::move(s));
+        return true;  // (one the disk refuses is said by orig_saved)
+    }
+    return orig_put(s->file, s->text);
+}
+void orig_saved()  // every tick
+{
+    while (!g_orig_saving.empty() && g_orig_saving.front()->done.load(std::memory_order_acquire)) {
+        const auto s = g_orig_saving.front();
+        g_orig_saving.erase(g_orig_saving.begin());
+        if (!s->kept)
+            logf("back to the original: %s's file could not be written (kept for this session only)", orig_name(s->who));
+    }
 }
 
 // Why nothing can be taken as "before" from this body now (nullptr: it can). Every reason is about the mod: a body the
@@ -1064,6 +1106,7 @@ void orig_tick()
     orig_store_tick();
     orig_other_tick();  // hollow_fix=2 GUESS H-REC2 (private build): runs only when the world copy flagged her record
     orig_check_tick();
+    orig_saved();
     orig_watch();
     orig_match_tick();
     for (OrigDue& d : g_orig_dues)
