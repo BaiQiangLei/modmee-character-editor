@@ -97,6 +97,7 @@
 #include "core/model_list.hpp"
 #include "core/fault.hpp"
 #include "core/steady.hpp"
+#include "core/eye_again.hpp"
 #include <vector>
 #include <functional>
 #include <thread>
@@ -120,7 +121,7 @@
 #include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.42.3"
+#define CORE_VERSION "0.42.4"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -2147,6 +2148,14 @@ struct Config {
     bool fault_guard = true, panel_guard = true, f5_key_sure = true, f5_close_sure = true, f5_lock_free = true, hook_chain = true;
     bool still_layers = true, take_off_back = true;
     bool look_head = true, look_after_load = true, hurt_back = true;  // #137
+    // 0.42.4 (creator.inc pick_stays), not played: a look, a saved outfit or a saved character chosen again while the game shows
+    // other clothes still goes on when F5 closes, also after a later change of the visit. 0 = as 0.42.3: any later change ended
+    // the choice, even a card the cursor only rested on, and the game's clothes stayed on
+    bool look_stays = true;
+    // 0.42.4 (#138, iris_surface.inc, core/eye_again.hpp): an eye colour the game took off, or one that could not go on at that
+    // moment, is asked for again until it is on. GUESS: that the second try then works is in players' logs, how the eyes look
+    // meanwhile is not tried. 0 = as 0.42.3 (one try per change; it stays off until F5 is opened and closed)
+    bool eye_again = true;
     // GUESS (#104, iris_live.inc lookup_ok): other code in front of the game's locked texture lookup no longer refuses the
     // eye colours; that code is not called, the game's own find is asked under its lock. 0 = as 0.41.2 (no eye colours)
     bool iris_own_lookup = true;
@@ -2518,6 +2527,10 @@ const char* DEFAULT_INI =
     "look_after_load=1\n"
     "# With body_swap=1: the character can be hurt again after F5 was opened on the other body: 1 on, 0 as before 0.42.3\n"
     "hurt_back=1\n"
+    "# A look or saved outfit you choose again goes on when F5 closes, also after you looked at other pieces: 1 on, 0 as before 0.42.4\n"
+    "look_stays=1\n"
+    "# An eye colour that comes off when the clothes or the character change goes on again by itself: 1 on, 0 as before 0.42.4\n"
+    "eye_again=1\n"
     "# Eye colours also work when other code stands in front of the game's texture lookup: 1 on, 0 as before 0.42.0\n"
     "iris_own_lookup=1\n"
     "# Eye colours also work when another mod, such as ExtendedShops, has hooked the game's texture search: 1 on, 0 as before 0.42.1\n"
@@ -2791,6 +2804,8 @@ void load_cfg(bool force)
         }
         else if (k == "skip") each_token(v, [&](const std::string& t) { c.skip.insert(static_cast<uint32_t>(parse_hex(t))); });
         if (k == "favorite_rows") c.favorite_rows = on;  // not in the chain: that is near the depth the Windows compiler takes
+        if (k == "look_stays") c.look_stays = on;
+        if (k == "eye_again") c.eye_again = on;
         for (const SmoothKey& s : SMOOTH_KEYS)
             if (k == s.key)
                 c.*s.at = on;
@@ -2861,6 +2876,8 @@ void load_cfg(bool force)
     logf("config: copied_head=%d (GUESS, 0.42.0: a copied head that comes into memory after a load or a switch goes on then; 0 = as 0.41.2)", int(g_cfg.copied_head));
     for (const SteadyKey& k : STEADY_KEYS)
         logf("config: %s=%d (GUESS, 0.42.3: %s; 0 = as 0.42.2)", k.key, int(g_cfg.*k.at), k.what);
+    logf("config: look_stays=%d (0.42.4, not played: a look or outfit chosen again goes on when F5 closes, also after a later change; 0 = as 0.42.3)", int(g_cfg.look_stays));
+    logf("config: eye_again=%d (GUESS, 0.42.4: an eye colour the game took off is asked for again until it is on; 0 = as 0.42.3)", int(g_cfg.eye_again));
     logf("config: iris_own_lookup=%d (GUESS, 0.42.0: eye colours do without the game's locked texture lookup when other code stands there; 0 = as 0.41.2)", int(g_cfg.iris_own_lookup));
     logf("config: lookup_front=%d (GUESS, 0.42.1: eye colours, imported characters and garment pictures go past another mod's jump in front of the game's texture find; 0 = as 0.42.0)", int(g_cfg.lookup_front));
     logf("config: iris_find_folder=%d (0.42.0: eye colours find the game's folder in more places; 0 = as 0.41.2)", int(g_cfg.iris_find_folder));
@@ -6255,6 +6272,22 @@ bool clothing_rgb::eligibleWorld()
         return false;
     const auto player = real_player_ptr();
     return player && player != g_doll_leaving && who_fresh();
+}
+std::string iris_live::surface::editor_state()
+{
+    char b[240];
+    snprintf(b, sizeof b, "load step %d, curtain %d, wardrobe %d and %d on the copy, asking %d, try-on %d, clothes pending %d, copy %d of %08x made %d unseen %d, shown %08x, played %08x",
+             su_load_step(), int(g_sul.on), int(g_wd_gen), int(g_wd_copy_gen), int(wd_copy_asking()), int(su_tryon_on()), int(coll_valid(g_pending)),
+             int(g_doll.want), g_doll.who, int(g_doll.st), int(g_doll.veiled), g_cc_who, g_who_played);
+    return b;
+}
+std::string iris_live::surface::world_state()
+{
+    char b[200];
+    snprintf(b, sizeof b, "load %d, body %d/%d/%d, copy %d, release %d, becoming %d, activity %d, clothes pending %d, played %08x fresh %d",
+             int(g_load_now || g_load_screen), int(g_bs_on), int(g_bs_sv != 0 || g_bs_sq != 0), int(g_bs.st), int(g_doll.st), int(g_cc_release.pending),
+             int(ch_hold()), int(activity_holds_target(g_who_played)), int(coll_valid(g_pending)), g_who_played, int(who_fresh()));
+    return b;
 }
 
 #ifdef MODMEE_CHARACTER

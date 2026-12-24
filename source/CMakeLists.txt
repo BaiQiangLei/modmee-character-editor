@@ -4,6 +4,32 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(VISE_SDK "" CACHE PATH "VISE SDK include dir")
 
+# Every program and library says who it is: product, version, licence and project address (res/version.rc.in).
+# The version is written in one place only, CORE_VERSION in src/plugin.cpp.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/plugin.cpp)
+file(STRINGS src/plugin.cpp core_version REGEX "^#define CORE_VERSION ")
+if(NOT core_version MATCHES "\"(([0-9]+)\\.([0-9]+)\\.([0-9]+)[^\"]*)\"")
+  message(FATAL_ERROR "No CORE_VERSION in src/plugin.cpp")
+endif()
+set(MODMEE_VERSION "${CMAKE_MATCH_1}")
+set(MODMEE_VERSION_NUMBERS "${CMAKE_MATCH_2},${CMAKE_MATCH_3},${CMAKE_MATCH_4},0")
+set(MODMEE_VERSION_DOTS "${CMAKE_MATCH_2}.${CMAKE_MATCH_3}.${CMAKE_MATCH_4}.0")
+function(modmee_identity TARGET FILE DESCRIPTION)
+  set(made "${CMAKE_CURRENT_BINARY_DIR}/identity/${TARGET}")
+  get_target_property(type ${TARGET} TYPE)
+  if(type STREQUAL "EXECUTABLE")
+    set(FILETYPE VFT_APP)
+    set(ICON "1 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/res/modmee.ico\"")
+    configure_file(res/program.manifest.in "${made}.manifest" @ONLY)
+    target_sources(${TARGET} PRIVATE "${made}.manifest")
+  else()
+    set(FILETYPE VFT_DLL)
+    set(ICON "")
+  endif()
+  configure_file(res/version.rc.in "${made}.rc" @ONLY)
+  target_sources(${TARGET} PRIVATE "${made}.rc")
+endfunction()
+
 # The VISE plugin: a small loader that runs the core from a copy and reloads it when it changes.
 add_library(modmee MODULE src/loader.cpp)
 set_target_properties(modmee PROPERTIES PREFIX "" SUFFIX ".asi")
@@ -31,17 +57,29 @@ foreach(t modmee modmee_core character)
   target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
   set_property(TARGET ${t} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endforeach()
+modmee_identity(modmee modmee.asi "Modmee: loads the character editor (F5) into the game")
+modmee_identity(modmee_core modmee_core.dll "Modmee: the character editor (F5)")
+modmee_identity(character character.bin "Modmee: module of one imported character")
 
-# Garment Studio's hidden converter (F5 -> Clothes -> Custom clothing). Game independent, no game SDK.
+# Garment Studio's converter (F5 -> Clothes -> Custom clothing). Game independent, no game SDK, and no network code:
+# it reads the picked file and writes the garment. Installed beside the core as plugins/modmee_core/modmee_garment.exe;
+# F5 starts it without a window. tests/program_parts.py keeps the network out of it.
+add_executable(modmee_garment src/garment_studio/helper_main.cpp)
+# F5 -> Models: search, sign-in and downloads at Sketchfab and VRoid Hub, plugins/modmee_core/modmee_online.exe.
 # Its Sketchfab sign-in window uses Microsoft Edge WebView2 (third_party/webview2, BSD-3-Clause loader, linked statically).
 set(WEBVIEW2_SDK "${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2" CACHE PATH "Microsoft.Web.WebView2 native SDK (include, x64)")
-# Installed beside the core as plugins/modmee_core/modmee_garment.exe; F5 starts it without a window.
-add_executable(modmee_garment src/garment_studio/helper_main.cpp src/models/windows.cpp src/models/websession.cpp)
-target_include_directories(modmee_garment PRIVATE src ${WEBVIEW2_SDK}/include)
-target_link_libraries(modmee_garment PRIVATE ${WEBVIEW2_SDK}/x64/WebView2LoaderStatic.lib)
-target_compile_options(modmee_garment PRIVATE /W3 /EHsc /utf-8 /bigobj)
-target_compile_definitions(modmee_garment PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
-set_property(TARGET modmee_garment PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+add_executable(modmee_online src/models/online_main.cpp src/models/windows.cpp src/models/websession.cpp)
+target_include_directories(modmee_online PRIVATE ${WEBVIEW2_SDK}/include)
+target_link_libraries(modmee_online PRIVATE ${WEBVIEW2_SDK}/x64/WebView2LoaderStatic.lib)
+set_source_files_properties(src/models/online_main.cpp PROPERTIES COMPILE_DEFINITIONS "MODMEE_VERSION=\"${MODMEE_VERSION}\"")
+foreach(t modmee_garment modmee_online)
+  target_include_directories(${t} PRIVATE src)
+  target_compile_options(${t} PRIVATE /W3 /EHsc /utf-8 /bigobj)
+  target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+  set_property(TARGET ${t} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+endforeach()
+modmee_identity(modmee_garment modmee_garment.exe "Modmee: clothes and character converter")
+modmee_identity(modmee_online modmee_online.exe "Modmee: Sketchfab and VRoid Hub search, sign-in and download")
 
 option(MODMEE_PANEL_TEST "Build the standalone offscreen panel smoke test" OFF)
 if(MODMEE_PANEL_TEST)

@@ -1,4 +1,6 @@
 """Offline x64 release contract. Inspect bytes only, never load the modules."""
+from pathlib import Path
+import re
 from struct import unpack_from
 
 HOST = {"vise_plugin_init", "vise_plugin_shutdown"}
@@ -22,17 +24,50 @@ IMPORTS = {
     "character.bin": COMMON | {"bcrypt.dll", "api-ms-win-core-sysinfo-l1-1-0.dll",
                                 "api-ms-win-core-rtlsupport-l1-1-0.dll"},
 }
-# Garment Studio's hidden converter: the models command uses Windows HTTPS, loopback OAuth, system browser and WIC.
-# user32.dll: the Sketchfab sign-in window (WebView2) that the helper opens on request.
-PROGRAMS = {"modmee_garment.exe"}
-EXPORTS["modmee_garment.exe"] = set()
-IMPORTS["modmee_garment.exe"] = {"kernel32.dll", "bcrypt.dll", "advapi32.dll",
-    "winhttp.dll", "ws2_32.dll", "shell32.dll", "ole32.dll", "windowscodecs.dll", "user32.dll",
-    "api-ms-win-core-sysinfo-l1-1-0.dll", "api-ms-win-core-rtlsupport-l1-1-0.dll"} | {
-    n for n in COMMON if n.startswith("api-ms-win-core-")}
+PROGRAMS = {"modmee_garment.exe", "modmee_online.exe"}
+for program in PROGRAMS:
+    EXPORTS[program] = set()
+# Garment Studio's converter reads files and writes files: no network, no sign-in, no window. Nothing but Kernel32.
+IMPORTS["modmee_garment.exe"] = {"kernel32.dll"}
+# F5 -> Models: HTTPS (WinHTTP), pictures (WIC through COM), the profile folder (Shell32) and the Sketchfab sign-in
+# window (User32; Advapi32 is Microsoft's WebView2 loader). No sockets, no Credential Manager, no browser start.
+IMPORTS["modmee_online.exe"] = {"kernel32.dll", "winhttp.dll", "ole32.dll", "shell32.dll", "user32.dll", "advapi32.dll"}
+NOT_IN_PROGRAMS = {"CredReadW", "CredWriteW", "CredDeleteW", "ShellExecuteW", "ShellExecuteExW"}
+PRODUCT = "Modmee Character Editor"
 
 
-def verify(name, data):
+def source_version():
+    """CORE_VERSION: the one place where the version number is written."""
+    text = (Path(__file__).resolve().parents[1] / "source/src/plugin.cpp").read_text(encoding="utf-8")
+    return re.search(r'^#define CORE_VERSION "([^"]+)"', text, re.M)[1]
+
+
+def version_strings(data):
+    """The texts of a VS_VERSIONINFO resource: {"ProductName": ..., "FileVersion": ...}."""
+    found = {}
+
+    def node(at, end):
+        length, value, text = unpack_from("<3H", data, at)
+        if length < 8 or at+length > end:
+            raise ValueError("damaged version information")
+        stop, at = at+length, at+6
+        key = at
+        while data[at:at+2] != b"\0\0":
+            at += 2
+        key, at = data[key:at].decode("utf-16-le"), (at+2+3) & ~3
+        if text and value:
+            found[key] = data[at:at+value*2].decode("utf-16-le").rstrip("\0")
+            return stop
+        at = (at+value+3) & ~3
+        while at+6 <= stop:
+            at = (node(at, stop)+3) & ~3
+        return stop
+
+    node(0, len(data))
+    return found
+
+
+def verify(name, data, version=None):
     def require(ok, what):
         if not ok:
             raise ValueError(f"{name}: {what}")
@@ -99,6 +134,22 @@ def verify(name, data):
             require(not exp <= target < exp+length, "forwarded export")
             locate(target, 1, code=True)
         require(symbols == sorted(EXPORTS[name]), f"unexpected exports {symbols}")
+    root = get(opt+128)
+    require(root, "no version information")
+
+    def resource(at, want=None):
+        """the first data entry under one level of the resource tree (want: the resource type)"""
+        base = locate(root, 16)
+        for i in range(get(base+at+12, "H"), get(base+at+12, "H")+get(base+at+14, "H")):
+            entry, target = get(base+at+16+i*8), get(base+at+20+i*8)
+            if want in (None, entry):
+                return resource(target & 0x7fffffff) if target >> 31 else (get(base+target), get(base+target+4))
+        raise ValueError(f"{name}: no version information")
+    at, size = resource(0, 16)
+    who = version_strings(data[locate(at, size):locate(at, size)+size])
+    require(who.get("ProductName") == PRODUCT and who.get("OriginalFilename") == name and who.get("FileDescription") and
+            who.get("FileVersion") == who.get("ProductVersion") == (version or source_version()) and
+            "GPL-3.0" in who.get("LegalCopyright", ""), f"version information {who}")
     size = get(opt+124)
     require(40 <= size <= 4096, "invalid import directory")
     imports = locate(get(opt+120), size)
@@ -109,7 +160,11 @@ def verify(name, data):
         lib = string(get(at+12)).lower()
         require(lib in IMPORTS[name], f"unexpected dependency {lib}")
         libraries.add(lib)
+        slots = get(at) or get(at+16)
         locate(get(at+16), 8)
+        while program and (entry := get(locate(slots, 8), "Q")):
+            require(entry >> 63 or string((entry & 0x7fffffff)+2) not in NOT_IN_PROGRAMS, "stored passwords or browser start in a program")
+            slots += 8
     else:
         raise ValueError(f"{name}: unterminated imports")
     require("kernel32.dll" in libraries, "missing Kernel32")

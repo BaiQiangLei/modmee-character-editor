@@ -1,9 +1,27 @@
-from struct import pack_into
-from release_pe import EXPORTS, PROGRAMS
+from struct import pack, pack_into
+from release_pe import EXPORTS, PRODUCT, PROGRAMS, source_version
 
-def image(name, exports=None):
+def version_resource(texts):
+    """a resource directory with one VS_VERSIONINFO, for the RVA 2560"""
+    def node(key, value=b"", children=b"", text=1, count=None):
+        head = key.encode("utf-16-le")+b"\0\0"
+        head += bytes(-(6+len(head)) % 4)+value
+        if children:
+            head += bytes(-(6+len(head)) % 4)+children
+        return pack("<3H", 6+len(head), len(value) if count is None else count, text)+head
+    strings = b""
+    for key, value in texts.items():
+        one = node(key, value.encode("utf-16-le")+b"\0\0", count=len(value)+1)
+        strings += one+bytes(-len(one) % 4)
+    info = node("VS_VERSION_INFO", bytes(52), node("StringFileInfo", children=node("040904b0", children=strings)), text=0)
+    tree = b""
+    for entry, target in ((16, 24 | 1 << 31), (1, 48 | 1 << 31), (0x409, 72)):
+        tree += pack("<IIHHHHII", 0, 0, 0, 0, 0, 1, entry, target)
+    return tree+pack("<4I", 2560+88, len(info), 0, 0)+info
+
+def image(name, exports=None, **who):
     """a minimal x64 image of the kind release_pe expects for name: a DLL with its exports, or a console program
-    (PROGRAMS) without exports. exports= forces an export table (to test rejection)."""
+    (PROGRAMS) without exports. exports= forces an export table, ProductName= and so on a version text (to test rejection)."""
     program = name in PROGRAMS
     names = sorted(EXPORTS[name] if exports is None else exports)
     data = bytearray(0x1000)
@@ -37,4 +55,11 @@ def image(name, exports=None):
     put(1548, 1700)
     data[1700:1712] = b"kernel32.dll"
     put(1552, 1800)
+    who = {"ProductName": PRODUCT, "FileDescription": "test", "OriginalFilename": name, "FileVersion": source_version(),
+           "ProductVersion": source_version(), "LegalCopyright": "GPL-3.0-or-later", **who}
+    resource = version_resource(who)
+    data[2560:2560+len(resource)] = resource
+    assert len(data) == 0x1000
+    put(216, 2560)
+    put(220, len(resource))
     return bytes(data)

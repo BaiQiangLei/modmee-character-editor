@@ -11,9 +11,10 @@
 //   reference --plugins DIR (--from DIR | --vicerpf EXE --game DIR) [--job DIR]
 //   remove    --plugins DIR --lead lucia|jason --id ID
 //   restore   --plugins DIR --lead lucia|jason
-// The separate models command handles provider IO in models/windows.cpp. Conversion reads only the picked file (and plainly named files beside it), the plugins folder's modmee_garments, and the
-// reference sources it is pointed at. The avatar command creates a fresh numbered character slot and module.
-// Only the Sketchfab download path persists checked provider bytes. Hub previews remain in memory.
+// This program has no network code, no sign-in and no stored passwords: searching, signing in and downloading are
+// modmee_online.exe (models/online_main.cpp). It reads only the picked file (and plainly named files beside it), the plugins
+// folder's modmee_garments, and the reference sources it is pointed at. The avatar command creates a fresh numbered
+// character slot and module.
 #include "gs_pipeline.hpp"
 #include "gs_furrvi.hpp"
 #include "gs_export.hpp"
@@ -724,7 +725,7 @@ int run(const Args& a)
                 say("OK", "restore " + lib::restore_last(plugins, sex));
             return 0;
         }
-        say("FAIL", "unknown command");
+        say("FAIL", "unknown command: the Modmee files are from different versions, install the complete package");
         return 2;
     } catch (const Cancelled&) {
         say("FAIL", "cancelled");
@@ -743,7 +744,6 @@ int run(const Args& a)
 }  // namespace
 
 #ifdef _WIN32
-namespace mgs::models { int runWindows(const std::map<std::string,std::string>&); }
 int wmain(int argc, wchar_t** argv)
 {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
@@ -757,7 +757,7 @@ int main(int argc, char** argv)
     std::vector<std::string> v(argv + 1, argv + argc);
 #endif
     if (v.size() == 1 && v[0] == "--version") {
-        puts("Modmee Garment Studio 1 (0.42.3)");
+        puts("Modmee Garment Studio 1 (0.42.4)");
         return 0;
     }
 #ifdef MGS_TEST_PINS
@@ -777,9 +777,6 @@ int main(int argc, char** argv)
         }
         a.opt[v[i]] = v[i + 1];
     }
-#ifdef _WIN32
-    if(a.cmd=="models")return mgs::models::runWindows(a.opt);
-#endif
     const int rc = run(a);
     if (g_log)
         fclose(g_log);

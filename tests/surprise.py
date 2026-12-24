@@ -87,7 +87,11 @@ bool contains(const std::vector<Item>& v,uint32_t h){return std::any_of(v.begin(
 bool cc_other(){return g_cc_who && g_cc_who!=PERSCHAR_LUCIA;}
 ''' + part('wear_ui.inc', 'WearSet& wd_cur()', 'std::string wd_who()') + part(
     'wear_ui.inc', 'std::string wd_lower(', '// the body in the editor'
-) + part('wear_ui.inc', 'void wd_changed(', '// Lucia and Jason: what they wore') + r'''
+) + r'''
+// Random previews have no explicit saved-outfit click.
+struct OutfitPick { uint32_t revision=0; bool current(int) const { return false; } bool includes(int) const { return false; } } g_outfit_pick, g_style_pick;
+bool pick_stays(const OutfitPick&){return false;}
+''' + part('wear_ui.inc', 'void wd_changed(', '// Lucia and Jason: what they wore') + r'''
 int wd_main_sex(uint32_t){assert(false);return 0;}
 int wd_clothing_body(){return wd_main_sex(0);}
 uint32_t wd_slot(uint32_t){assert(false);return 0;}
@@ -100,10 +104,7 @@ void wd_press(int act,int arg,int chip){
     wd_changed(wd_arg_label(arg));
 }
 ''' + part('wear_ui.inc', 'uint32_t wd_worn_choice(', '// Offer an explicit try-on.') + part(
-    'creator.inc', 'bool g_su_preview = true;', '// The game can dress the player independently') + r'''
-// Random previews have no explicit saved-outfit click.
-struct { uint32_t revision=0; bool current(int) const { return false; } } g_outfit_pick;
-''' + part('creator.inc','void su_wd_touched()', '// shop logic: a wardrobe page'
+    'creator.inc', 'bool g_su_preview = true;', '// The game can dress the player independently') + part('creator.inc','void su_wd_touched()', '// shop logic: a wardrobe page'
 ) + part('creator.inc', '// shop-ui: a reset waiting for its second press', '#include "finder.inc"') + r'''
 // ---- the game around the Surprise: the look machines, the editor's copy, the view cover ----
 namespace vise::game {

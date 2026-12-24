@@ -11,11 +11,11 @@ import package_universal as u
 
 from _pe_fixture import image
 
-version = "0.42.3"
+version = "0.42.4"
 for path in ("installer/START.txt", "installer/Window.cs", "installer/Pictures.cs", "source/src/plugin.cpp",
              "EDITOR-GUIDE.md", "README.md", "REBUILD.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md"):
     assert version in (root/path).read_text(encoding="utf-8"), path
-assert 'AssemblyVersion("0.42.3.0")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
+assert 'AssemblyVersion("0.42.4.0")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
 for path in ("EDITOR-GUIDE.md", "README.md", "installer/START.txt", "source/src/creator.inc"):
     assert b"worldsmith by worldsmithh" in (root/path).read_bytes(), path
 
@@ -48,9 +48,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert hashlib.sha256(content).hexdigest() == checksum
         assert name.split("/",1)[1] not in listed and content != b"private"
         listed[name.split("/",1)[1]] = name
-    assert len(listed)==24
+    assert len(listed)==25
     assert "plugins/modmee_language.ko-KR.tsv" in listed
     assert "plugins/modmee_core/modmee_garment.exe" in listed and "plugins/modmee_core/additem-hosts.txt" in listed
+    assert "plugins/modmee_core/modmee_online.exe" in listed
     assert set(u.EDITOR)=={p.name for p in (root/"plugins").iterdir() if p.is_file()}
     assert {p for p in listed if p.startswith("licenses/")} == {
         "licenses/VISE.txt", "licenses/Luau.txt", "licenses/vicehook.txt"}
@@ -80,19 +81,37 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError("bad core accepted")
     print("PASS export, module substitution, dependency, section truncation, architecture and short header rejection")
 
-    # Garment Studio's converter: only a console program without exports or graphics imports passes
-    # (user32.dll is allowed for the Sketchfab sign-in window; gdi32.dll stands for a graphics import)
+    # The two programs: only a console program without exports passes. The converter may not even be linked with
+    # network, sign-in or window libraries; the online program not with sockets or graphics.
     (build/"modmee_core.dll").write_bytes(image("modmee_core.dll"))
-    program = image("modmee_garment.exe")
-    for broken in (image("modmee_core.dll"), image("modmee_garment.exe", exports={"core_init"}),
-                   program.replace(b"kernel32.dll", b"gdi32.dll\0\0\0"), bytearray(program[:156]) + b"\2\0" + program[158:]):
-        (build/"modmee_garment.exe").write_bytes(bytes(broken))
-        try:
-            u.payload(build, host)
-        except ValueError as e:
-            assert "modmee_garment.exe" in str(e), e
-            continue
-        raise AssertionError("bad converter accepted")
-    (build/"modmee_garment.exe").write_bytes(program)
-    assert u.payload(build, host)["editor/plugins/modmee_core/modmee_garment.exe"] == program
-    print("PASS converter program: DLL, exports, GUI imports and GUI subsystem rejected")
+    for name, libraries in (("modmee_garment.exe", (b"winhttp.dll", b"ws2_32.dll", b"advapi32.dll", b"user32.dll", b"bcrypt.dll", b"gdi32.dll")),
+                            ("modmee_online.exe", (b"ws2_32.dll", b"bcrypt.dll", b"gdi32.dll"))):
+        program = image(name)
+        for broken in (image("modmee_core.dll"), image(name, exports={"core_init"}), bytearray(program[:156]) + b"\2\0" + program[158:],
+                       *(program.replace(b"kernel32.dll", library.ljust(12, b"\0")) for library in libraries)):
+            (build/name).write_bytes(bytes(broken))
+            try:
+                u.payload(build, host)
+            except ValueError as e:
+                assert name in str(e), e
+                continue
+            raise AssertionError("bad program accepted")
+        (build/name).write_bytes(program)
+        assert u.payload(build, host)["editor/plugins/modmee_core/"+name] == program
+    print("PASS both programs: DLL, exports, GUI subsystem, network, sign-in and window imports rejected")
+
+    # Every file says who it is, and all of them are of the version the source tree names
+    for name in u.lmb.BINARIES:
+        good = image(name)
+        for broken in (image(name, ProductName="Other"), image(name, OriginalFilename="other.exe"), image(name, FileDescription=""),
+                       image(name, FileVersion="0.0.1", ProductVersion="0.0.1"), image(name, LegalCopyright=""),
+                       good[:216] + bytes(8) + good[224:]):
+            (build/name).write_bytes(broken)
+            try:
+                u.payload(build, host)
+            except ValueError as e:
+                assert name in str(e) and "version information" in str(e), e
+                continue
+            raise AssertionError("file without its version information accepted")
+        (build/name).write_bytes(good)
+    print("PASS version information: product, file name, version, licence")

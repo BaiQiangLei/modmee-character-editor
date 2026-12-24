@@ -26,10 +26,11 @@ class LmbLayout {
             foreach(string dir in new[]{bin,root,plugins})
                 Check(Installation.Find(dir,out error).Single().Root==root,fixture+" nested picker");
             var editor=files.Select(t,false);
-            Check(editor.Count==12 && editor.All(k=>k.StartsWith("editor/plugins/")) &&
+            Check(editor.Count==13 && editor.All(k=>k.StartsWith("editor/plugins/")) &&
                 editor.Contains("editor/plugins/modmee.asi") &&
                 editor.Contains("editor/plugins/modmee_core/modmee_core.dll") &&
                 editor.Contains("editor/plugins/modmee_core/modmee_garment.exe") &&
+                editor.Contains("editor/plugins/modmee_core/modmee_online.exe") &&
                 editor.Contains("editor/plugins/modmee_core/additem-hosts.txt") &&
                 editor.Contains("editor/plugins/modmee_language.ko-KR.tsv"),fixture+" F5 destinations");
             Check(File.Exists(loader)&&File.Exists(Path.Combine(plugins,"vise-menu.asi")),fixture+" loader and menu");

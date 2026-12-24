@@ -52,7 +52,7 @@ The drawable and texture readers in `tools/characters` follow SixNG (holdmysocks
 
 ## Microsoft Edge WebView2
 
-`modmee_garment.exe` links the Microsoft Edge WebView2 loader (Microsoft.Web.WebView2 1.0.4402.50, static x64 loader) for the Sketchfab sign-in window. Its licence:
+`modmee_online.exe` links the Microsoft Edge WebView2 loader (Microsoft.Web.WebView2 1.0.4402.50, static x64 loader) for the Sketchfab sign-in window. Its licence:
 
 ```
 Copyright (C) Microsoft Corporation. All rights reserved.

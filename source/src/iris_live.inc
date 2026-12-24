@@ -1253,11 +1253,18 @@ void look_due(double in)
     if (g_look_at < 0 || t < g_look_at)
         g_look_at = t;
 }
-bool world_ok(uint32_t who)
+// What keeps the colour from the played one now, in words for the log and for F5; nullptr: nothing.
+const char* world_wait(uint32_t who)
 {
-    return !g_cc.open && !g_subj.on && !g_pe.on && !g_load_now && !g_load_screen && who && g_who_played == who && who_fresh() &&
-           real_player_ptr() && clothing_rgb::eligibleWorld() && !clothing_rgb::busy() && !coll_valid(g_pending);
+    if (g_cc.open || g_subj.on || g_pe.on) return "F5 is not closed all the way yet";
+    if (g_load_now || g_load_screen) return "the game is loading";
+    if (!who || g_who_played != who || !who_fresh() || !real_player_ptr()) return "the game is changing the character you play";
+    if (!clothing_rgb::eligibleWorld()) return "the character is held by the game or by another part of Modmee (a mission, an activity, someone else's body)";
+    if (clothing_rgb::busy()) return "another change of the clothes or the body is still running";
+    if (coll_valid(g_pending)) return "clothes are still on their way";
+    return nullptr;
 }
+bool world_ok(uint32_t who) { return !world_wait(who); }
 std::string hex6(uint32_t rgb)
 {
     char b[12];
@@ -1267,6 +1274,39 @@ std::string hex6(uint32_t rgb)
 constexpr int DRAG_MAX = 6;
 int g_drag_made = 0;
 uint32_t g_primed = 0;
+// 0.42.3 (#135: "Jason's colour cannot be changed", and nothing said why). A colour somebody chose waits while F5 or the
+// game is busy with something else. It still does, but after WAIT_SAID seconds the log names what it waits for (another
+// reason again later, four lines for one colour at most), and the Face page says that it is not on yet.
+constexpr double WAIT_SAID = 3;
+struct Held {
+    double since = -1, next = 0;
+    std::string_view told;
+    int lines = 0;
+    bool tell(std::string_view why)  // true: say it now
+    {
+        if (since < 0) since = g_now, next = g_now + WAIT_SAID;
+        if (g_now < next || told == why || lines >= 4) return false;
+        told = why, next = g_now + WAIT_SAID, ++lines;
+        return true;
+    }
+} g_held_f5, g_held_player;
+// What the last visit to F5 left undone. The status line belongs to the open editor, so a colour that failed after it was
+// closed told nobody: this row stands under the status line until another colour is chosen or the colour is on.
+struct Left {
+    uint32_t who = 0;
+    std::string text;
+    bool player = false;  // about the played one after F5 closed (false: an Apply that F5's closing cut off)
+} g_left;
+void not_taken(const char* what)
+{
+    logf("IRIS: %s was not taken: page %d, played %08x, shown %08x, person %d, compare %d, rows %d", what, int(g_cc.page), g_who_played, g_cc_who,
+         int(g_pe.on || g_npc_browse), int(g_cc.cmp), int(material_rgb::irisOpen));
+}
+void leave_note(uint32_t who, bool player, const std::string& text)
+{
+    if (player && g_left.who == who && !g_left.player && !g_left.text.empty()) return;  // (their own Apply says more)
+    g_left = {who, text, player};
+}
 
 #include "iris_surface.inc"
 void tick() { surface::tick(); }
@@ -1295,7 +1335,8 @@ void rows(CcView& v)
         return;
     cc_row(v, 2, "IRIS COLOUR");
     if (who != g_who_played) {
-        cc_row(v, 4, "Only for the character you play now.");
+        cc_row(v, 4, "Only for the character you play now.");  // (word for word as in the language files)
+        cc_row(v, 4, who == PERSCHAR_JASON ? "For Jason's eyes, switch to Jason in the game first." : "For Lucia's eyes, switch to Lucia in the game first.");
         return;
     }
     auto& c = material_rgb::irisColour;
@@ -1319,6 +1360,8 @@ void rows(CcView& v)
         cc_row(v, 0, "Reset irises", A_RESET, 0, "Restore the original colour");
     cc_row(v, 4, !g_note.empty() ? g_note :
            "Release the wheel or select Preview RGB. Apply saves the colour for when F5 closes.");
+    if (g_left.who == who && !g_left.text.empty())
+        cc_row(v, 4, g_left.text);
 }
 bool editing()
 {
@@ -1327,27 +1370,29 @@ bool editing()
 }
 void let_go()
 {
-    if (!editing()) return;
+    if (!editing()) { not_taken("the colour of the wheel"); return; }
+    g_left = {};
     const int rgb = material_rgb::irisColour.rgb & 0xffffff;
-    surface::retry={};
+    surface::chosen();
     g_preview = {g_cc_who, rgb, true, true};
     say("Previewing " + hex6(uint32_t(rgb)) + "...");
 }
 void press(int act)
 {
-    if (!editing()) return;
+    if (!editing()) { not_taken("a press on the eye colour"); return; }
+    g_left = {};
     const uint32_t who = g_cc_who;
     if (act == A_PREVIEW_RGB || act == A_APPLY) pools_again = true;  // (a search that failed looks again at once)
     if (act == A_PREVIEW_RGB) {
         let_go();
     } else if (act == A_RESET_PREVIEW) {
-        surface::retry={};
+        surface::chosen();
         g_preview = {who, -1, true, true};
         say("Restoring original eyes in the preview. Saved colour unchanged.");
     } else if (act == A_APPLY) {
         // The editor commits this selection only after material readback.
         const int rgb = material_rgb::irisColour.rgb & 0xffffff;
-        surface::retry={};
+        surface::chosen();
         g_preview = {who, rgb, true, false};
         say("Checking " + hex6(uint32_t(rgb)) + " on this look before saving...");
     } else if (act == A_RESET) {
@@ -1357,7 +1402,7 @@ void press(int act)
             say("Could not save modmee_iris.tsv.");
             return;
         }
-        surface::retry={};
+        surface::chosen();
         g_ask = g_preview = {who, -1, true};
         material_rgb::irisColour.reset();
         say("Original eyes saved.");

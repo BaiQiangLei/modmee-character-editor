@@ -6,7 +6,7 @@ set "stage=%~f1"
 set "cs=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if not exist "%stage%\payload\files.sha256" exit /b 3
 if exist "%stage%\Install Modmee.exe" exit /b 4
-"%cs%" /nologo /warnaserror+ /platform:x64 /target:winexe /optimize+ /out:"%stage%\Install Modmee.exe" /resource:"%stage%\payload\files.sha256",files /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.FileSystem.dll /resource:"%stage%\previews.sha256",previews "%~dp0Pictures.cs" "%~dp0Shapes.cs" "%~dp0Installation.cs" "%~dp0LmbConfig.cs" "%~dp0Transaction.cs" "%~dp0Window.cs"
+"%cs%" /nologo /warnaserror+ /platform:x64 /target:winexe /optimize+ /out:"%stage%\Install Modmee.exe" /win32icon:"%~dp0..\source\res\modmee.ico" /resource:"%stage%\payload\files.sha256",files /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.FileSystem.dll /resource:"%stage%\previews.sha256",previews "%~dp0Pictures.cs" "%~dp0Shapes.cs" "%~dp0Installation.cs" "%~dp0LmbConfig.cs" "%~dp0Transaction.cs" "%~dp0Window.cs"
 if errorlevel 1 exit /b 5
 start "" /wait "%stage%\Install Modmee.exe" --verify
 if errorlevel 1 exit /b 6

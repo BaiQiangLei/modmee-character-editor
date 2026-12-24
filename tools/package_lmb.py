@@ -21,6 +21,7 @@ BINARIES = {
     "modmee_core.dll": "modmee_core/modmee_core.dll",
     "character.bin": "modmee_core/character.bin",
     "modmee_garment.exe": "modmee_core/modmee_garment.exe",
+    "modmee_online.exe": "modmee_core/modmee_online.exe",
 }
 # Shipped data beside the core: Garment Studio's list of spare host slots (names and hashes, no game data).
 CORE_DATA = {"tools/clothing/app/additem-hosts.txt": "modmee_core/additem-hosts.txt"}

@@ -1708,6 +1708,7 @@ look, face, body, clothes	外观、脸、身体、服装
 make-up, skin, body, clothes, jewellery and tattoos stay	妆容、皮肤、身体、衣服、首饰和纹身保持
 missing items/controls. Height, colours and hidden details unverified. World unchanged.	缺少单品/控件。高度、颜色和隐藏细节未验证。世界未改变。
 modmee_garment.exe is missing from plugins\modmee_core (reinstall this build)	plugins\modmee_core 中缺少 modmee_garment.exe（请重新安装此版本）
+modmee_online.exe is missing from plugins\modmee_core (reinstall this build)	plugins\modmee_core 中缺少 modmee_online.exe（请重新安装此版本）
 modmee_saved has too many outfit files to list them all.	modmee_saved 中的服装文件太多，无法全部列出。
 mounted, but the record or the key lookup does not match	已挂载，但记录或按键查找不匹配
 moving about (falling, swimming, jumping, climbing)	移动中（下落、游泳、跳跃、攀爬）

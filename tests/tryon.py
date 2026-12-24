@@ -70,7 +70,11 @@ bool wd_in_kind(int k,uint32_t h){return wd_kind_of(h)==k;}
 std::vector<Item> wd_worn_in(const std::vector<Item>&,int){return {};}
 ''' + part('wear_ui.inc','WearSet& wd_cur()', 'std::string wd_who()') + part(
     'wear_ui.inc','std::string wd_lower(', '// the body in the editor'
-) + part('wear_ui.inc','void wd_changed(', '// Lucia and Jason: what they wore') + r'''
+) + r'''
+// The mask-only fixture does not own a saved shirt.
+struct OutfitPick { uint32_t revision=0; bool current(int) const { return false; } bool includes(int) const { return false; } } g_outfit_pick, g_style_pick;
+bool pick_stays(const OutfitPick&){return false;}
+''' + part('wear_ui.inc','void wd_changed(', '// Lucia and Jason: what they wore') + r'''
 int wd_main_sex(uint32_t){assert(false);return 0;}
 int wd_clothing_body(){return wd_main_sex(0);}
 uint32_t wd_slot(uint32_t){assert(false);return 0;}
@@ -83,10 +87,7 @@ void wd_press(int act,int arg,int chip){
     wd_changed(wd_arg_label(arg));
 }
 ''' + part('wear_ui.inc','uint32_t wd_worn_choice(', '// Offer an explicit try-on.') + part(
-    'creator.inc', 'bool g_su_preview = true;', '// The game can dress the player independently') + r'''
-// The mask-only fixture does not own a saved shirt.
-struct { uint32_t revision=0; bool current(int) const { return false; } } g_outfit_pick;
-''' + part('creator.inc','void su_wd_touched()', '// shop logic: a wardrobe page') + part(
+    'creator.inc', 'bool g_su_preview = true;', '// The game can dress the player independently') + part('creator.inc','void su_wd_touched()', '// shop logic: a wardrobe page') + part(
     'creator.inc', 'bool cc_has_search(', '// shop-ui: the person\'s Save row') + r'''
 // Keep the search box and the first two masks. The first result can change
 // without changing row number, category, or the character being edited.

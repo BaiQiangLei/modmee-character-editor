@@ -250,6 +250,7 @@ struct Browser {
         wc.hInstance = inst;
         wc.lpszClassName = L"ModmeeSketchfabWindow";
         wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW, also in non-UNICODE builds
+        wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));             // modmee_online.exe's own icon (res/version.rc.in)
         wc.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_WINDOW + 1));
         if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
             fail("Could not open the Sketchfab window.");

@@ -888,7 +888,9 @@ def face_flow():
     m = re.search(r"\nCPP = r'''(.*?)\n'''\n", fc, re.S)
     check_block = between(read("wear_ui.inc"), "struct FcVerdict {", "bool wd_face_drop_part()")
     recs = between(read("impex.inc"), "bool ix_rec_ensure(", "// either kind onto the person in the editor")
-    if not m or not check_block or not recs:
+    mark = between(read("creator.inc"), "struct OutfitPick {", "bool wardrobe_edited(")
+    snap_face = between(between(read("creator.inc"), "void cc_snap_put(", "\nstd::vector<CcSnap> g_cc_undo") or "", "    if (!s.entire && s.fc_ok", "\n    }\n")
+    if not m or not check_block or not recs or not mark or not snap_face:
         check("Copy face stand-ins (tests/face_copy.py) found", False, "harness changed")
         return
     code = m.group(1)
@@ -899,7 +901,8 @@ def face_flow():
         check("Copy face stand-ins take the teeth slider", False, "FS_CTLS stand-in changed")
         return
     ui = face_ui.replace("bool cc_face_wait();  // (below)", "")
-    code = code.replace("@@WEAR_UI_CHECK@@", check_block).replace("@@FACE_UI@@", ui).replace("@@IMPEX_RECS@@", recs)
+    code = code.replace("@@WEAR_UI_CHECK@@", check_block).replace("@@OUTFIT_PICK@@", mark).replace("@@FACE_UI@@", ui).replace("@@IMPEX_RECS@@", recs)
+    code = code.replace("@@SNAP_FACE@@", snap_face + "\n    }")
     code = code.replace("static int pass_n = 0, fail_n = 0;", "static int pass_n = 0, fail_n = 0;")
     code += r'''
 int main(int argc, char** argv)

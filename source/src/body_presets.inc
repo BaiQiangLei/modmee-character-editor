@@ -575,7 +575,12 @@ void changed()
 {
     g_cc_retry_all = true;
     g_fs_dirty = true;
+    // A body changes neither clothes nor style: an outfit or style chosen again earlier in this visit (Try on, a saved outfit
+    // or character) stays chosen again, so the close still puts it on.
+    const bool outfit = pick_stays(g_outfit_pick), style = pick_stays(g_style_pick);
     ++g_wd_gen;
+    if (outfit) g_outfit_pick.revision = g_wd_gen;
+    if (style) g_style_pick.revision = g_wd_gen;
     g_wd_exact = {};
     if (g_cc_who == PERSCHAR_JASON) g_ol.settled.clear();
 }

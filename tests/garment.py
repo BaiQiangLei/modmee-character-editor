@@ -161,7 +161,7 @@ struct Handle {int lo=1,hi=2;bool valid() const{return lo!=0;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
 const WearSet* wd_confirmed_for_save(const WearSet*);
-struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false,refused_outfit=true,f5_close_sure=true;}g_cfg;
+struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false,refused_outfit=true,f5_close_sure=true,look_stays=true;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;Handle h;}g_subj;
@@ -4961,6 +4961,85 @@ void look_over_one_piece(){
     g_stack_clothes=layered;simulateSlot=slots;g_cc_who=who;g_who_played=played;sex=body;
     printf("PASS %u GTAFits looks over the game's dress, bodysuit or coverall: the look's own bottom replaces the default one, also as a separate layer; a look without a bottom keeps it, a bottom picked before stays\n",cases);
 }
+// A look tried on over pieces already in the set ("Already selected.") shows other clothes on the played one, so the
+// F5 close puts it on only while its mark is current. The mark must survive a piece looked at or kept, a tattoo picked
+// and undone, and a re-selected tattoo must stay marked over a hover. Undoing the Try on drops it, and without a Try on
+// the game keeps its clothes. 0.42.3 lost the mark on any later change, a hover's included; look_stays=0 still does.
+void reselected_look_stays(){
+    const bool layered=g_stack_clothes,slots=simulateSlot,done=g_wd_slots_done,mirrored=mirrorNative;
+    const auto seen=g_wd_seen;const auto who=g_cc_who,played=g_who_played,opened=g_game_open_who;const int body=sex;
+    const auto wear=g_wear;const auto subj=g_subj;const auto cc=g_cc;const auto doll=g_doll;const auto shown=worn;
+    const auto openSet=g_game_open_set,openClothes=g_game_open_clothes;const auto openOff=g_game_open_tattoo_off;
+    simulateSlot=g_wd_slots_done=true;g_stack_clothes=false;
+    g_wd_kits.resize(std::size(wd::PIECES));
+    for(size_t i=0;i<g_wd_kits.size();++i)g_wd_kits[i].items={wd::PIECES[i].h};
+    enum Then {HoverOff,HoverClose,HoverKeep,Tattoo,TattooUndone,TryUndone,HoverNoTry,TattooNoTry,Cosmetics,Thens};
+    unsigned cases=0;
+    for(bool stays:{true,false})for(auto lead:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(int then=0;then<Thens;++then){
+        g_cfg.look_stays=stays;
+        const int cat=lead==PERSCHAR_LUCIA?2:1;  // the catalog's sex: 1 men, 2 women
+        auto piece=[&](int k,int skip){
+            for(const auto& p:wd::PIECES)
+                if(p.cat==k && p.name && (!p.sex || p.sex==cat) && wd_kind_of(p.h)==k && (k==38 || wd_slot(p.h)==p.h) && !skip--)
+                    return Item{p.h,WD_BASE};
+            return Item{};
+        };
+        const Item top=piece(0,0),pants=piece(10,0),other=piece(0,1),gameTop=piece(0,2),gamePants=piece(10,1),ink=piece(38,0);
+        assert(top.h && pants.h && other.h && gameTop.h && gamePants.h && ink.h);
+        auto row=[](Item x){return int(wd_find(x.h)-wd::PIECES);};
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};g_wd_outer={};g_wd_fitting={};++g_wd_gen;clear_outfit_pick();
+        g_doll={};g_doll.h.lo=2;g_doll.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=lead;
+        g_subj.ptr=g_doll.ptr;g_subj.on=g_cc.open=mirrorNative=true;
+        g_wear_cross=g_pe.on=g_cc.cmp=g_subj.cross=false;sex=lead==PERSCHAR_JASON?2:1;g_wd_changed_in_subj=false;
+        g_wear.kinds[0]={top};g_wear.kinds[10]={pants};
+        if(then==Cosmetics)g_wear.kinds={{38,{ink}}};
+        g_game_open_set=g_wear.kinds;g_game_open_tattoo_off=g_wear.tattoo_off;g_game_open_clothes=wardrobe_clothes();
+        worn={{lead,7},gameTop,gamePants};g_wd_seen=worn;
+        if(then==Cosmetics)su_mark_outfit(g_wear);  // a saved character's cosmetics, chosen again
+        else if(then!=HoverNoTry && then!=TattooNoTry){
+            g_cc.page=P_WD-3;gf::ui={};gf::ui.open=true;gf::ui.detail="1";
+            gf::ui.outfit={"1","Look",cat,{{gf::fullName(*wd_find(top.h)),top.h},{gf::fullName(*wd_find(pants.h)),pants.h}}};
+            gf::match();assert(gf::count()==2);
+            gf::apply();
+            assert(g_wear.kinds==g_game_open_set && g_outfit_pick.current(lead));
+        }
+        g_cc.page=P_WD-4;
+        CcView view{};
+        auto hover=[&](){
+            view.rows={{A_WD_PIECE,row(other)}};
+            su_prev_tick(view);g_now+=.33;su_prev_tick(view);
+            assert(g_sup.active() && g_sup.piece==row(other));
+        };
+        switch(then){
+        case HoverOff: case Cosmetics: hover();su_prev_back("moved off the pieces");break;
+        case HoverClose: case HoverNoTry: hover();break;
+        case HoverKeep: hover();assert(su_prev_press(view.rows.front()));break;
+        case Tattoo: case TattooNoTry: wd_press(A_WD_PIECE,row(ink),-1);assert(g_wear.has(38));break;
+        case TattooUndone:{
+            const auto before=g_wear.kinds;
+            wd_press(A_WD_PIECE,row(ink),-1);assert(g_wear.has(38));
+            su_undo_wd_put(before,lead,false);assert(!g_wear.has(38));
+            break;}
+        case TryUndone: su_undo_wd_put({{0,{gameTop}},{10,{gamePants}}},lead,false);break;
+        }
+        // The F5 close gives a try-on back first, then decides on the mark.
+        g_cc.open=false;su_prev_back("the copy leaves");
+        const bool marked=then==Cosmetics?g_style_pick.current(lead):g_outfit_pick.current(lead);
+        const bool noTry=then==HoverNoTry || then==TattooNoTry;
+        if(marked!=(stays && !noTry && then!=TryUndone) || (noTry && wardrobe_edited(lead))){
+            printf("FAIL look_stays=%d %s step %d: mark %d, edited %d\n",int(stays),lead==PERSCHAR_JASON?"Jason":"Lucia",then,int(marked),int(wardrobe_edited(lead)));
+            fflush(stdout);assert(false);
+        }
+        ++cases;
+    }
+    assert(cases==36);
+    g_cfg.look_stays=true;
+    wd_copy_reset();g_sup={};g_tb={};g_wd_outer={};g_wd_fitting={};clear_outfit_pick();gf::ui={};
+    g_wear=wear;g_subj=subj;g_cc=cc;g_doll=doll;worn=shown;g_wd_seen=seen;g_wd_slots_done=done;mirrorNative=mirrored;
+    g_game_open_set=openSet;g_game_open_clothes=openClothes;g_game_open_tattoo_off=openOff;g_game_open_who=opened;
+    g_stack_clothes=layered;simulateSlot=slots;g_cc_who=who;g_who_played=played;sex=body;g_wd_changed_in_subj=false;
+    printf("PASS %u re-selected looks: still marked after a piece is looked at or kept, a tattoo picked or undone; dropped when the Try on is undone, none without one; look_stays=0 drops them all, as 0.42.3\n",cases);
+}
 // A separate layer picked in F5 over a one-piece the game put on (a shop's,
 // not a pick): the split leaves the one-piece whole, so it must stay on under
 // the layer. Neither half of the body may end up bare. A shared place or an
@@ -5587,6 +5666,7 @@ int main(int argc,char**){
     split_fittings();
     checked_fittings();
     look_over_one_piece();
+    reselected_look_stays();
     live_one_piece();
     copy_over_one_piece();
     own_one_piece();

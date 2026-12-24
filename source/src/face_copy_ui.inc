@@ -205,6 +205,15 @@ std::string fc_slot_donor(int n, FcDonor& d)
     d.title = base;
     return {};
 }
+// The set's revision moves with the face. A face changes neither clothes nor style: an outfit or style chosen again earlier
+// in this visit (Try on, a saved outfit or character) stays chosen again, so the F5 close still puts it on.
+void fc_next_gen()
+{
+    const bool outfit = pick_stays(g_outfit_pick), style = pick_stays(g_style_pick);
+    ++g_wd_gen;
+    if (outfit) g_outfit_pick.revision = g_wd_gen;
+    if (style) g_style_pick.revision = g_wd_gen;
+}
 // the preview: the face on now (in the editor's picture), Keep or Cancel
 void fc_begin(FcDonor d)
 {
@@ -256,7 +265,7 @@ void fc_begin(FcDonor d)
         nf = {};
     g_wear.face = nf;
     fc_sliders_put(d.sliders);
-    ++g_wd_gen;
+    fc_next_gen();
     g_wd_changed_in_subj = true;
     g_fc.session.begin(fc_owner());
     g_fc.draft = g_wear.face;
@@ -304,7 +313,7 @@ void fc_cancel(const char* why, bool said)
             else newer = true;
         }
         g_fs_dirty = true;
-        ++g_wd_gen;
+        fc_next_gen();
         if (same && !newer) g_wd_changed_in_subj = g_fc.subj_changed;
     }
     if (said && same) {
@@ -383,7 +392,7 @@ void fc_restore()
     const facecopy::Face was = g_wear.face;
     g_wear.face = {};
     fc_sliders_put(was.before, true);
-    ++g_wd_gen;
+    fc_next_gen();
     g_wd_changed_in_subj = true;
     cc_touch();
     g_cc_note = fc_who() + "'s own face is back, with the face shape from before " + was.name + "'s. Undo puts " + was.name + "'s face back.";

@@ -1,6 +1,6 @@
-# Models and Custom clothing (0.42.3)
+# Models and Custom clothing (0.42.4)
 
-**F5 → Clothes → Custom clothing** imports your own garment, fits it to Lucia or Jason, lets you adjust and recolour it with a private preview, saves it by name and puts it on — all inside F5. Inspired by [Vice City Studio](https://github.com/DVS-code/Vice-City-Studio) by DVS-code ([notice](https://github.com/Modmee/modmee-character-editor/blob/v0.42.3/NOTICE-vicecitystudio.md)). The importers for clothes and characters also build on [VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots (MIT, `NOTICE-vicepeds.md`).
+**F5 → Clothes → Custom clothing** imports your own garment, fits it to Lucia or Jason, lets you adjust and recolour it with a private preview, saves it by name and puts it on — all inside F5. Inspired by [Vice City Studio](https://github.com/DVS-code/Vice-City-Studio) by DVS-code ([notice](https://github.com/Modmee/modmee-character-editor/blob/v0.42.4/NOTICE-vicecitystudio.md)). The importers for clothes and characters also build on [VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots (MIT, `NOTICE-vicepeds.md`).
 
 In our game tests imported clothes show the colours and patterns of their file since 0.42.1. Since 0.42.2 they also fit Jason: a denim jacket, trousers, shoes and a shirt sat on him with no skin coming through. The [release page](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.2) says what was tried in the game and what was not. See [Limits](#limits-and-live-checks-still-needed).
 
@@ -131,9 +131,9 @@ The studio never writes `modmee.ini` on its own. It writes only at your request:
 
 ## Files
 
-Everything new lives in `plugins\modmee_garments`: `library\lucia|jason\<name>` (saved garments), `reference` (game files you set up), `live` (copies bound while the game runs, with the garments' pictures in `live\pictures`), `jobs` (scratch, cleaned when Custom clothing next opens) and `trash` (deleted garments, restorable). The converter is `plugins\modmee_core\modmee_garment.exe`, beside a list of spare host slots, `additem-hosts.txt`. To remove the feature's data, close the game and delete `modmee_garments`.
+Everything new lives in `plugins\modmee_garments`: `library\lucia|jason\<name>` (saved garments), `reference` (game files you set up), `live` (copies bound while the game runs, with the garments' pictures in `live\pictures`), `jobs` (scratch, cleaned when Custom clothing next opens) and `trash` (deleted garments, restorable). The converter is `plugins\modmee_core\modmee_garment.exe`, beside a list of spare host slots, `additem-hosts.txt`. It only reads and writes files. Search, sign-in and download for **F5 → Models** are a program of their own, `plugins\modmee_core\modmee_online.exe`. Both run only while F5 has work for them, and without a window; the exception is the Sketchfab sign-in, which opens one when you choose it. To remove the feature's data, close the game and delete `modmee_garments`.
 
-**Install the complete Universal package**, all from the same build: `plugins\modmee.asi`, `plugins\modmee_core\modmee_core.dll` (it holds Custom clothing), `plugins\modmee_core\modmee_garment.exe` and `plugins\modmee_core\additem-hosts.txt`. `character.bin` and the shipped data files come with the same package. Without `modmee_garment.exe` the studio opens but says the converter is missing.
+**Install the complete Universal package**, all from the same build: `plugins\modmee.asi`, `plugins\modmee_core\modmee_core.dll` (it holds Custom clothing), `plugins\modmee_core\modmee_garment.exe`, `plugins\modmee_core\modmee_online.exe` and `plugins\modmee_core\additem-hosts.txt`. `character.bin` and the shipped data files come with the same package. Without `modmee_garment.exe` the studio opens but says the converter is missing. Without `modmee_online.exe` only search, sign-in and download in **F5 → Models** are missing.
 
 ## Limits and live checks still needed
 

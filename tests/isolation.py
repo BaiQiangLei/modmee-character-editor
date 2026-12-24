@@ -172,7 +172,8 @@ WearSet g_wear;
 decltype(WearSet::face) g_game_open_face;
 uint32_t g_wd_gen=0;
 // NPC previews never own the story player's saved clothing selection.
-struct { uint32_t revision=0; bool current(int) const { return false; } } g_outfit_pick;
+struct OutfitPick { uint32_t revision=0; bool current(int) const { return false; } bool includes(int) const { return false; } } g_outfit_pick, g_style_pick;
+bool pick_stays(const OutfitPick&){return false;}
 bool g_wear_cross=false, g_wd_changed_in_subj=false;
 void tb_stop(const char*){} void wd_follow_wrist_removal(){} void wd_cancel_preview(){} void cc_touch(){}
 bool wd_keep_wrist(int arg){assert(!g_pe.on);return false;}

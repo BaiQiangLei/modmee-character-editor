@@ -11,8 +11,8 @@ shop = (src / "shopui.inc").read_text()
 hsv = shop[shop.index("SuCol su_hsv("):shop.index("\n}", shop.index("SuCol su_hsv("))+2]
 colours = (src / "material_colours.inc").read_text()
 colour = colours[colours.index("struct Colour {"):colours.index("    void draw(", colours.index("struct Colour {"))]
-guard = plugin[plugin.index("bool clothing_rgb::eligibleWorld()"):plugin.index("void VISE_CALL on_tick(")]
-guard = guard.split("#ifdef MODMEE_CHARACTER")[0].replace("clothing_rgb::eligibleWorld", "eligibleWorld")
+guard = plugin[plugin.index("bool clothing_rgb::eligibleWorld()"):]
+guard = guard[:guard.index("\n}\n") + 3].replace("clothing_rgb::eligibleWorld", "eligibleWorld")  # this function only
 code = r"""
 #include "garment_rgb.hpp"
 #include "core/material.hpp"

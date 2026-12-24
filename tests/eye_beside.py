@@ -19,6 +19,7 @@ live = (src / "iris_live.inc").read_text()
 surface = (src / "iris_surface.inc").read_text()
 steady = (src / "steady.inc").read_text() if (src / "steady.inc").exists() else ""
 new = "EyeMade eye_beside(" in live
+again = '#include "core/eye_again.hpp"\n' if (src / "core/eye_again.hpp").exists() else ""  # 0.42.4, its own test: eye_again.py
 
 
 def cut(text, a, b):
@@ -54,7 +55,7 @@ fixture = r"""
 #include <thread>
 #include <vector>
 #include "core/file_lane.hpp"
-""" + faults + r"""
+""" + again + faults + r"""
 namespace fs = std::filesystem;
 std::vector<std::string> lines; std::mutex lines_mx;
 void logf(const char* f, ...) {
@@ -72,7 +73,7 @@ unsigned GetModuleFileNameA(HMODULE, char* p, unsigned n) { return unsigned(snpr
 uintptr_t g_base = 0; constexpr uintptr_t IMAGE_SIZE_1021 = 0x1000;
 """ + catching + r"""
 int said(const char* what) { std::lock_guard lk(lines_mx); int n = 0; for (const auto& l : lines) n += l.find(what) != l.npos; return n; }
-struct Cfg { bool eye_worker = true, iris_find_folder = true; } g_cfg;
+struct Cfg { bool eye_worker = true, iris_find_folder = true, eye_again = true; } g_cfg;
 modmee::FileLane g_prep;
 const std::thread::id game_thread = std::this_thread::get_id();
 int here, elsewhere;                    // blocks recoloured on the game's thread / beside it
@@ -93,9 +94,11 @@ struct { uint32_t who = 2; vise::NativeHandle h{7, 7}; double mir_at = 0; } g_do
 uintptr_t doll = 0x2000, me = 0x1000;
 uintptr_t cc_doll_ptr() { return doll; }
 uintptr_t real_player_ptr() { return me; }
-uintptr_t cc_pose_target() { return doll; }
+bool posed = true;                      // the preview stands and can be seen
+uintptr_t cc_pose_target() { return posed ? doll : 0; }
 bool who_fresh() { return true; }
-namespace clothing_rgb { bool busy() { return false; } bool eligibleWorld() { return true; } }
+bool cloth_busy, held;                  // a try-on is running / the game holds the played one
+namespace clothing_rgb { bool busy() { return cloth_busy; } bool eligibleWorld() { return !held; } }
 namespace material_rgb { bool irisOpen = true; struct { int rgb = 0; void reset() { rgb = 0; } } irisColour; }
 fs::path g_dir;
 
@@ -173,6 +176,8 @@ bool independent(const Eye&) { return true; }
 bool same_owner(const Eye& a, const Eye& b) { return a.ped == b.ped && a.item == b.item; }
 bool same(const Eye& a, const Eye& b) { return same_owner(a, b); }
 bool new_drawing(const Eye&) { return false; }
+struct Drawn { uintptr_t ped = 0; bool operator==(const Drawn&) const = default; };
+Drawn drawing(uintptr_t p) { return {p}; }
 bool all(const Eye& e, uintptr_t t) { return t && e.m[0].entry == t; }
 bool abi_ok() { return true; }
 const char* incompatible() { return nullptr; }
@@ -203,7 +208,10 @@ void step_lease(Lease& s, uintptr_t p) {     // (the engine's own part: the load
     for (auto& [who, t] : on) if (who == p) t = s.entry;
     s.set = true;
 }
-bool editor_ready() { return true; }
+bool dressed = true;                    // the preview has all its clothes
+bool editor_ready() { return dressed; }
+std::string editor_state() { return "load step 2"; }
+std::string world_state() { return "activity 1"; }
 """ + events + r"""
 }
 void tick() { surface::tick(); }

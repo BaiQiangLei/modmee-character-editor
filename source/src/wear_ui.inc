@@ -1288,7 +1288,12 @@ void wd_build(CcView& v, int page)
 // a change: the copy follows at once, the played one when the editor closes; saved with the character or the person
 void wd_changed(const std::string& note)
 {
+    // An outfit or style chosen again earlier in this visit (Try on, a saved outfit or character) stays chosen again:
+    // a later pick or a hover's try-on must not keep the close from putting it on.
+    const bool outfit = pick_stays(g_outfit_pick), style = pick_stays(g_style_pick);
     ++g_wd_gen;
+    if (outfit) g_outfit_pick.revision = g_wd_gen;
+    if (style) g_style_pick.revision = g_wd_gen;
     if (g_pe.on)
         g_pe.changed();
     else {

@@ -34,6 +34,7 @@ struct Site {
     std::atomic<int> mode{0};  // 0 v3 download, 1 site download only, 2 refused (403), 3 signed in but downloads 401,
                                // 4 the real site (12-19): v3 401, /i/ answers its own shape, archive page answers the file
     std::atomic<bool> stop{false};
+    bool keep = false;  // a login that outlives the browser, as the real site's does
     std::mutex mu;
     std::vector<std::string> log;  // "GET /path cookie|-"
     std::thread th;
@@ -66,7 +67,7 @@ struct Site {
         if (path == "/robots.txt")
             return reply(200, "OK", "text/plain", "User-agent: *\nDisallow:\n");
         if (path == "/login")
-            return reply(302, "Found", "text/plain", "", "Location: /\r\nSet-Cookie: sid=T0K3N; Path=/; HttpOnly; SameSite=Lax\r\n");
+            return reply(302, "Found", "text/plain", "", std::string("Location: /\r\nSet-Cookie: sid=T0K3N; Path=/; HttpOnly; SameSite=Lax") + (keep ? "; Max-Age=2592000" : "") + "\r\n");
         if (path == "/stay")
             return reply(200, "OK", "text/html", "<!doctype html><title>Sign in</title><p>Waiting");
         if (path == "/")
@@ -175,8 +176,76 @@ static int me(const std::vector<web::Reply>& rs)
     return -1;
 }
 
-int main()
+static const std::string uid = "0123456789abcdef0123456789abcdef";
+static const std::vector<std::string> paths{"/v3/models/" + uid + "/download", "/i/models/" + uid + "/download"};
+
+// ---- a sign-in made before the program got its name (0.40.0 to 0.42.3: modmee_garment.exe, now modmee_online.exe) ----
+// This test program under either name, one process each, with one profile folder:
+//   --sign-in <profile>   signs in on its own stand-in site       --still-in <profile>   signs in nowhere, asks for a download
+[[noreturn]] static void asProgram(const std::wstring& what, const fs::path& profile)
 {
+    Site site;
+    site.keep = true;
+    site.start();
+    web::Options o;
+    o.origin = L"http://127.0.0.1:" + std::to_wstring(site.port);
+    o.profile = profile;
+    o.visible = false;
+    o.timeoutMs = 60000;
+    int code = 3;
+    try {
+        if (what == L"--sign-in") {
+            o.loginPath = L"/login";
+            code = web::signIn(o) == "modmee-tester" ? 0 : 1;
+        } else {
+            const auto r = web::fetchAll(o, paths, 1 << 20, true);
+            // the account is only asked for when every path said 401 (fetchAll), so a download address is the proof of the login
+            code = web::pick(r).status == 200 ? 0 : web::pick(r).status == 401 && me(r) == 401 ? 1 : 2;
+        }
+    } catch (const std::exception& e) {
+        std::printf("  %s\n", e.what());
+    }
+    std::fflush(stdout);
+    ExitProcess(UINT(code));
+}
+static int runAs(const fs::path& exe, const wchar_t* what, const fs::path& profile)
+{
+    std::error_code ec;
+    wchar_t self[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    fs::create_directories(exe.parent_path(), ec);
+    fs::copy_file(self, exe, fs::copy_options::overwrite_existing, ec);
+    std::wstring line = L"\"" + exe.wstring() + L"\" " + what + L" \"" + profile.wstring() + L"\"";
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (ec || !CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return -1;
+    DWORD code = DWORD(-2);
+    if (WaitForSingleObject(pi.hProcess, 120000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 9);
+    WaitForSingleObject(pi.hProcess, 5000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return int(code);
+}
+// Every browser process of the profile has ended: the next one has to read the login from the disk.
+static bool closed(const fs::path& profile)
+{
+    const fs::path aside = profile.wstring() + L"-aside";
+    std::error_code ec;
+    for (int i = 0; i < 60; ++i) {
+        fs::rename(profile, aside, ec);
+        if (!ec) {
+            fs::rename(aside, profile, ec);
+            return !ec;
+        }
+        Sleep(500);
+    }
+    return false;
+}
+
+int wmain(int argc, wchar_t** argv)
+{
+    if (argc == 3) asProgram(argv[1], argv[2]);
     // ---- pure helpers ----
     check(web::evalValue(R"({"result":{"type":"string","value":"Umodmee-tester"}})") == "Umodmee-tester", "devtools answer: string value");
     check(web::evalValue(R"({"result":{"type":"object","value":{}}})").empty(), "devtools answer: other types ignored");
@@ -213,8 +282,6 @@ int main()
     o.profile = profile;
     o.visible = false;
     o.timeoutMs = 60000;
-    const std::string uid = "0123456789abcdef0123456789abcdef";
-    const std::vector<std::string> paths{"/v3/models/" + uid + "/download", "/i/models/" + uid + "/download"};
     auto attempt = [&](const char* what, auto f) {
         try {
             f();
@@ -316,6 +383,22 @@ int main()
             check(std::string(e.what()).find("WebView2 Runtime is missing") != std::string::npos ||
                       std::string(e.what()).find("Could not start the Sketchfab window") != std::string::npos,
                   std::string("missing WebView2 runtime is reported: ") + e.what());
+        }
+    });
+    attempt("the program's new name", [&] {
+        const fs::path all = fs::path(tmp) / (L"modmee-name-test-" + std::to_wstring(GetCurrentProcessId()));
+        const fs::path before = all / L"0.42.3" / L"modmee_garment.exe", now = all / L"0.42.4" / L"modmee_online.exe";
+        const int first = runAs(before, L"--sign-in", all / L"profile");
+        check(first == 0, "signed in with the program under its old name, modmee_garment.exe (" + std::to_string(first) + ")");
+        check(closed(all / L"profile"), "its browser has ended and let go of the profile folder");
+        const int second = runAs(now, L"--still-in", all / L"profile");
+        check(second == 0, "modmee_online.exe finds that sign-in and gets a download address without a new one (" + std::to_string(second) + ")");
+        const int none = runAs(now, L"--still-in", all / L"empty");
+        check(none == 1, "with an empty profile folder the same question says signed out (" + std::to_string(none) + ")");
+        for (int i = 0; i < 20; ++i) {
+            fs::remove_all(all, ec);
+            if (!fs::exists(all, ec)) break;
+            Sleep(500);
         }
     });
     // The cookie only ever went to the site that set it, and only after sign-in.

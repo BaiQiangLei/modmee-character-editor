@@ -29,7 +29,7 @@ def fn(text, start):
 fixture = (root/'tests/story_visibility.cpp').read_text().split('int main()')[0]
 fixture = fixture.replace('bool wd_piece_of_item(uint32_t) { return false; }','const Item* wd_piece_of_item(uint32_t) { return nullptr; }')
 fixture = fixture.replace('struct WdExact {};','struct WdExact {uint32_t who=0,gen=0,load=0;double at=0;uintptr_t actor=0;List items,before;};')
-fixture = fixture.replace('body_meshes=true;', 'save_worker=false,body_meshes=true,skin_owner=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,copy_height=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false,refused_outfit=true;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
+fixture = fixture.replace('body_meshes=true;', 'save_worker=false,body_meshes=true,look_stays=true,skin_owner=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,copy_height=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false,refused_outfit=true;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
 fixture = fixture.replace('List items; uint64_t model=0;', 'List items,settled,own,own_cloth; uint64_t model=0,cloth_model=0; bool loaded=true,kill=false;struct {uintptr_t actor; unsigned load; List source;} played;')
 fixture = fixture.replace('uint32_t real_who=0;', '''uint32_t real_who=0,who=0;
     void changed(){assert(false);} bool tick=true,cross=false,look_in=true; double since=1;''')
@@ -117,7 +117,7 @@ float src_stature(uintptr_t){return 0;}
 """ + part(plugin,'constexpr float SRC_MIN_STATURE', '// People the adult check refused') + fn(plugin,'bool person_load(') + r"""
 bool not_offered(uint64_t){return false;}
 #include "face_copy.inc"  // WearSet::face (Copy face); no face is copied in this test
-bool fc_pending(){return false;} void fc_cancel(const char*,bool=false){}
+bool fc_pending(){return false;} void fc_cancel(const char*,bool=false){} void fc_next_gen(){}
 bool wd_face_place(uint32_t){return false;}
 struct WearSet {
     std::map<int,List> kinds,was,base; List tattoo_off; facecopy::Face face;
@@ -507,6 +507,67 @@ void pick(int k){
     assert(bp::session.verified());
 }
 void apply(int k){pick(k);bp::press(A_BP_APPLY,k);assert(!bp::preview.body);}
+// A look chosen again (GTAFits Try on of a piece already in the set, while the game shows other clothes) still goes on at
+// the F5 close after a body preset is applied, or previewed and cancelled, before the close. A body moves the set's
+// revision but changes no clothes. Without Try on, or with look_stays=0, the close leaves the game's clothes.
+void tryon_then_body(){
+    for(uint32_t who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(int then:{0,1,2,3}){  // 0 apply, 1 preview and cancel, 2 apply without Try on, 3 as 0 with look_stays=0
+        bp::forget();g_cc_undo.clear();g_cc_redo.clear();g_ol={};g_cfg={};g_cfg.look_stays=then!=3;
+        g_cc_who=g_who_played=g_subj.real_who=g_subj.who=who;
+        const bool j=who==PERSCHAR_JASON;
+        sex=j?2:1;
+        model=j?CC_DOLL_JASON:g_lucia_model;
+        g_cc.open=g_subj.on=true;g_subj.cross=g_wear_cross=false;
+        g_ol.who=who;g_ol_kick=j;
+        g_head_active=0;
+        worn=rebuild(who,{{1,base}},[](unsigned){return false;});
+        g_src_head=inspect(worn).h.h;
+        if(j){
+            for(auto& i:worn){
+                if(place(i.h)==face)i.v=0x6fa34840;
+                if(place(i.h)==hair)i.v=0x2324;
+            }
+        }else worn.push_back({0xc3705dc9u,0x2324});
+        worn.push_back({0xdc09f658,0x123});
+        worn.push_back({0x77448899,0x8899});
+        g_full_model=0;g_game_open_who=who;g_game_open_full=g_full_model;g_game_open_edit=g_full_edit;
+        g_cc.page=P_WD-3;
+        g_gt_on=true;g_game_layers={};g_wd_changed_in_subj=false;clear_outfit_pick();
+        g_wd_copy_settled=1;
+        g_wear={};
+        const int lead=j?1:2;
+        int arg=-1;
+        for(int i=0;i<int(std::size(wd::PIECES));++i){
+            const auto& p=wd::PIECES[i];
+            if(p.cat==0&&p.name&&(!p.sex||p.sex==lead)){arg=i;break;}
+        }
+        assert(arg>=0);
+        g_wear.kinds[0]={wd_arg_item(arg)};
+        g_game_open_set=g_wear.kinds;g_game_open_tattoo_off=g_wear.tattoo_off;g_game_open_clothes=wardrobe_clothes();
+        assert(game_layers(who));
+        if(then!=2){
+            gf::ui={};gf::ui.open=true;gf::ui.detail="3015";
+            gf::ui.outfit={"3015","Fixture",lead,{{gf::fullName(wd::PIECES[arg]),wd::PIECES[arg].h}}};
+            gf::match();gf::apply();
+            assert(g_wear.kinds==g_game_open_set && g_outfit_pick.current(who));
+            gf::ui={};
+        }
+        const auto gen=g_wd_gen;
+        bp::open();CcView v;bp::rows(v);
+        if(then==1){
+            pick(2);bp::press(A_BP_CANCEL,0);step(8);
+            assert(!bp::preview.body && !bp::saved.body);
+        }else{
+            apply(2);
+            assert(bp::saved.body==ids[2]);
+        }
+        assert(g_wd_gen!=gen && g_wear.kinds==g_game_open_set && g_outfit_pick.current(who)==(then<2));
+        close_visit(who);
+        assert(g_game_layers.edited==(then<2));
+        bp::forget();g_cfg={};g_cc.open=g_subj.on=false;g_cc.page=0;
+    }
+    puts("PASS a look tried on again still goes on at the F5 close after a body preset is applied or previewed, both leads; look_stays=0 as 0.42.3");
+}
 int main(){
     std::filesystem::create_directory("modmee_people");
     for(int i=0;i<8;i++){
@@ -867,6 +928,7 @@ int main(){
     saved_wardrobe();
     saved_sections();
     gtafits_tryon();
+    tryon_then_body();
     printf("PASS %d delayed slot handoffs and %d missing or duplicate mesh refusals\n",routes,4*routes);
     printf("Whole-look control (game layers off, no preset) omitted %d unrelated entries across 8 compositions\n",dropped);
     printf("After body changes, %d/%d whole-look rebuilds differ from exact live items\n",missed,protected_cases);

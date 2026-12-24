@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Built only into the hidden Garment Studio worker. No browser profile, passwords,
-// provider response bodies or access tokens are exposed to the editor or its logs.
+// Built only into modmee_online.exe (online_main.cpp), never into the converter. No browser profile,
+// passwords, provider response bodies or access tokens are exposed to the editor or its logs.
 // Sketchfab sign-in uses Modmee's own browser window (websession.hpp): the player's
 // login cookie stays inside that window's profile and is only used by the page itself.
 #include <winsock2.h>
@@ -25,6 +25,10 @@
 
 namespace mgs::models {
 namespace {
+// Signing in through the player's own browser needs a verified app registration (registration.hpp). While there is
+// none, the parts only that way uses - the loopback listener, the Credential Manager entry, opening the browser - are
+// not built into the program at all. tests/model_browser.cpp still compiles and runs the listener.
+constexpr bool AppSignIn=registration(false).enabled()||registration(true).enabled();
 std::wstring wide(const string& s){return {s.begin(),s.end()};}
 string nonce(){
     unsigned char data[32];
@@ -210,9 +214,8 @@ struct WebMarker{
 struct Client:Transport{
     bool isHub,inWindow;
     Registration app;
-    WindowsSession session;
     string token;
-    explicit Client(bool hub):isHub(hub),inWindow(!hub),app(registration(hub)),session(hub,app){}
+    explicit Client(bool hub):isHub(hub),inWindow(!hub),app(registration(hub)){}
     void configured(){
         if(inWindow)return; // the player's own login in Modmee's window: no app registration needed
         if(!app.enabled())fail("Sign-in unavailable in this build.");
@@ -224,7 +227,10 @@ struct Client:Transport{
             return;
         }
         configured();
-        token=currentGrant(session,std::time(nullptr)).bearer;
+        if constexpr(AppSignIn){
+            WindowsSession session(isHub,app);
+            token=currentGrant(session,std::time(nullptr)).bearer;
+        }
         if(token.empty())fail("Session expired. Sign in again.");
     }
     long long login(const Job& job){
@@ -247,20 +253,39 @@ struct Client:Transport{
             }
             return WebMarker().write();
         }
-        SignIn tx(isHub,app,nonce(),nonce());
-        auto form=receiveForm(isHub,tx,[](const string& url){
-            if((INT_PTR)ShellExecuteW(nullptr,L"open",wide(url).c_str(),nullptr,nullptr,SW_SHOWNORMAL)<=32)
-                fail("Could not open your browser.");
-        },GetTickCount64()+120000);
-        job.step(70,"Checking sign-in");
-        return finishGrant(app,session,[&]{
-            return request(tokenEndpoint(isHub),65536,"POST",form,true,isHub,{});
-        },[&]{
-            // Cancel or loss of the parent before acknowledgement cannot write a session.
-            job.step(95,"Finishing sign-in");
-            char ack=0;DWORD got=0;
-            return ReadFile(input,&ack,1,&got,nullptr)&&got==1&&ack=='1';
-        });
+        if constexpr(AppSignIn){
+            WindowsSession session(isHub,app);
+            SignIn tx(isHub,app,nonce(),nonce());
+            auto form=receiveForm(isHub,tx,[](const string& url){
+                if((INT_PTR)ShellExecuteW(nullptr,L"open",wide(url).c_str(),nullptr,nullptr,SW_SHOWNORMAL)<=32)
+                    fail("Could not open your browser.");
+            },GetTickCount64()+120000);
+            job.step(70,"Checking sign-in");
+            return finishGrant(app,session,[&]{
+                return request(tokenEndpoint(isHub),65536,"POST",form,true,isHub,{});
+            },[&]{
+                // Cancel or loss of the parent before acknowledgement cannot write a session.
+                job.step(95,"Finishing sign-in");
+                char ack=0;DWORD got=0;
+                return ReadFile(input,&ack,1,&got,nullptr)&&got==1&&ack=='1';
+            });
+        }else fail("Sign-in unavailable in this build.");
+    }
+    // Until when the player is signed in on this PC; 0 = not signed in.
+    long long signedIn()const{
+        if(inWindow)return WebMarker().until();
+        if constexpr(AppSignIn){
+            WindowsSession session(isHub,app);
+            return currentGrant(session,std::time(nullptr)).until;
+        }else return 0;
+    }
+    void signOut()const{
+        if(inWindow){
+            const bool cleared=web::signOut(webOptions());
+            WebMarker().erase();
+            if(!cleared)fail("Could not sign out on this PC.");
+        }
+        else if constexpr(AppSignIn)WindowsSession(isHub,app).erase();
     }
     // Requests that need the player's login run inside Modmee's signed-in window. The answers hold
     // the site's download choices or a short-lived signed file address, never a cookie.
@@ -296,12 +321,15 @@ struct Client:Transport{
         if(!path.starts_with(hub?"/api/":"/v3/"))fail("Invalid provider.");
         if(inWindow&&method=="GET"&&form.empty()&&path.starts_with("/v3/models/")&&path.ends_with("/download"))
             return webDownload(path);
-        try{return request((hub?"https://hub.vroid.com":"https://api.sketchfab.com")+path,2<<20,method,form,true,hub,token,
-            hub&&path.ends_with("/download"));}
-        catch(const Error& e){
-            if(string(e.what())=="Session expired. Sign in again.")session.erase();
-            throw;
-        }
+        const string url=(hub?"https://hub.vroid.com":"https://api.sketchfab.com")+path;
+        const bool location=hub&&path.ends_with("/download");
+        if constexpr(AppSignIn){
+            try{return request(url,2<<20,method,form,true,hub,token,location);}
+            catch(const Error& e){
+                if(string(e.what())=="Session expired. Sign in again.")WindowsSession(hub,app).erase();
+                throw;
+            }
+        }else return request(url,2<<20,method,form,true,hub,token,location);
     }
     string bytes(string url,size_t limit)override{return request(url,limit,"GET",{},false,isHub,{});}
     gtafits::Picture thumbnail(string data)override;
@@ -332,15 +360,11 @@ int runWindows(const std::map<string,string>& opts){
         }
         else if(mode=="session"){
             net.configured();
-            until=net.inWindow?WebMarker().until():currentGrant(net.session,std::time(nullptr)).until;
+            until=net.signedIn();
         }
         else if(mode=="logout"){
             net.configured();
-            if(net.inWindow){
-                const bool cleared=web::signOut(webOptions());
-                WebMarker().erase();
-                if(!cleared)fail("Could not sign out on this PC.");
-            }else net.session.erase();
+            net.signOut();
         }
         else if(mode=="search"){
             p=browse(net,hub,get("--query"),atoi(get("--sort").c_str()),get("--cursor"),job);

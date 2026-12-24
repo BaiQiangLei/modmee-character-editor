@@ -177,11 +177,14 @@ WearSet g_wear, g_wear_alt;
 bool g_wear_cross = false;
 void wd_write(FILE*, const WearSet&, const char* = "") {}
 uint32_t g_wd_gen = 0, g_load_over_gen = 0;
-struct { bool on = true; double since = 1; } g_subj;
+struct { bool on = true, cross = false; double since = 1; uint32_t real_who = PERSCHAR_LUCIA; } g_subj;
 uintptr_t copy_actor = 13;
 uintptr_t player_ptr() { return copy_actor; }
 bool g_wd_changed_in_subj = false;
 uint32_t g_cc_who = PERSCHAR_LUCIA;
+// an outfit or style chosen again in this visit (creator.inc OutfitPick, below): whose editor, who is played, the body
+uint32_t g_game_open_who = PERSCHAR_LUCIA, g_who_played = PERSCHAR_LUCIA;
+uintptr_t real_player_ptr() { return 21; }
 std::string g_cc_note;
 double g_now = 100;
 struct FsCtl { const char* key; float lo, hi; };
@@ -263,8 +266,11 @@ bool src_adult(const std::vector<Item>& w, uintptr_t, uint64_t m, std::string& w
 float src_stature(uintptr_t) { return 1.0f; }
 float frame_of(uintptr_t, uintptr_t* = nullptr) { return 1.0f; }
 
-// undo / redo as creator.inc keeps them (cc_snap_take / cc_snap_put: the face part, checked against the source in part 1)
-struct CcSnap { std::vector<float> fs; bool wd = false, fc_ok = false; uint32_t wowner = 0; bool wcross = false; facecopy::Face fc; };
+// undo / redo as creator.inc keeps them (cc_snap_take / cc_snap_put: the face part, checked against the source in part 1;
+// cc_snap_put's face part is creator.inc's own)
+bool orig_pe_on() { return g_pe.on; }
+void fc_next_gen();  // face_copy_ui.inc
+struct CcSnap { std::vector<float> fs; bool entire = false, wd = false, fc_ok = false; uint32_t wowner = 0; bool wcross = false; facecopy::Face fc; };
 CcSnap cc_snap_take()
 {
     CcSnap s;
@@ -276,8 +282,7 @@ CcSnap cc_snap_take()
 void cc_snap_put(const CcSnap& s)
 {
     for (int c = 0; c < FS_N; ++c) g_fs_v[c] = s.fs[c];
-    if (s.fc_ok && s.wowner == g_cc_who && s.wcross == g_wear_cross && !g_pe.on && g_wear.face != s.fc)
-        g_wear.face = s.fc, ++g_wd_gen, g_wd_changed_in_subj = true;
+@@SNAP_FACE@@
 }
 std::vector<CcSnap> g_cc_undo, g_cc_redo;
 int g_cc_undo_key = 0;
@@ -300,12 +305,13 @@ bool fc_on_looks() { return false; }
 bool fc_resting() { return g_wear.face.on() && cc_look_now() != -1 && !fc_on_looks(); }
 bool wd_face_ready(const facecopy::Face&) { return true; }
 // the story checks (story_repair.inc story_ok_plain: the story character's own body; the whole look's parts are not modelled)
-struct { bool enabled = false, copy_any_sex = false; uint64_t src_model = 0, head_model = 0; } g_cfg;
+struct { bool enabled = false, copy_any_sex = false, look_stays = true; uint64_t src_model = 0, head_model = 0; } g_cfg;
 constexpr uint64_t DEFAULT_SOURCE_MODEL = 0xb2;
 struct { uint32_t who = 0; std::vector<Item> items; } g_ol;
 std::vector<Item> g_src_items;
 bool story_ok_plain(uint32_t who, const std::vector<Item>& items) { return story_body::own(who, story_body::inspect(items)); }
 @@WEAR_UI_CHECK@@
+@@OUTFIT_PICK@@
 @@FACE_UI@@
 @@IMPEX_RECS@@
 
@@ -946,6 +952,57 @@ int main(int argc, char** argv)
         facecopy::g_head_keys = false;
     }
 
+    // ---- an outfit or style chosen again (Try on of pieces already in the set, a saved outfit or character) still goes on
+    // at the F5 close after a face is copied and kept, previewed and cancelled, or taken off with Restore original face:
+    // the face moves the set's revision but changes no clothes. A mark that is no longer current stays so.
+    for (uint32_t who : {PERSCHAR_LUCIA, PERSCHAR_JASON})
+        for (int step = 0; step < 3; ++step) {  // 0 copy a face and keep it, 1 preview one and cancel it, 2 Restore original face
+            fresh(who);
+            const uint64_t donor = who == PERSCHAR_JASON ? ANDY : MIA;
+            if (step == 2) CHECK(copy_person(donor) && fc_press(plain(A_FC_KEEP), 0) && g_wear.face.on());
+            g_game_open_who = g_who_played = g_subj.real_who = who;
+            g_outfit_pick = {real_player_ptr(), who, g_load_over_gen, g_wd_gen, 1ull << 0};  // as su_mark_outfit leaves them
+            g_style_pick = {real_player_ptr(), who, g_load_over_gen, g_wd_gen, 1ull << 36};
+            CHECK(g_outfit_pick.current(who) && g_style_pick.current(who));
+            const uint32_t gen = g_wd_gen;
+            if (step < 2) CHECK(copy_person(donor) && fc_pending());
+            CHECK(fc_press(plain(step == 0 ? A_FC_KEEP : step == 1 ? A_FC_CANCEL : A_FC_RESTORE), 0) && !fc_pending());
+            CHECK(g_wd_gen != gen && g_wear.face.on() == (step == 0) && g_outfit_pick.current(who) && g_style_pick.current(who));
+        }
+    // ... and through Undo (Ctrl+Z), or Undo and Redo (Ctrl+Y), of that face step (creator.inc cc_snap_put's face part)
+    for (uint32_t who : {PERSCHAR_LUCIA, PERSCHAR_JASON})
+        for (int step = 0; step < 4; ++step) {  // a face kept, then 0 Undo, 1 Undo and Redo; Restore original face, then 2 Undo, 3 Undo and Redo
+            fresh(who);
+            const uint64_t donor = who == PERSCHAR_JASON ? ANDY : MIA;
+            const bool restore = step >= 2, redo = step % 2;
+            if (restore) CHECK(copy_person(donor) && fc_press(plain(A_FC_KEEP), 0) && g_wear.face.on());
+            g_cc_undo.clear(), g_cc_redo.clear();
+            g_game_open_who = g_who_played = g_subj.real_who = who;
+            g_outfit_pick = {real_player_ptr(), who, g_load_over_gen, g_wd_gen, 1ull << 0};
+            g_style_pick = {real_player_ptr(), who, g_load_over_gen, g_wd_gen, 1ull << 36};
+            if (!restore) CHECK(copy_person(donor) && fc_pending());
+            CHECK(fc_press(plain(restore ? A_FC_RESTORE : A_FC_KEEP), 0) && !fc_pending() && g_cc_undo.size() == 1);
+            const uint32_t gen = g_wd_gen;
+            cc_undo(false);
+            if (redo) cc_undo(true);
+            CHECK(g_wd_gen != gen && g_wear.face.on() == (restore != redo) && g_outfit_pick.current(who) && g_style_pick.current(who));
+        }
+    fresh();
+    g_game_open_who = g_who_played = g_subj.real_who = PERSCHAR_LUCIA;
+    g_outfit_pick = {real_player_ptr(), PERSCHAR_LUCIA, g_load_over_gen, g_wd_gen - 1, 1ull << 0};  // chosen before a later change
+    CHECK(!g_outfit_pick.current(PERSCHAR_LUCIA) && copy_person(MIA) && fc_press(plain(A_FC_CANCEL), 0) && !g_outfit_pick.current(PERSCHAR_LUCIA));
+    CHECK(copy_person(MIA) && fc_press(plain(A_FC_KEEP), 0) && g_wear.face.on());
+    cc_undo(false);
+    CHECK(!g_wear.face.on() && !g_outfit_pick.current(PERSCHAR_LUCIA));
+    // look_stays=0 (modmee.ini): as in 0.42.3, the face step ends the choice
+    fresh();
+    g_cfg.look_stays = false;
+    g_game_open_who = g_who_played = g_subj.real_who = PERSCHAR_LUCIA;
+    g_outfit_pick = {real_player_ptr(), PERSCHAR_LUCIA, g_load_over_gen, g_wd_gen, 1ull << 0};
+    CHECK(g_outfit_pick.current(PERSCHAR_LUCIA) && copy_person(MIA) && fc_press(plain(A_FC_KEEP), 0) && !g_outfit_pick.current(PERSCHAR_LUCIA));
+    g_cfg.look_stays = true;
+    clear_outfit_pick();
+
     printf("%s: %d face checks passed, %d failed\n", fail_n ? "FAIL" : "PASS", pass_n, fail_n);
     return fail_n ? 1 : 0;
 }
@@ -965,9 +1022,16 @@ def build_and_run():
         return
     saved_head = between(plugin, "bool head_on()", "bool body_side(")
     assert saved_head
+    mark = between(creator, "struct OutfitPick {", "bool wardrobe_edited(")  # an outfit or style chosen again (fc_next_gen keeps it)
+    assert mark
+    snap_face = between(snap_put, "    if (!s.entire && s.fc_ok", "\n    }\n")  # Undo / Redo of a face step
+    if not snap_face:
+        check("face code builds and runs offline", False, "the face part of creator.inc's cc_snap_put not found")
+        return
     ui = face_ui.replace("bool cc_face_wait();  // (below)", "")
     writer = between(wear, "void wd_write_both(", "// ---- The editor's wardrobe pages")
-    code = CPP.replace("@@WEAR_UI_CHECK@@", writer + saved_head + check_block).replace("@@FACE_UI@@", ui).replace("@@IMPEX_RECS@@", recs)
+    code = CPP.replace("@@WEAR_UI_CHECK@@", writer + saved_head + check_block).replace("@@OUTFIT_PICK@@", mark).replace("@@FACE_UI@@", ui)
+    code = code.replace("@@IMPEX_RECS@@", recs).replace("@@SNAP_FACE@@", snap_face + "\n    }")
     code = code.replace("g_wear.kinds == fresh_kinds()", "g_wear.kinds == std::map<int, std::vector<Item>>{{1, {{HAIR, 3}, {SHIRT, 1}}}}")
     compiler = shutil.which("clang++") or shutil.which("g++")
     if not compiler:

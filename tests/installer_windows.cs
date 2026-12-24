@@ -169,7 +169,7 @@ class InstallerTests
         Directory.CreateDirectory(work);
         string data=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"payload");
         files=new Payload(data);
-        Expect(files.Verify()==24,"payload count");
+        Expect(files.Verify()==25,"payload count");
         ShapeChecks();
         var channel=System.Net.WebExceptionStatus.SecureChannelFailure;
         var trust=System.Net.WebExceptionStatus.TrustFailure;

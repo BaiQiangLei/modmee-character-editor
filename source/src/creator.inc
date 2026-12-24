@@ -56,6 +56,7 @@ double g_cc_save_at = 0;
 #include "wear.inc"
 bool fc_pending();                                   // face_copy_ui.inc: a copied face is being previewed (Keep / Cancel)
 void fc_cancel(const char* why, bool said = false);  // face_copy_ui.inc: the preview given back
+void fc_next_gen();                                  // face_copy_ui.inc: the set's revision moves with the face
 
 #ifdef MODMEE_ANATOMY
 // The genitals' own controls: 8 body controls of the male lower
@@ -3838,7 +3839,7 @@ void cc_snap_put(const CcSnap& s, bool save)
     if (!s.entire && s.fc_ok && s.wowner == g_cc_who && s.wcross == g_wear_cross && !orig_pe_on() && g_wear.face != s.fc) {
         logf("creator: undo/redo - the face goes back to %s", s.fc.on() ? s.fc.name.c_str() : "the character's own");
         g_wear.face = s.fc;
-        ++g_wd_gen;
+        fc_next_gen();  // as a face kept or taken off: a look or style chosen again earlier in this visit stays chosen again
         g_wd_changed_in_subj = true;
     }
     if (s.cmf_ok && s.wowner == g_cc_who && !orig_pe_on())
@@ -7963,6 +7964,9 @@ struct OutfitPick {
     }
 } g_outfit_pick, g_style_pick;
 void clear_outfit_pick() { g_outfit_pick = {}; g_style_pick = {}; }
+// look_stays (0.42.4): the choice goes on counting after a later change of the visit that does not undo it. Every place that
+// moves the set's revision on asks this first. 0: as in 0.42.3, the first later change ends it
+bool pick_stays(const OutfitPick& pick) { return g_cfg.look_stays && pick.current(g_cc_who); }
 bool wardrobe_edited(uint32_t who)
 {
     return g_game_open_who==who && g_cc_who==who &&
@@ -13005,9 +13009,10 @@ void wd_refit_saved(int k, Item p)
 }
 void su_wd_touched()  // the set changed under the try-on: the copy follows
 {
-    const bool refit = g_outfit_pick.current(g_cc_who);
+    const bool refit = g_outfit_pick.current(g_cc_who), restyle = pick_stays(g_style_pick);
     ++g_wd_gen;
     if (refit) g_outfit_pick.revision = g_wd_gen;
+    if (restyle) g_style_pick.revision = g_wd_gen;
     wd_follow_wrist_removal();  // uncovering a shirt or putting its jacket back
     if (g_pe.on)
         g_pe.changed();
@@ -13016,6 +13021,11 @@ void su_wd_touched()  // the set changed under the try-on: the copy follows
         g_wd_changed_in_subj = true;
     }
 }
+// The choices made again, as they stood when a try-on began: a piece looked at and given back is no change of the visit.
+struct {
+    OutfitPick outfit, style;
+    bool outfitOn = false, styleOn = false;
+} g_sup_picks;
 // A click before the preview delay follows the same rule as Keep.
 void su_wardrobe_press(int act, int arg, int chip, const std::vector<Item>& original)
 {
@@ -13039,6 +13049,10 @@ void su_prev_back(const char* why)
             g_wd_changed_in_subj = g_sup.subj_changed;  // (12-10: looked at and given back is no change of the visit)
         else
             g_pe.dirty = g_sup.pe_dirty;  // looked at, given back: nothing to save from it
+        g_outfit_pick = g_sup_picks.outfit;
+        g_style_pick = g_sup_picks.style;
+        if (g_sup_picks.outfitOn) g_outfit_pick.revision = g_wd_gen;
+        if (g_sup_picks.styleOn) g_style_pick.revision = g_wd_gen;
     }
     if (g_cc_note.rfind("Trying on ", 0) == 0)  // "... Enter keeps it" no longer holds
         g_cc_note.clear();
@@ -13079,9 +13093,21 @@ void su_undo_wd_put(const std::map<int, std::vector<Item>>& kinds, uint32_t owne
     if (!su_undo_wd_take(now, o, c, &removed) || (now == kinds && removed == off))
         return;
     su_prev_back("undo");
+    // Undoing a later pick keeps a choice made again whose kinds it leaves as they are; undoing that choice drops it.
+    const auto kept = [&](const auto& pick) {
+        if (!pick_stays(pick)) return false;
+        for (int k = 0; k < 64; ++k)
+            if (pick.includes(k) && (g_wear.kinds.count(k) != kinds.count(k) ||
+                                     (kinds.count(k) && g_wear.kinds.at(k) != kinds.at(k))))
+                return false;
+        return true;
+    };
+    const bool outfit = kept(g_outfit_pick), style = kept(g_style_pick);
     g_wear.kinds = kinds;
     g_wear.tattoo_off = off;
     ++g_wd_gen;
+    if (outfit) g_outfit_pick.revision = g_wd_gen;
+    if (style) g_style_pick.revision = g_wd_gen;
     wd_undo_picks(now);
     g_wd_changed_in_subj = true;
     g_sup.clear_focus();
@@ -13181,6 +13207,7 @@ void su_prev_tick(const CcView& v, int clicked = -1)
     if (effect == SuPrev::Effect::Begin) {
         g_sup.originalHair = wd_worn_choice(g_sup.saved,31);
         g_sup.originalHat = wd_worn_choice(g_sup.saved,17);
+        g_sup_picks = {g_outfit_pick, g_style_pick, pick_stays(g_outfit_pick), pick_stays(g_style_pick)};
     }
     {
         struct WatchBase {

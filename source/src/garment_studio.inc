@@ -4,6 +4,7 @@
 // Lucia or Jason, adjust it, see a private preview, save it by name and wear it - all inside F5.
 //  - The heavy work runs in modmee_core\modmee_garment.exe: no window, below normal priority, in a job object that
 //    ends it with the game, on Cancel or past 2 GiB. The game thread never waits: a reader thread takes its lines.
+//  - F5 -> Models starts modmee_core\modmee_online.exe the same way: it alone talks to Sketchfab and VRoid Hub.
 //  - The picked file is read where it is (never copied); outputs stay in plugins\modmee_garments.
 //  - Wearing uses the existing additem path (local_garment.inc): a NEW wardrobe piece copied from a donor, bound to a
 //    spare host slot. The donor, other people wearing it and the game's files are untouched. Only the played lead the
@@ -36,7 +37,7 @@ struct Runner {
 std::unique_ptr<Runner> g_run;
 gtafits::Picture g_local_avatar;
 
-std::filesystem::path exe_path() { return g_dir / L"modmee_core" / L"modmee_garment.exe"; }
+std::filesystem::path exe_path(bool online) { return g_dir / L"modmee_core" / (online ? L"modmee_online.exe" : L"modmee_garment.exe"); }
 
 void read_lines(Runner* r)
 {
@@ -159,10 +160,12 @@ bool start(const std::vector<std::string>& args, std::string& why)
         return false;
     }
     if(!args.empty() && args[0]=="inspect")g_local_avatar.reset();
-    const auto exe = exe_path();
+    const bool online = !args.empty() && args[0] == "models";
+    const auto exe = exe_path(online);
     std::error_code ec;
     if (!std::filesystem::is_regular_file(exe, ec)) {
-        why = "modmee_garment.exe is missing from plugins\\modmee_core (reinstall this build)";
+        why = online ? "modmee_online.exe is missing from plugins\\modmee_core (reinstall this build)"
+                     : "modmee_garment.exe is missing from plugins\\modmee_core (reinstall this build)";
         return false;
     }
     std::wstring cmd = quote(exe.wstring());
@@ -252,7 +255,7 @@ bool start(const std::vector<std::string>& args, std::string& why)
     Runner* rp = r.get();
     r->th = std::thread(reader, rp);
     g_run = std::move(r);
-    logf("garment studio: converter started (pid %lu): %s", pi.dwProcessId, args.empty() ? "" : args[0].c_str());
+    logf("garment studio: %s started (pid %lu): %s", online ? "online part" : "converter", pi.dwProcessId, args.empty() ? "" : args[0].c_str());
     return true;
 }
 void cancel()
