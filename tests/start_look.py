@@ -22,12 +22,14 @@ between = plugin[behind + len(start):plugin.index("    cc_tick_part();  // creat
 early = cut(between, "        if (g_stage == Stage::WaitModel && g_now >= next_req) {  // requests only", "        }\n        return;\n    }\n")
 assert "return" not in early and between.count("Stage::") == 1, "a step in front of the editor depends on the look"
 looks = cut(plugin, "    const bool rests = ", "    if (!is_lucia) {") if have else ""
-kit = cut(plugin, "    if (rests && g_cfg.enabled)\n", "else if (g_cap != Cap::None") + "else if(true)" if have else "if(true)"
+given = src / "look_given_up.inc"  # 0.42.9: with it nobody waits for that look any more; F5 must go on and nothing be put on, with and without it
+kit = cut(plugin, "    if (rests && look_wanted())\n" if given.exists() else "    if (rests && g_cfg.enabled)\n", "else if (g_cap != Cap::None") + \
+    "else if(true)" if have else "if(true)"
 
 program = faults + r"""
 enum class Stage{Init,WaitModel,BuildSrc,Ready,Broken};Stage g_stage=Stage::BuildSrc;
 uintptr_t g_base=1;double g_now=100,g_next=0;
-struct{bool look_keeps_f5=true,enabled=true;uint64_t src_model=1,head_model=0;float period=1;}g_cfg;
+struct{bool look_keeps_f5=true,look_given_up=true,enabled=true;uint64_t src_model=1,head_model=0;float period=1;}g_cfg;
 uint64_t g_src_active=1,g_head_active=0;bool g_src_force=false,g_pool_ok=true,g_spawn_ok=true;int g_build_tries=0,g_spawn_fails=0;
 std::string g_cc_later_note;std::vector<std::string> lines;
 void logf(const char* f,...){char b[700];va_list v;va_start(v,f);vsnprintf(b,sizeof b,f,v);va_end(v);lines.push_back(b);if(getenv("SHOW"))puts(b);}
@@ -41,7 +43,7 @@ void source_reset(){++resets;g_src_active=g_cfg.src_model;g_stage=Stage::WaitMod
 void cc_failed_look(){++closed;}void hh_clear_targets(){}void tk_lap(const char*){}
 void keep_src(){++kept;}void dress_copies(int){++copies;}bool src_lost_fresh(){return false;}
 #define STEADY_VITAL(name,...) do{__VA_ARGS__}while(0)
-""" + rest + r"""
+""" + rest + (given.read_text() if given.exists() else "") + r"""
 void code_changed(){""" + code + r"""}
 void no_script(){""" + tries + r"""}
 void not_made(){""" + fails + r"""}
@@ -75,10 +77,13 @@ int gives_up(const char* name,void(*step)(),int times){
 }
 int main(){
     int bad=0;
+    for(const bool on:{true,false}){
+    g_cfg.look_given_up=on;
     g_spawn_ok=false;bad+=gives_up("the game makes a character in another way",code_changed,1);g_spawn_ok=true;
     bad+=gives_up("no script can make it",no_script,20001);
     bad+=gives_up("three times not made",not_made,3);
     bad+=gives_up("three times without clothes",no_clothes,3);
+    }
     return bad!=0;
 }
 """

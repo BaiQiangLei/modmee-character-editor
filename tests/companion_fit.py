@@ -19,6 +19,7 @@ host=r'''
 #include <atomic>
 #include <string>
 #include <thread>
+#include <immintrin.h>
 #include "core/body_finish.hpp"
 double g_now=10;
 bool g_bs_on=false,g_load_now=false;
@@ -173,6 +174,31 @@ void crowd(){
         fresh(0);pose(0);
         after+=check(0)!=0;  // ... and the step of the slider arrives with the next tick, also when nobody touches it again
     }
+    int gaps[2]{},passes[2]{};
+    for(int way=0;way<2;++way){  // the body is posed again and again while the script asks (1: the world, every tick) or a slider is drawn (0: F5)
+        start();
+        if(way)cf_sync(g_cf_tracks[0],{player_ptr()},g_finish,true,false);
+        std::atomic<bool> stop{false},on{false};
+        std::thread body([&]{
+            const int calf=st_bone_id("bm_l_calf");
+            while(!stop.load()){
+                float* scale=buf[0].local[calf]+8;
+                scale[1]=scale[2]=1;  // the game's own pose
+                cf_pose(uintptr_t(&sk[0]));
+                gaps[way]+=!(scale[1]>1.2f);++passes[way];
+                on.store(true);
+            }
+        });
+        while(!on.load())std::this_thread::yield();
+        for(int n=0;n<4000;++n){
+            g_now+=.0001;
+            if(way)cf_sync(g_cf_tracks[0],{player_ptr()},g_finish,true,false);
+            else {g_finish.v[finish::CalfL]=125+n%11;script();}
+            for(volatile int k=0;k<300;k=k+1){}
+        }
+        stop.store(true);body.join();
+    }
+    printf("crowd: %d of %d passes without the sliders while one is drawn, %d of %d while the world only asks\n",gaps[0],passes[0],gaps[1],passes[1]);
     cf_fault();settings[0]=kept;played=was;
     for(int i=0;i<3;++i)fresh(i);
     printf("crowd: %d of 4000 poses without the sliders beside another person's, %d of 2 when the script came in the middle, %d of 2 steps lost\n",alone,met,after);

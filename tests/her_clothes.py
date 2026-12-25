@@ -25,6 +25,7 @@ def fn(text, start):
 
 
 new = (src / "her_clothes.inc").exists()
+given = (src / "look_given_up.inc").exists()      # 0.42.9: who waits for her look asks look_wanted()
 code = r"""
 #include <algorithm>
 #include <cmath>
@@ -79,7 +80,7 @@ void logf(const char* f, ...) { char b[900]; va_list a; va_start(a, f); vsnprint
 // ---- the settings and the state of the look machine ----
 constexpr uint64_t DEFAULT_SOURCE_MODEL = 1;
 constexpr uint32_t SRC_NOISE_LAYER = 5, SRC_GLASSES = 6;
-struct { bool enabled = false, body_meshes = true, frame = false, glasses = true, skip_noise = true, own_clothes_back = true, lucia_clothes_back = true;
+struct { bool enabled = false, body_meshes = true, frame = false, glasses = true, skip_noise = true, own_clothes_back = true, lucia_clothes_back = true, look_keeps_f5 = true, look_given_up = true;
          uint64_t src_model = 0, head_model = 0; std::set<uint32_t> skip; } g_cfg;
 bool src_default() { return g_cfg.src_model == DEFAULT_SOURCE_MODEL; }
 bool a_mans_look = false, whole = true;
@@ -185,10 +186,12 @@ code += fn(orig, "void orig_cancel(uint32_t who)\n{") + fn(orig, "std::string or
 code += fn(orig, "std::vector<Item> reset_outfit(") + fn(orig, "std::vector<Item> reset_body(")
 code += fn(orig, "void orig_tick_one(OrigDue& d)\n{")
 code += part(plugin, "std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)\n{", "    const bool cross = src_cross() && !src_default();") + "    return lucia_in;\n}\n"
+if given:
+    code += "enum class Stage { Ready, Broken } g_stage = Stage::Ready;\nbool g_pool_ok = true;\n#include \"look_given_up.inc\"\n" + part(plugin, "bool look_rests() {", "\n") + "\n"
 code += "void look_step(Ped ped, uintptr_t pptr, bool is_lucia, uint32_t who)\n{\n"
 code += part(plugin, "    if (coll_valid(g_pending)) {\n        using Decision=LookBackend1021::Decision;", "    if (g_stage == Stage::WaitModel) {")
 code += "    if (!is_lucia) return;\n"
-code += part(plugin, "    if (!g_cfg.enabled) {\n        // Load and subsequent re-dresses are checked", "        // the character creator works on Lucia herself too") + "        return;\n    }\n"
+code += part(plugin, f"    if (!{'look_wanted()' if given else 'g_cfg.enabled'}) {{\n        // Load and subsequent re-dresses are checked", "        // the character creator works on Lucia herself too") + "        return;\n    }\n"
 code += part(plugin, "    g_was_enabled = true;\n    g_own_back_real = false;", "    // Never learn the outgoing player's pieces")
 code += part(plugin, "    if (!game_layers(PERSCHAR_LUCIA)) {\n        own_learn(now);", "    // The wardrobe owns the entire close")
 code += "    const auto want = want_from_plain(now);\n    if (orig_sorted(want) != orig_sorted(now)) dress(ped, want, \"the look\");\n}\n"
@@ -369,13 +372,20 @@ int main()
     // 21 the log says it once per body
     start(); f5(); look(VICKI); shut(); f5(); original(); shut();
     check("one log line for the copy and one for her", said("Lucia's own look again") == 2 && said("come off the editor's copy") == 1);
+#ifdef GIVEN
+    // 22 her look could not be read (0.42.9, look_given_up): she stays herself in her own clothes, and somebody chosen after it comes off again as ever
+    start(); { const int n = asked; g_stage = Stage::Broken; g_cfg.src_model = DEFAULT_SOURCE_MODEL; g_cfg.enabled = true; run();
+        check("a look that was given up: nothing goes on, her clothes stay", asked == n && wears(1, HERS) && herself(1) && !look_wanted()); }
+    g_stage = Stage::Ready; f5(); look(VICKI, 78); shut(); f5(); original(); shut();
+    check("somebody chosen after it, then the original: her own clothes", wears(1, HERS) && herself(1));
+#endif
     printf("%d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
 """
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / "her"
-    subprocess.run(["clang++", "-std=c++20", "-O0", "-w", "-fsanitize=address,undefined", *(["-DNEW"] if new else []), "-I", src,
+    subprocess.run(["clang++", "-std=c++20", "-O0", "-w", "-fsanitize=address,undefined", *(["-DNEW"] if new else []), *(["-DGIVEN"] if given else []), "-I", src,
                     "-x", "c++", "-", "-o", exe], input=code, text=True, check=True)
     subprocess.run([exe], check=True)
 print("PASS Lucia gets her own clothes back")

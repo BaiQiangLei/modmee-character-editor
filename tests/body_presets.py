@@ -262,7 +262,7 @@ struct {
 """ + part(gate,'    void commit(uint32_t w, uintptr_t p, uint32_t gen, bool clothing', "    // The editor's outfit is a single change") + r"""
     bool keep(uint32_t,uintptr_t,uint32_t)const{return !edited;}
 } g_game_layers;
-""" + fn(gate,'bool game_layers(uint32_t who)\n{') + fn(gate,'const char* gt_why_not(') + r"""
+""" + fn(gate,'bool game_layers(uint32_t who)\n{') + "bool look_wanted(){return g_cfg.enabled;}  // look_given_up.inc: tests/look_given_up.py\n" + fn(gate,'const char* gt_why_not(') + r"""
 bool gt_preview_piece(Item){return false;}
 """ + part(gate,'struct ShowerOutfit {','ShowerOutfit g_shower;') + fn(gate,'bool keep_whole_layers(') + fn(gate,'std::vector<Item> retain_layers(') + r"""
 std::string g_custom_text;

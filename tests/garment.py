@@ -170,6 +170,7 @@ Handle real_player_ped(){return {};}
 WearSet g_wear;
 const WearSet* wd_confirmed_for_save(const WearSet*);
 struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false,refused_outfit=true,f5_close_sure=true,f5_close_kept=true,look_stays=true,game_jewels=true,pages_beside=false,game_outfit_wins=true,saved_cut=true;}g_cfg;
+bool look_wanted(){return g_cfg.enabled;}  // look_given_up.inc: tests/look_given_up.py
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;Handle h;}g_subj;

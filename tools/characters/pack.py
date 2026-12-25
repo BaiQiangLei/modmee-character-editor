@@ -10,7 +10,7 @@ if __name__=='__main__':
     needs.check('--browser-job' in sys.argv)
 from gta6imp import writer as W, wctexture as T
 from gta6imp.name64 import name64
-from tools import wholechar, custom_rig, simplify, verify_wholechar, model_palette
+from tools import wholechar, custom_rig, simplify, verify_wholechar, model_palette, fingers
 from tools.local_gltf import assembled
 import pool as tx
 import slot_contract
@@ -251,6 +251,17 @@ def local_vrm_credit(path,digest):
     return json.dumps(dict(source='Local file / independently acquired',file=path.name,
                      sha256=digest,adaptation='Modmee FR1 fit',meta=meta),ensure_ascii=False,indent=2)
 
+def switched_on(plugins,key,missing):
+    """A switch of modmee.ini, read as Modmee reads it: the last line with its name counts, and without one the value it starts with.
+    A settings file from before the switch has no such line, and setup leaves the file as it is."""
+    try:
+        with open(plugins/'modmee.ini','rb') as f:raw=f.read(1<<20)
+    except OSError:return missing
+    # Windows may have saved the file, or some of its lines, as UTF-16: names and values are plain letters, each with a zero byte.
+    text=raw.replace(b'\0',b'').removeprefix(b'\xff\xfe').removeprefix(b'\xfe\xff').decode('utf-8-sig','ignore')
+    found=re.findall(r'^[ \t]*'+re.escape(key)+r'[ \t]*=(.*)$',text,re.M)
+    return found[-1].strip() in ('1','true','on','yes') if found else missing
+
 def browser_input(path,digest,job,static,finished=False):
     from tools import local_gltf
     require(job.is_dir() and not job.is_symlink(),'Invalid review folder')
@@ -305,7 +316,7 @@ def import_notes(stage):
     found=sorted((stage/'converted').glob('*/credit.json'))
     if len(found)!=1:return {}
     said=json.loads(found[0].read_text(encoding='utf-8'))
-    names=('left_out','brought_along','placed_joints','turned','bones_found_by','see_through','simplified')
+    names=('left_out','brought_along','placed_joints','turned','bones_found_by','see_through','simplified','fingers')
     return {k:said[k] for k in names if said.get(k)}
 
 def check_duplicate(folder,credit):
@@ -354,6 +365,8 @@ def main():
                         help='The model is already skinned to the game skeleton with its bone names: keep shape and weights')
     parser.add_argument('--limbs-on-joints',action='store_true',
                         help='Experimental: place arms and legs on the joints of the game, not where 0.41.2 did')
+    parser.add_argument('--fingers',action='store_true',
+                        help='Fingers on the finger joints of the game, not on the hand, whatever modmee.ini says (imported_fingers)')
     parser.add_argument('--set',action='append',default=[],metavar='INDEX=RRGGBB')
     parser.add_argument('--edit',type=Path,metavar='NEW.glb',help='Edit via F5, save a new GLB and import it')
     parser.add_argument('--region',action='append',default=[],metavar='INDEX:Name=MASK.png')
@@ -383,6 +396,9 @@ def main():
                     if k not in ('browser_job','browser_sha','model','rig','plugins','static','finished','limbs_on_joints')),
                 'The browser can only create a new slot')
     wholechar.LIMBS_ON_JOINTS=args.limbs_on_joints
+    # The switch itself is read, for an import from F5 (its converter program hands over what it did in 0.42.7) and for one by hand.
+    # A check does what the import would do.
+    fingers.ON=args.fingers or (switched_on(args.plugins,'imported_fingers',True) if args.plugins else args.check)
     if args.finished and (args.static or args.joint or args.clothing or args.fit_clothing or args.fit_native or args.accessory or
                           args.select is not None):
         parser.error('--finished takes a model on the game skeleton: no --static, --joint or clothing layers')
@@ -456,7 +472,7 @@ def main():
         snapshot,credit=browser_input(args.model,args.browser_sha,args.browser_job,args.static,args.finished)
     require((root/'modmee.asi').is_file(),'Install the current Modmee release first')
     template=module_template(root)
-    installation.check_catalogue(root/'modmee_people.txt')
+    people=installation.catalogue(root)
     folder.mkdir(exist_ok=True)
     require(not folder.is_symlink() and folder.resolve().parent==root,'Invalid character folder')
     if credit:check_duplicate(folder,credit)
@@ -483,7 +499,7 @@ def main():
         ready.mkdir()
         for n in ['asked.txt','kits','pack','diffuse.png','custom.txt']:
             (stage/n).rename(ready/n)
-        shutil.copyfile(root/'modmee_people.txt',ready/'modmee_people.txt')
+        shutil.copyfile(people,ready/'modmee_people.txt')
         if credit:
             _,current=browser_input(args.model,args.browser_sha,args.browser_job,args.static,args.finished)
             require(current==credit,'Model changed while fitting')

@@ -49,7 +49,8 @@ parts = {
             skin('constexpr int SK_WHO', 'uintptr_t sk_find(') +
             skin('int sk_zone_of(', 'void sk_sort_cb(') +
             skin('SkList g_sk_notex', 'uint64_t sk_tex_of('),
-    'apply': skin('struct SkLim {','uint64_t sk_model_of(') +
+    'apply': 'bool look_wanted(){return g_cfg.enabled;}  // look_given_up.inc: tests/look_given_up.py\n' +
+             skin('struct SkLim {','uint64_t sk_model_of(') +
              skin('bool sk_story_model(', '// every ped in the game') +
              skin('struct SkTally {','// ---- script thread') +
              skin('const UnColour* sk_sample('),

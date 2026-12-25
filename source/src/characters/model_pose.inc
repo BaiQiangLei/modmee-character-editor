@@ -52,6 +52,7 @@ struct Link : Mapping {
         src=a.obj;dst=b.obj;sc=int(a.count);dc=int(b.count);count=0;
         if(!rd(a.obj+0x18,sourcePart)||!rd(b.obj+0x18,part)||!part||!sourcePart)return false;
         if(add(a,b,"skel_root",true) && garment)root=joint[0].target;
+        if(!garment && g_cfg.imported_turns)add(a,b,"root",true);  // the bone above it: what turns there turns the whole body
         if(!add(a,b,"skel_pelvis",true)||!add(a,b,"skel_head")||
            !add(a,b,"skel_l_upperarm")||!add(a,b,"skel_r_upperarm")||
            !add(a,b,"skel_l_thigh")||!add(a,b,"skel_r_thigh"))return false;
@@ -64,7 +65,9 @@ struct Link : Mapping {
             for(auto* group:{"skel","bm"})for(auto* bone:{"clavicle","upperarm","forearm","hand","thigh","calf","foot","toe0","toe1"}){
                 snprintf(name,sizeof name,"%s_%s_%s",group,side,bone);add(a,b,name);
             }
-            if(!garment || layerKind>14)for(int i=0;i<5;i++)for(int j=0;j<3;j++){
+            // A finger has four joints, the thumb three. Skin on the last one: only on a character imported with imported_fingers=1.
+            const int last=!garment && g_cfg.imported_fingers?4:3;
+            if(!garment || layerKind>14)for(int i=0;i<5;i++)for(int j=0;j<last;j++){
                 snprintf(name,sizeof name,"skel_%s_finger%d%d",side,i,j);
                 add(a,b,name);
             }

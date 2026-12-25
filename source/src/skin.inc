@@ -1393,7 +1393,7 @@ SkLocal sk_local()
         return model_adult(m) && !model_child(m) && wd_sex_of_model(m) == (j ? 2 : 1);
     };
     if (j ? (ol_busy() || (ol_on() && (g_ol.who != who || g_ol.read_only || !g_ol.loaded || !eligible(g_ol.model)))) :
-        (g_cfg.enabled && (g_stage != Stage::Ready || g_src_active != g_cfg.src_model || !eligible(g_src_active) ||
+        (look_wanted() && (g_stage != Stage::Ready || g_src_active != g_cfg.src_model || !eligible(g_src_active) ||
          (head_on() && (g_head_active != g_cfg.head_model || !eligible(g_head_active)))))) return local;
     const auto ped = player_ped();
     if (!ped.valid() || ped_ptr_by_handle(ped) != actor) return {};

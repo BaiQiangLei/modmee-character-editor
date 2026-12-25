@@ -384,7 +384,7 @@ def outline(j,b,mat,limit):
     return field,(sampler.get('wrapS',10497),sampler.get('wrapT',10497))
 
 
-def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,garment=False,normals=None,finished=False,cap=None):
+def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,garment=False,normals=None,finished=False,cap=None,digits=None):
     from tools import vertex_colour,cutout,parts,simplify
     j,b=read_glb(path,static,scene)
     graph=scene_graph(j)
@@ -403,6 +403,14 @@ def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes
         tables,joints=native.tables(j,b,graph)
         names=joints.names
     else:tables,joints,body=rig(j,b,names,overrides or {},graph)
+    columns=len(names)
+    if digits is not None and body is not None:
+        # The joints of the fingers get weights of their own behind those of the main joints (tools/fingers.py).
+        from tools import fingers
+        tables,found=fingers.split(j,b,graph,body,tables)
+        if found is not None:
+            digits.append(found)
+            columns=found.columns
     from tools import model_shapes,model_palette
     if palette is not None or editor is not None:
         available=model_palette.catalog(j,graph[2])
@@ -499,7 +507,7 @@ def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes
             idx,wt=idx[used],wt[used]
             g=np.asarray(remap)[idx]
             require(not np.any((g<0)&(wt>0)),'unmapped weighted joint')
-            w=np.zeros((len(used),len(names)))
+            w=np.zeros((len(used),columns))
             np.add.at(w,(np.arange(len(used))[:,None],np.maximum(g,0)),wt)
             totals=w.sum(1,keepdims=True)
             require(np.all(totals<2),'missing or invalid weights')
@@ -664,7 +672,9 @@ def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None
     digest=W.sha(path)
     normals=[]
     require(not finished or not (static or clothes),'a finished model takes no auto-rig and no extra layers')
-    j,data,pivots,attrs,paint,changes=adapt(path,W.NAMES,overrides,static,large,scene,shapes,palette,editor,normals=normals,finished=finished,cap=cap)
+    from tools import fingers
+    digits=[] if fingers.ON and not (finished or static or clothes) else None
+    j,data,pivots,attrs,paint,changes=adapt(path,W.NAMES,overrides,static,large,scene,shapes,palette,editor,normals=normals,finished=finished,cap=cap,digits=digits)
     bones=pivots if finished else None
     axes=bones.axes if finished else coordinates(pivots)
     groups=[0]*len(attrs)
@@ -739,10 +749,18 @@ def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None
         from tools.auto_rig import shoulder_blend,share_short_edges
         smooth=shoulder_blend(obj)
         smooth(.018)
+    if digits:fingers.hold(obj,digits[0],lambda at:axes(at)-origin)
     posed=pose_arms(obj)
     if posed:obj.credit['turned']=posed
     align_arms(obj)
+    if digits:
+        pose_arms(obj.fingers.ghost)
+        align_arms(obj.fingers.ghost)
     if static:
         smooth(.008)
         share_short_edges(obj)
+    if fingers.ON and not clothes:
+        # A hand the file has no finger joints for: its shape shows where the fingers are.
+        from tools import finger_shape
+        finger_shape.add(obj)
     return obj

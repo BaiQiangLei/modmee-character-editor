@@ -48,6 +48,7 @@ void slots(){
 #include "wheel.inc"
 constexpr size_t GT_MAX=255;
 struct { bool enabled=true,body_meshes=true,dress_gate=true,f5_session_yield=true,f5_body_calm=true,slider_return=true; }g_cfg;
+bool look_wanted(){return g_cfg.enabled;}  // look_given_up.inc: tests/look_given_up.py
 enum class Stage {Ready}; Stage g_stage=Stage::Ready;
 enum class OlState {Apply,On};
 struct {uint32_t who=PERSCHAR_JASON; List items; bool kill=false; OlState st=OlState::On;}g_ol;

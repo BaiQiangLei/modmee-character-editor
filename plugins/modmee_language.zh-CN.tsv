@@ -663,6 +663,7 @@ Game texture folder not found. Check the launcher game directory and retry Previ
 Garment	服装
 Garment RGB unavailable on this build.	此版本无法使用服装 RGB。
 Garment dye	服装染色
+Get out of the vehicle first	请先下车
 Getting ready	准备中
 Getting the next pieces ready	正在准备下一批单品
 Give it a name	起个名字
@@ -751,6 +752,7 @@ Import as character	作为角色导入
 Import copied file	导入复制的文件
 Import failed. Check free space and write access to modmee_saved.	导入失败。请检查磁盘空间和 modmee_saved 的写入权限。
 Import paused before loading. Try again.	导入在加载前暂停了。请再试一次。
+Import paused. Try again.	导入已暂停。请再试一次。
 Import timed out. Try again.	导入超时。请再试一次。
 Import, fit and wear your own garments	导入、适配并穿上自己的服装
 Imported	已导入
@@ -1205,6 +1207,7 @@ Player or clothes changed. Check the slot again.	玩家或服装已更改。请�
 Player or outfit changed. Check the free slot again.	玩家或服装已更改。请再次检查空位。
 Pose	姿势
 Pose held. You can still move the camera and adjust sliders.	姿势已定格。你仍可移动镜头并调整滑块。
+Preparing the preview...	正在准备预览...
 Press again to remove	再按一次以删除
 Preview	预览
 Preview (updating the exact fit...)	预览（正在更新精确适配...）
@@ -1254,6 +1257,7 @@ Put back the last deleted	放回最后删除的
 Put on	穿上
 Put the outfit on first (it changed or the list moved).	请先穿上这套服装（它已更改或列表已移动）。
 Put this one on	套用此人
+Put your weapon away first	请先收起武器
 Putting	正在穿上
 Putting the look on	正在套用外观
 RANDOM	随机
@@ -1331,8 +1335,10 @@ Restore the story character's own body before saving a GTA outfit.	保存 GTA �
 Restored the last checked F5 entry. Undo goes back.	已恢复上次检查的 F5 条目。撤销可返回。
 Restoring original eyes in the preview. Saved colour unchanged.	正在预览中恢复原始眼睛。已保存的颜色不变。
 Resume movement	恢复动作
+Resuming the same model...	正在继续加载同一个模型...
 Retry unsaved NPC backups	重试未保存的 NPC 备份
 Return to Defaults	恢复默认
+Return to the game to continue	请回到游戏窗口以继续
 Return to this look's body	回到此外观的身体
 Review clothes, hair and body art. Undo before closing F5 to revert.	检查服装、发型和身体装饰。在关闭 F5 前撤销可恢复原样。
 Review full model	查看完整模型
@@ -1388,6 +1394,7 @@ SWITCH	切换
 Save	保存
 Save current character	保存当前角色
 Save failed. Check modmee_saved write access, disk space and active previews.	保存失败。请检查 modmee_saved 的写入权限、磁盘空间和进行中的预览。
+Save failed. This look could not be read back, so nothing was written. Please send us modmee.log.	保存失败。无法重新读取这个外观，因此没有写入任何内容。请把 modmee.log 发给我们。
 Save here	保存到此处
 Save interrupted loading. Retry after it finishes.	保存中断了加载。等它完成后重试。
 Save name	保存名称
@@ -1500,6 +1507,8 @@ Sort existing presets by colour name. Select a preset below to wear it.	按颜�
 Source model preview	源模型预览
 Source pose and approximate colours. Needs the optional character setup (Playable characters in GARMENT-STUDIO.md).	源姿势和近似颜色。需要可选的角色配置（GARMENT-STUDIO.md 的 Playable characters）。
 South Asian	南亚裔
+Stand on solid ground first	请先站到平稳的地面上
+Stand still for a moment	请站着别动片刻
 Stand within 4 m of them	站在其 4 米范围内
 Still a line at the neck? Match strength: More if it is still the same way round, Less if it turned	脖子处还有接缝？调整匹配强度：如果方向还是相反就选“更多”，如果反过来了就选“更少”
 Still busy with the last choice: try in a moment.	仍在处理上一个选择：请稍后再试。
@@ -1515,6 +1524,7 @@ Still waiting for the outfit or save. Try Custom again.	仍在等待服装或存
 Stock hair colour IDs checked only. Independent palette overrides unavailable.	仅检查自带发色 ID。独立调色板覆盖不可用。
 Stomach	肚子
 Stomach, centre	肚子，中间
+Stop aiming and close the weapon wheel first	请先停止瞄准并关闭武器轮
 Stop looking	停止查看
 Stop reading everyone	停止读取所有人
 Stop time while editing	编辑时停止时间
@@ -1592,8 +1602,10 @@ The current outfit doesn't match the active character. Wait for the outfit to fi
 The download is complete, but another program has the file open, so Windows did not let Modmee store it. Retry does not download it again.	下载已完成，但另一个程序正打开着该文件，因此 Windows 不允许 Modmee 保存它。点击“重试”会直接保存，不会重新下载。
 The face shape is back at the game's own (Undo brings it back).	脸型已恢复为游戏自带的（撤销可还原）。
 The game could not draw the extra garment. The original stays on.	游戏无法绘制额外的衣服。原来的仍然穿着。
+The game did not give this outfit. They wear the clothes you saved.	游戏没有提供这套服装。此人穿着你保存的服装。
 The game did not take the outfit chosen for bed. The game's own bed clothes stay on.	游戏未采用为睡觉选择的服装。将保留游戏自带的睡衣。
 The game did not take these pieces just now: nothing was put on	游戏刚才没有接受这些单品：没有穿上任何东西
+The game does not give this person that outfit. Choose another one.	游戏不为此人提供这套服装。请选择另一套。
 The game dropped a tattoo. Previous selection restored. Try another placement.	游戏丢弃了一个纹身。已恢复之前的选择。请尝试其他位置。
 The game had no room for that look just now: pick it again.	游戏刚才没有空间加载那个外观：请重新选择。
 The game has no other people for this entry.	游戏中此条目没有其他人。
@@ -1829,8 +1841,17 @@ Waiting for all detail levels to confirm the shape.	正在等待所有细节级�
 Waiting for the character plugin. Try again shortly.	正在等待角色插件。请稍后再试。
 Waiting for the chosen outfit ...	正在等待所选套装 ...
 Waiting for the clothing catalog.	正在等待服装目录。
+Waiting for the cutscene to end...	正在等待过场动画结束...
+Waiting for the game to finish loading...	正在等待游戏加载完成...
+Waiting for the game to finish saving...	正在等待游戏保存完成...
+Waiting for the game to switch characters...	正在等待游戏切换角色...
+Waiting for the save window to clear...	正在等待保存时段结束...
 Waiting for the selected face. Keep when it is ready.	正在等待所选面部。准备好后请保留。
 Waiting for the wardrobe index. Close F5 once in free roam if needed.	正在等待衣柜索引。如有需要，请在自由活动中开关一次 F5。
+Waiting for your look to finish loading...	正在等待你的外观加载完成...
+Waiting until the arrest is over...	正在等待逮捕结束...
+Waiting until you are back on your feet...	正在等待你重新站起来...
+Waiting until you are free...	正在等待角色空闲...
 Walk	走路姿势
 Walk, run and jump like someone else. Fighting, aiming and weapons stay yours.	像别人一样走、跑、跳。战斗、瞄准和武器保持你自己的。
 Walking style	走路姿势

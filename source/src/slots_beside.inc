@@ -17,6 +17,7 @@ enum class Got {
     Damaged,  // the file in the place is not whole: it is not touched
     Gone,     // there is no such place any more
     First,    // the save it belongs to is not on the disk
+    NotWhole, // nobody could load what would stand in the file, so it is not written
 };
 struct Job {
     What what = What::New;
@@ -36,6 +37,7 @@ struct Job {
     int at = 0;
     std::string bytes;  // what the file says now
     const char* step = "";
+    std::string bad;    // NotWhole: the line of it that nobody can read
     DWORD error = 0;
     bool aside = false;  // Replace: the one before is in modmee_saved\removed
     int ms = 0;
@@ -58,6 +60,28 @@ std::string named(const std::string& text, const std::string& name)
             d.lines.push_back(note);
     auto bytes = ix_file_bytes("name " + name, d.lines);
     return d.parse(bytes, WD_N) ? bytes : std::string();
+}
+// What goes into a place is read as a saved character first, as until 0.42.6 (0.42.7 did not: "Saved as Look 3" stood in F5, and the
+// next load would have said that the character is incomplete). Nothing on the disk is touched before this. No way to such a line is known.
+bool whole(Job& j)
+{
+    modmee::Document d;
+    if (d.parse(j.bytes, WD_N))
+        return true;
+    j.got = Got::NotWhole;
+    j.step = "";
+    j.bad = "it is not complete";
+    const auto& all = j.bytes.empty() ? j.text : j.bytes;
+    int n = 1;
+    for (size_t at = 0; at < all.size(); ++n) {
+        const auto row = all.substr(at, all.find('\n', at) - at);
+        if (row.size() > 2397 || !modmee::Document::wardrobe(row, WD_N)) {
+            j.bad = "line " + std::to_string(n) + ", \"" + row.substr(0, std::min<size_t>(row.find(' '), 16)) + "\", " + std::to_string(row.size()) + " letters";
+            break;
+        }
+        at += row.size() + 1;
+    }
+    return false;
 }
 std::string name_in(const modmee::Document& d)
 {
@@ -172,6 +196,8 @@ void refused(Job& j, const char* step)
 void write_new(Job& j)
 {
     j.bytes = j.name.empty() ? j.text : named(j.text, j.name);
+    if (!whole(j))
+        return;
     std::error_code ec;
     std::filesystem::create_directories(j.home, ec);
     for (int i = 0; i <= 40; ++i) {
@@ -218,13 +244,15 @@ void write_over(Job& j)
         j.got = Got::Damaged;
         return;
     }
+    const auto name = j.name.empty() ? name_in(before) : j.name;  // Replace: the place keeps its name
+    const auto& text = j.what == What::Replace ? j.text : old;
+    j.bytes = name.empty() ? text : named(text, name);
+    if (!whole(j))
+        return;
     if (!recovery(j, old))
         return refused(j, "the recovery copy of the one there");
     if (j.what == What::Replace && !j.aside && !(j.aside = aside(j, old, file)))
         return refused(j, "the copy in modmee_saved\\removed");
-    const auto name = j.name.empty() ? name_in(before) : j.name;  // Replace: the place keeps its name
-    const auto& text = j.what == What::Replace ? j.text : old;
-    j.bytes = name.empty() ? text : named(text, name);
     switch (put(file, j.bytes, true)) {
     case Put::Done:
         j.got = recovery(j, j.bytes) ? Got::Saved : Got::NoCopy;
@@ -261,6 +289,8 @@ double kept_at = 0;         // when they are tried again
 constexpr double KEPT_EVERY = 5.0;
 bool ending = false;        // the mod goes: nothing starts any more
 struct { int n = 0; uint32_t who = 0; double until = 0; } to_name;  // its naming box opens as soon as its row is there
+const char* const ALL_TAKEN = "All 40 places are taken: remove one first (select it, press Delete).";
+const char* const NOT_WHOLE = "Save failed. This look could not be read back, so nothing was written. Please send us modmee.log.";
 const char* const TRIED = " Modmee keeps it and tries again every 5 seconds until the game ends.";
 uint32_t who() { return g_cc_who ? g_cc_who : PERSCHAR_LUCIA; }
 bool known() { return g_cfg.pages_beside && !g_cc_slots_look.reading(g_cc_who); }  // the list in F5 is this character's
@@ -476,7 +506,7 @@ void failed(const JobPtr& j)
     std::string note;
     switch (j->got) {
     case Got::Full:
-        note = "All 40 places are taken: remove one first (select it, press Delete).";
+        note = ALL_TAKEN;
         break;
     case Got::Damaged:
         note = j->what == What::Rename ? "Cannot rename an incomplete character." : "Replace stopped: the file of " + called(j->at) + " is incomplete. Nothing changed.";
@@ -484,8 +514,15 @@ void failed(const JobPtr& j)
     case Got::Gone:
         note = called(j->at) + " is gone. Its new name was not saved.";
         break;
-    case Got::First:  // the save it belongs to is kept: it takes what this one brought
-        if (!j->text.empty())
+    case Got::NotWhole:
+        note = NOT_WHOLE;
+        break;
+    case Got::First:
+        if (std::find(kept.begin(), kept.end(), j->first) == kept.end()) {  // it is never written (0.42.7 said nothing of this one then)
+            note = j->first->got == Got::NotWhole ? NOT_WHOLE : ALL_TAKEN;
+            break;
+        }
+        if (!j->text.empty())  // the save it belongs to is kept: it takes what this one brought
             j->first->text = j->text, j->first->lost = j->lost;
         if (!j->name.empty())
             j->first->name = j->name;
@@ -501,9 +538,9 @@ void failed(const JobPtr& j)
     }
     if (!put_off)
         std::erase(kept, j);
-    logf("creator: %s %s failed in %d ms%s%s (error %lu): %s", j->what == What::New ? "saving" : j->what == What::Replace ? "replacing" : "renaming",
+    logf("creator: %s %s failed in %d ms%s%s%s%s (error %lu): %s", j->what == What::New ? "saving" : j->what == What::Replace ? "replacing" : "renaming",
          j->at ? ("character " + std::to_string(j->at)).c_str() : "a character", j->ms, *j->step ? ", the disk refused " : "", j->step,
-         static_cast<unsigned long>(j->error), note.c_str());
+         j->bad.empty() ? "" : ", nobody could load it: ", j->bad.c_str(), static_cast<unsigned long>(j->error), note.c_str());
     if (j->who != who())
         return;
     g_cc_note = note;

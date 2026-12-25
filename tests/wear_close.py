@@ -89,6 +89,7 @@ double g_now = 0, g_next = 0;
 struct { bool open = false; } g_cc;
 struct { bool on = false; } g_subj;
 struct { bool enabled = false; bool wear_waits = true, take_off_back = true; uint64_t src_model = 0; } g_cfg;
+bool look_wanted(){return g_cfg.enabled;}  // look_given_up.inc: tests/look_given_up.py
 uint32_t g_who_played = PERSCHAR_JASON, g_cc_who = PERSCHAR_JASON, g_load_over_gen = 3;
 bool g_stack_clothes = true;
 uintptr_t player_ptr() { return 0x5000; }

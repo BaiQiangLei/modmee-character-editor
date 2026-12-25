@@ -18,6 +18,9 @@ def harness(name):
     if name == "stream":
         pose = (chars / "model_pose.inc").read_text()
         return text.replace("// MODEL_STREAM", section(pose, "// A source callback", "// The garment source"))
+    if name == "bind":
+        pose = (chars / "model_pose.inc").read_text()
+        return text.replace("// MODEL_BIND", section(pose, "struct Link : Mapping {", "struct Channel {"))
     if name == "preview":
         trial = (chars / "single.inc").read_text()
         module = (chars / "module.inc").read_text()
@@ -37,7 +40,7 @@ def harness(name):
 
 
 with tempfile.TemporaryDirectory() as d:
-    for test in ("preview", "motion", "stream", "visual", "gait", "garment"):
+    for test in ("preview", "motion", "stream", "bind", "visual", "gait", "garment"):
         exe = Path(d) / test
         subprocess.run(["clang++", "-std=c++20", "-O1", "-I", src, "-I", tests, "-x", "c++",
                         "-fsanitize=address,undefined", "-fno-sanitize-recover=all",

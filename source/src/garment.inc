@@ -197,7 +197,7 @@ void tick(bool preserve)
     if(!shirt && !gems && !hair && !privateStyle){cancel();return;}
     if(g_now<3 || bs_game_switching() || !who_fresh() || !real_player_ptr() || !real_player_ped().valid() ||
        ol_busy() || story_saving() || ch_hold() || coll_valid(g_pending) ||
-       (who==PERSCHAR_LUCIA && g_cfg.enabled && g_stage!=Stage::Ready)){
+       (who==PERSCHAR_LUCIA && look_wanted() && g_stage!=Stage::Ready)){
         if(!r.settled)cancel();
         return;
     }

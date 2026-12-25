@@ -22,7 +22,7 @@ void live_retry(const std::string& why, const char* say = "Could not confirm tha
 bool live_ready(uint32_t who)
 {
     if (!who_fresh() || g_who_played!=who || g_pe.on || hv_on() || ol_busy() ||
-        g_bc_want.load()!=-1 || g_src_force || g_stage!=Stage::Ready) return false;
+        g_bc_want.load()!=-1 || g_src_force || (g_stage!=Stage::Ready && !look_given_up())) return false;
     return who!=OL_JASON || (g_ol.who==who && !(g_ol.ours && g_ol.src.valid()));
 }
 void live_begin(bool jason, bool editor)

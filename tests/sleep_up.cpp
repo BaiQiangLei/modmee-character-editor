@@ -17,6 +17,7 @@ struct Morning:Night{
         double ask=-0.067;     // the street clothes, seconds from the slot's change (above 9: never)
         double again=0.17;     // once more, made of what is worn then
         double late=0;         // what the game puts on in the morning lands that much later
+        double quiet=0.3;      // since the bed's script asked last (within 0.5 s of that Modmee does not look at the outfit again)
         double black=9;        // a black screen is over
         bool screen=false;     // it was a real loading screen
         double sleep=5;
@@ -29,7 +30,7 @@ struct Morning:Night{
         run(w.sleep);
         lag=w.late;
         bool asked=false,second=false,dark=false;
-        for(double t=-0.3;t<6;t+=1./60){
+        for(double t=-w.quiet;t<6;t+=1./60){
             if(!asked&&t>=w.ask){asked=true;ask(asks_for(g_street));}
             if(!dark&&t>=w.black){dark=true;++g_load_over_gen;g_load_had_screen=w.screen;}
             if(!second&&t>=w.again){second=true;ask(later.empty()?on_body:asks_for(later));}
@@ -66,12 +67,12 @@ int main(int,char** argv){
         Morning m;
         const auto night=[&]{none();save(sex,row(1,{top})+row(11,{shorts}),n);check(sleep_in::choose(n)!=0,name+"the outfit is chosen");m.start(who,head,BED);};
         // The mornings of players' logs, and the kit's: every distance, and the dress calls land at once or a moment later
-        for(double late:{0.,0.03,0.06})for(double ask:{-0.136,-0.101,-0.067,-0.045,-0.037,-0.019})for(double again:{0.019,0.149,0.202,0.5,1.22}){
+        for(double quiet:{0.3,1.2})for(double late:{0.,0.03,0.06})for(double ask:{-0.136,-0.101,-0.067,-0.045,-0.037,-0.019})for(double again:{0.019,0.149,0.202,0.5,1.22}){
             night();
-            char b[120];snprintf(b,sizeof b,"asked %.0f ms before the slot, again after %.0f ms, landing after %.0f ms",-ask*1000,again*1000,late*1000);
+            char b[160];snprintf(b,sizeof b,"%.1f s after the bed's last request, asked %.0f ms before the slot, again after %.0f ms, landing after %.0f ms",quiet,-ask*1000,again*1000,late*1000);
             m.run(1);
             check(contains(cloth(on_body),top.h)&&contains(cloth(on_body),shorts.h),name+"in bed in the chosen outfit");
-            m.morning({.ask=ask,.again=again,.late=late},g_street);++mornings;
+            m.morning({.ask=ask,.again=again,.late=late,.quiet=quiet},g_street);++mornings;
             check(same(m,g_street),told(m,b));
             check(m.worn_at>=0&&m.worn_at<2.0,told(m,std::string(b)+": in the first two seconds"));
             check(ups<=1,told(m,std::string(b)+": put on at most once"));

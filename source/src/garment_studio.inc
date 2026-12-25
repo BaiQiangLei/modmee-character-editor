@@ -897,7 +897,7 @@ const char* put_on_its_way(uint32_t who, bool& guess)
            : g_ol_back_real || g_ol_backing_real                               ? "his own look is still going back on"
            : g_own_back_real || coll_valid(::g_pending)                        ? "her look is still on its way"
            : who == PERSCHAR_JASON && g_ol.who == who && ol_busy()             ? "his look machine is still at work"
-           : who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage != Stage::Ready ? "her look is still being made ready"
+           : who == PERSCHAR_LUCIA && look_wanted() && g_stage != Stage::Ready ? "her look is still being made ready"
            : orig_due_for(who)                                                 ? "the original outfit is still due"
                                                                                : nullptr;
 }

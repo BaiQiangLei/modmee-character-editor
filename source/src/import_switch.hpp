@@ -35,8 +35,19 @@ public:
             (draining() && !interruptedBySave)) return false;
         phase=Phase::Waiting;
         resumed=true;
+        afterSave=interruptedBySave;
         return true;
     }
+    // 0.42.9, play_after_save: the try after a save ended before it had begun and the slot is ready for another request. Ask again
+    // under the same ticket, as a second press of Play as would, a few times at most.
+    static constexpr int Again=3;
+    bool again(Target now) {
+        if (phase!=Phase::Running || !matches(now) || !resumed || !afterSave || cancelledByUser || asked>=Again) return false;
+        phase=Phase::Waiting;
+        ++asked;
+        return true;
+    }
+    int askedAgain() const { return asked; }
     bool arm(Target next, Mode mode = Mode::Model) {
         if (busy() || !next.actor || !next.character || !next.slot.kit ||
             next.slot.index < 0 || next.slot.index >= 8) return false;
@@ -59,7 +70,8 @@ public:
     void finish() {
         target = {};
         serial = 0;
-        resumed=cancelledByUser=false;
+        resumed=cancelledByUser=afterSave=false;
+        asked=0;
         phase = Phase::Idle;
     }
 private:
@@ -67,6 +79,7 @@ private:
     Phase phase = Phase::Idle;
     Target target{};
     uint64_t serial = 0;
-    bool resumed=false,cancelledByUser=false;
+    bool resumed=false,cancelledByUser=false,afterSave=false;
+    int asked=0;
 };
 }

@@ -466,10 +466,11 @@ namespace Modmee.Setup
         public bool Stuck { get; private set; }
         bool began; // Restore is past its checks: from there on files change
 
-        // Another program has a file open (32, 33), most often the game: closing it helps, and nothing else is needed.
+        // Another program has a file open (32, 33), most often the game: closing it helps, and nothing else is needed. Or Windows lets
+        // nobody at the file (5: a virus scanner holds it back, or setup has no rights there): Install would stop at the same file.
         static bool InUse(Exception e)
         {
-            return e.HResult == unchecked((int)0x80070020) || e.HResult == unchecked((int)0x80070021);
+            return e is UnauthorizedAccessException || e.HResult == unchecked((int)0x80070020) || e.HResult == unchecked((int)0x80070021);
         }
 
         public const string Aside = "Modmee-backups-old";

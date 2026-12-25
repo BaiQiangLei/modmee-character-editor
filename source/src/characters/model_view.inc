@@ -57,8 +57,14 @@ H heldObject(const View& v){
     vise::NativeCall parent{};parent.push_handle(prop);parent.push_handle(v.player);
     return call(0x6B68FAC1EAB5C3ADULL,parent)&&parent.return_bool()?prop:H{};
 }
+#include "model_held.inc"
 void showHeld(View& v,uint64_t now){
     if(!v.hidden||now<v.propAt||!gameFront())return;
+    if(g_cfg.imported_holds){
+        v.propAt=now+15;
+        if(bs_q(bsn::IS_ENTITY_VISIBLE,v.player)==0&&bs_q(bsn::IS_ENTITY_VISIBLE,v.copy)==1&&g_editor_peds.count(v.model))held::look(v,now);
+        return;
+    }
     v.propAt=now+125;
     auto prop=heldObject(v);
     if(!prop.valid()){v.held={};v.propShows=0;return;}
@@ -105,12 +111,15 @@ bool linkCopy(const View& v){
     detach(v);
     return false;
 }
+bool moveCopy(const View& v);
+#include "model_turn.inc"
 void leave(const char* why){
     if(!live())return;
     model_pose::stop();
     reset_model_mesh();
     outfits::clear();
     auto v=view;view={};
+    held::forget();turned::forget();
     if(!g_load_black && !g_load_screen){
         restore(v);
         if(ours(v)){
@@ -161,6 +170,7 @@ bool begin(H me,H copy,uintptr_t actor,uintptr_t prog,uint32_t key){
     if(!moveCopy(v)){
         model_pose::stop();logf("MODEL position unavailable");return false;
     }
+    turned::quiet(v);
     v.linked=linkCopy(v);
     logf("MODEL root linked=%d",int(v.linked));
     view=v;
@@ -201,6 +211,7 @@ bool tick(bool managed=false){
     v.seen=now;
     if(now<v.refresh)return true;
     v.refresh=now+5;
+    turned::look(v,now);
     unsigned hits=model_pose::count.load();
     if(hits!=v.frames){v.poseAt=now;v.frames=hits;}
     if(!v.linked){
@@ -219,6 +230,7 @@ bool tick(bool managed=false){
         }
         const H prior=heldObject(v);
         if(prior.valid()&&bs_q(bsn::IS_ENTITY_VISIBLE,prior)!=1)v.priorHidden=prior;
+        if(g_cfg.imported_holds)held::before(v);
         v.hidden=true;v.hideAt=now;
         if(!visibility(v.player,false)){leave("hide unavailable");return true;}
         v.audit=now;
@@ -226,6 +238,7 @@ bool tick(bool managed=false){
     if(!outfits::tick(now)){leave("model outfit changed");return true;}
     if(now>=v.audit){
         v.audit=now+700;
+        turned::bodies(v);
         const auto worn=capture(v.copy);
         const bool dressed=outfits::matches(worn);
         int inv=inventoryOf(v.player),a=story_alpha(v.player),driver=seat(v.player);

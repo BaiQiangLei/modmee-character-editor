@@ -395,12 +395,23 @@ void cf_write(CfTrack& track,uintptr_t skel)
     g_cf_hits.fetch_add(1, std::memory_order_relaxed);
     if (S->retire) track.live.compare_exchange_strong(S, nullptr);
 }
+// The body's own pass comes in the moment in which the script hands it another set (cf_build, less than a millionth of a second): it
+// waits for the end of that. Not longer than about a tenth of a millisecond, whatever holds the script up: then this one picture is
+// without the sliders.
+bool cf_wait(CfTrack& t)
+{
+    for(int n=0;t.busy.test_and_set(std::memory_order_acquire);++n) {
+        if(n==4000) return false;
+        _mm_pause();
+    }
+    return true;
+}
 void cf_pose(uintptr_t skel)
 {
     for(auto& t:g_cf_tracks) {
-        if(!t.enabled.load()) continue;
-        const uintptr_t whose=t.whose.load();
-        if((whose && whose!=skel) || t.busy.test_and_set(std::memory_order_acquire)) continue;
+        if(const uintptr_t whose=t.whose.load()) {  // fit_holds: the pass of anybody else leaves this body's lock alone
+            if(whose!=skel || !cf_wait(t)) continue;
+        } else if(!t.enabled.load() || t.busy.test_and_set(std::memory_order_acquire)) continue;
 #ifdef _MSC_VER
         __try { cf_write(t,skel); }
         __finally { t.busy.clear(std::memory_order_release); }
@@ -419,11 +430,13 @@ bool cf_any()
 }
 double g_cf_proof_at = 0;
 uint32_t g_cf_proof_hits = 0;
-void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Settings& shape,bool primary,bool say)
+// The next set is made in the one of the two that no pass can have. With fit_holds the passes go on with the other one meanwhile, and
+// only the moment in which it takes over what is known about the game's own values has the lock. False: this body gets no sliders now.
+bool cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Settings& shape,bool primary,bool say)
 {
     CfSet* live=track.live.load();
     const bool need=primary ? cf_need() : shape.scaled();
-    if (!need && !live) return;
+    if (!need && !live) return false;
     const uintptr_t pp=key.actor;
     CfSet* S=live==&track.sets[0] ? &track.sets[1] : &track.sets[0];
     *S={};
@@ -436,6 +449,8 @@ void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Setti
     // The same body: what is known about the game's own values stays, bone for bone, where the bone still has its slot (below).
     const bool reuse=live && live->key==key && (S->holds || live->map==S->map) && live->skel==S->skel &&
         live->count==S->count && live->slots==S->slots;
+    int from[std::size(CF_BONES)];  // which entry of the set before it goes on
+    std::fill(std::begin(from), std::end(from), -1);
     bool taken[2048] = {};
     int per[CF_N] = {};
     int followers = 0;
@@ -461,8 +476,9 @@ void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Setti
             fol = -1, pslot = -1;
         if (!scaling && !extra && S->off[b.grp] == 0 && fol < 0)
             continue;
-        if (taken[slot]) return; // two named bones alias the same transform
+        if (taken[slot]) return false; // two named bones alias the same transform
         taken[slot] = true;
+        int& old = from[S->n];
         CfEnt& e = S->e[S->n++];
         e.slot = slot, e.grp = b.grp, e.bone = bi;
         followers += fol >= 0;
@@ -470,7 +486,7 @@ void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Setti
         if (reuse)  // keep what is known about the game's own values
             for (int i = 0; i < live->n; ++i)
                 if (live->e[i].slot == slot && live->e[i].bone == bi && live->e[i].grp == b.grp)
-                    e = live->e[i];
+                    old = i;
         e.extra=extra;
         e.release = false;
         e.parent = pb, e.pslot = pslot, e.fol = fol, e.fw = fw;
@@ -479,15 +495,16 @@ void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Setti
         for (int i = 0; i < live->n && S->n < int(std::size(S->e)); ++i) {
             const auto& old = live->e[i];
             int16_t slot = -1;
-            if (!old.seen || taken[old.slot] || !rd(s.slot_tab() + size_t(old.bone)*2, slot) || slot != old.slot) continue;
+            if ((!S->holds && !old.seen) || taken[old.slot] || !rd(s.slot_tab() + size_t(old.bone)*2, slot) || slot != old.slot) continue;
+            from[S->n] = i;
             auto& restore = S->e[S->n++];
-            restore = old;
+            restore.slot = old.slot, restore.grp = old.grp, restore.bone = old.bone;
             restore.release = true;
             restore.fol = -1;
         }
     }
     S->retire = !need;
-    if (!S->n) { if (!need) track.live.store(nullptr); return; }
+    if (!S->n) { if (!need) track.live.store(nullptr); return false; }
     static int said_fol = -1;
     if (primary && followers != said_fol) {
         said_fol = followers;
@@ -500,15 +517,37 @@ void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Setti
             said = why;
             logf("clothes fit: cannot be applied - %s", why.c_str());
         }
-        return;
+        return false;
     }
     st_hook_attach();
+    if (S->holds && track.busy.test_and_set(std::memory_order_acquire)) {
+        // This very body is being posed. What it has goes on for this tick (the pass itself still asks whose body it is), so that no
+        // picture is without; up to 0.42.7 the sliders were off until the next tick
+        track.owed = live && live->holds && live->key==key;
+        return track.owed;
+    }
+    int n = 0;
+    for (int i = 0; i < S->n; ++i) {
+        CfEnt e = S->e[i];
+        if (from[i] >= 0) {
+            const auto& old = live->e[from[i]];
+            if (e.release && !old.seen) continue;  // the game's own value is back already
+            memcpy(e.bt, old.bt, sizeof e.bt);
+            memcpy(e.lt, old.lt, sizeof e.lt);
+            e.seen = old.seen;
+        }
+        S->e[n++] = e;
+    }
+    S->n = n;
+    track.owed=false;
     track.shape=shape;
     track.primary=primary;
     track.retry=g_now+1;
     track.whose.store(S->holds ? S->skel : 0);
-    track.live.store(S,std::memory_order_release);
-    track.enabled.store(true);
+    track.live.store(n ? S : nullptr,std::memory_order_release);
+    track.enabled.store(n!=0);
+    if (S->holds) track.busy.clear(std::memory_order_release);
+    if (!n) return false;
     if (say) {
         static double said_at = -10;
         if (g_now - said_at > 0.5)  // not on every step of a drag
@@ -519,6 +558,7 @@ void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Setti
         g_cf_proof_at = g_now + 2.0;
         g_cf_proof_hits = g_cf_hits.load();
     }
+    return true;
 }
 // Is this set still the one of this body? Asked with what stands in its table now, not with where the table lies.
 bool cf_same_body(const CfSet& set,StSkel& s)
@@ -534,26 +574,19 @@ void cf_sync(CfTrack& t,const CfIdentity& key,const finish::Settings& shape,bool
 {
     const bool need=primary ? cf_need() : shape.scaled();
     if(!key.actor || (!need && !t.live.load())) { t.enabled.store(false); return; }
-    if(t.busy.test_and_set(std::memory_order_acquire)) {
-        // This body is being posed right now. What it has goes on for this tick (the pass itself still asks whose body it is), so
-        // that no picture shows it without; before, it was off until the next tick
-        const auto* on=t.live.load();
-        t.owed=need && g_cfg.fit_holds && on && on->holds && on->key==key;
-        if(!t.owed) t.enabled.store(false);
-        return;
-    }
-    struct Release { CfTrack& t; ~Release(){ t.busy.clear(std::memory_order_release); } } release{t};
+    const bool holds=g_cfg.fit_holds;  // the passes go on while the script only asks: what it reads of the set, nobody writes
+    if(!holds && t.busy.test_and_set(std::memory_order_acquire)) { t.enabled.store(false); return; }
+    struct Release { CfTrack* t; ~Release(){ if(t) t->busy.clear(std::memory_order_release); } } release{holds ? nullptr : &t};
     StSkel s;
-    const bool active=t.enabled.exchange(false);
-    if(!site_ok(S_BONE_ID_TO_IDX) || (key.current && !key.current(key)) || !st_open(key.actor,s)) return;
+    const bool active=holds ? t.enabled.load() : t.enabled.exchange(false);
+    if(!site_ok(S_BONE_ID_TO_IDX) || (key.current && !key.current(key)) || !st_open(key.actor,s)) { t.enabled.store(false); return; }
     auto* old=t.live.load();
     if(!dirty && !t.owed && active && old && old->key==key && t.primary==primary && cf_same_body(*old,s) &&
        t.shape==shape && g_now<t.retry && g_now>=t.retry-1.) {
         t.enabled.store(true);
         return;
     }
-    t.owed=false;
-    cf_build(t,key,s,shape,primary,say);
+    if(!cf_build(t,key,s,shape,primary,say)) t.enabled.store(false);
 }
 void cf_bind(bool say){
     cf_sync(g_cf_tracks[0],{player_ptr()},g_finish_allowed?g_finish:finish::Settings{},true,true,say);

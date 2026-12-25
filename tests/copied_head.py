@@ -48,6 +48,7 @@ struct Handle { uint32_t lo=0,hi=0; bool valid() const { return lo; } };
 constexpr size_t GT_MAX=128;
 enum class Stage { Off, Ready } g_stage=Stage::Ready;
 struct { bool enabled=false,body_meshes=true,dress_gate=true,copied_head=true,fc_on_looks=false,fc_drop_part=true; uint64_t src_model=0,head_model=0; } g_cfg;
+bool look_wanted(){return g_cfg.enabled;}  // look_given_up.inc: tests/look_given_up.py
 struct OlState { enum State { Off, Hold, Apply, On } st=Off; uint32_t who=0; List items; uint64_t model=0; bool kill=false; } g_ol;
 struct BodySwap { enum State { Off, On } st=Off; } g_bs;
 struct { bool on=false,open=false; uint32_t real_who=0,who=0; } g_subj,g_pe,g_cc;

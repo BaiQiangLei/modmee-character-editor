@@ -236,7 +236,8 @@ struct { const char* key; } FS_CTLS[FS_N] = {{"jaw_width"}}, CF_CTLS[CF_N] = {{"
 struct { const char* key; float def; } JG_CTLS[JG_N] = {{"chest", 0.f}};
 void cm_write(FILE*) {}
 int su_wear_for_file() { return 0; }
-void wd_write_both(FILE* f, int) { std::fprintf(f, "wear 4 0000abcd:00000000\n"); }
+std::string odd;  // one more line of the look, which nobody can read again
+void wd_write_both(FILE* f, int) { std::fprintf(f, "wear 4 0000abcd:00000000\n%s", odd.c_str()); }
 std::map<fs::path, modmee::Document> pending_unused;
 bool g_cc_dirty = false;
 double g_cc_save_at = 0;
@@ -445,6 +446,22 @@ void twice(const fs::path& home) {
     save();
     settle();
     check(has(g_cc_note, "All 40 places are taken") && !any_row("Not saved yet"), "all places used: F5 says it as before");
+    // F5 believes that a place is free, and another program has just taken it: there is no place for the look, nor for what was
+    // pressed on it meanwhile. Until 0.42.7 nobody heard of the second one, not even modmee.log
+    fs::remove(at(40));
+    opened();
+    stopped = true;
+    wear(7); save(); g_slot_edit = {};
+    const bool showed = listed(40) == "(no name)";
+    wear(8); cc_slot_replace(40);
+    rename(40, "Lost");
+    std::ofstream(at(40), std::ios::binary) << text(at(2));
+    log_text.clear();
+    stopped = false;
+    settle();
+    check(showed && skin(at(40)) == "2" && name_of(at(40)).empty() && has(g_cc_note, "All 40 places are taken") && !any_row("Not saved yet"), "the last place is taken meanwhile: the file there stays, F5 says why");
+    check(has(log_text, "saving a character failed") && has(log_text, "replacing a character failed") && has(log_text, "renaming a character failed"),
+          "what was pressed on that look is not dropped without a word");
 }
 
 void broken(const fs::path& home) {  // the disk refuses, for a while or for longer
@@ -525,6 +542,41 @@ void broken(const fs::path& home) {  // the disk refuses, for a while or for lon
     lying = false;
     settle(6);
     check(skin(at(1)) == "3" && name_of(at(1)) == "Whole" && skin(at(2)) == "3", "saved when the disk works again");
+
+    // a look with a line that nobody can read again (0.42.7 wrote it, and only the next load said so; no way to such a line is known)
+    folder(home / "unreadable");
+    wear(1); save(); g_slot_edit = {}; settle();
+    rename(1, "Good"); settle();
+    const std::string old = text(at(1));
+    const auto copies = files_in("recovery");
+    const auto too_many = [] { std::string s = "wear 5"; for (int i = 0; i < 65; ++i) s += " 0000abc" + std::string(1, char('0' + i % 10)) + ":00000000"; return s + "\n"; };
+    odd = too_many();
+    log_text.clear();
+    wear(2); save(); settle();
+    check(!fs::exists(at(2)) && listed(2).empty() && !g_slot_edit.n && !stages(), "a look with a line that nobody can read is not written, and F5 shows none");
+    check(has(g_cc_note, "Save failed. This look could not be read back") && has(log_text, "nobody could load it: line ") && has(log_text, "\"wear\", 1176 letters"),
+          "F5 says it, modmee.log names the line: \"" + g_cc_note + "\"");
+    g_cc_note = "later";
+    settle(12);
+    check(g_cc_note == "later" && !any_row("Not saved yet") && !fs::exists(at(2)), "it would not get better: it is not tried again");
+    wear(3); cc_slot_replace(1); settle();
+    check(text(at(1)) == old && files_in("removed").empty() && files_in("recovery") == copies && listed(1) == "Good" && has(g_cc_note, "could not be read back"),
+          "nor does it replace another look, and nothing of that one is moved away");
+    // the disk refuses a look, and what is pressed on it meanwhile cannot be read: the kept one takes it over, and says so when its turn comes
+    odd.clear();
+    full = stopped = true;
+    wear(4); save(); g_slot_edit = {};
+    odd = too_many();
+    wear(5); cc_slot_replace(2);
+    stopped = false;
+    settle();
+    const bool kept = any_row("Not saved yet");
+    full = false;
+    settle(6);
+    check(kept && !fs::exists(at(2)) && !any_row("Not saved yet") && has(g_cc_note, "could not be read back"), "the same for a look that waited for the disk");
+    odd.clear();
+    wear(6); save(); settle();
+    check(skin(at(2)) == "6" && skin(at(1)) == "1" && name_of(at(1)) == "Good", "the next look is saved as always");
 
     // Remove, while a rename of that place is kept
     folder(home / "removed");

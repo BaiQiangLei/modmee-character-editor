@@ -130,8 +130,8 @@ def reduce(attrs, paint, normals, cap=TRIANGLES, report=None):
         joint = np.zeros((count, w.shape[1]))
         np.add.at(joint, cls, w)
         joint /= np.maximum(joint.sum(1, keepdims=True), 1e-12)
-        if w.shape[1] == 17:
-            worth += 30 * joint[:, 4] + 8 * (joint[:, 7] + joint[:, 10])
+        if w.shape[1] >= 17:                        # behind the seventeen: the joints of the fingers (fingers.py)
+            worth += 30 * joint[:, 4] + 8 * (joint[:, 7] + joint[:, 10] + joint[:, 17:].sum(1))
     graph = coo_matrix((np.ones(len(f) * 3, 'i1'), (a, b)), shape=(count, count))
     _, comp = connected_components(graph, directed=False)
     faces = np.bincount(comp[f[:, 0]], minlength=comp.max() + 1)

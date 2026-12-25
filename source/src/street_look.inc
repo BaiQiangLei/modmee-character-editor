@@ -102,6 +102,7 @@ void street_ask(const StreetLook& s, uint64_t head)  // head: the person their h
         ol_ask(2, s.model, name);
         return;
     }
+    cc_look_after_original();
     g_bc_head_next = head;
     g_bc_street = s.model;
     g_bc_want.store(BC_STREET);

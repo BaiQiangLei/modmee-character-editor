@@ -81,6 +81,10 @@ def retarget(obj,b):
     s=(top-bottom)/(z1-z0)
     def initial(v):return v*s+[0,0,bottom-s*z0]
     t=target_joints(b)
+    if getattr(obj,'fingers',None) is not None:
+        # Fingers on the game's joints need the wrist on the game's joint too, and with it the whole arm.
+        from tools import finished
+        for hand in obj.fingers.hands:t[5+3*hand.side:8+3*hand.side]=finished.rest(b.sex)[5+3*hand.side:8+3*hand.side]
     anchors=np.array([[0,0,z1],[0,0,z0],[0,.13,p[2,2]],[0,-.13,p[2,2]]])
     far=initial(anchors)
     far[2:,2]=t[2,2]
@@ -320,6 +324,9 @@ def build(path,sex,src,out,*,prepared=None):
     if getattr(obj,'finished',None) is not None:
         from tools import finished
         p,t=finished.place(obj,b)
+    elif getattr(obj,'fingers',None) is not None:
+        from tools import fingers
+        p,t=fingers.place(obj,b)
     else:p,t=retarget(obj,b)
     if getattr(obj,'layer',None) is not None:
         from tools.layers import settle

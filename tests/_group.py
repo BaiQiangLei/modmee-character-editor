@@ -21,6 +21,8 @@ struct GroupChosen { explicit GroupChosen(bool = true) {} };
     "group_undo": "bool group_undo(GroupReads, bool) { return false; }\n",
     "group_person_put": "bool group_person_put(int) { return false; }\n",
     "group_write": "void group_write(FILE*) {}\n",
+    # a look picked while her original outfit is still due (creator.inc): tests/look_after_original.py
+    "look_after_original": "void cc_look_after_original() {}\n",
     # a saved character (group_pick_menu.inc)
     "group_slot": """void group_slot_begin(const std::vector<std::string>&) {}
 void group_slot_refused() {}

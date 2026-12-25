@@ -4547,7 +4547,7 @@ void wd_keep_tick()
             return;
         }
     }
-    if (ol_busy() || (g_cfg.enabled && (g_who_played == PERSCHAR_LUCIA) && g_stage != Stage::Ready)) {
+    if (ol_busy() || (look_wanted() && (g_who_played == PERSCHAR_LUCIA) && g_stage != Stage::Ready)) {
         held("the look is going on (the set goes with it)");
         return;
     }

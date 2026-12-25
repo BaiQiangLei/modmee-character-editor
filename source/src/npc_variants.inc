@@ -130,6 +130,7 @@ struct Browser {
     double next=0;
     Search find;
     int differ=0;      // saved pieces the game left off the dressed copy
+    bool bare=false;   // the game did not give the outfit: the copy is asked for without one (load_without_outfit.inc)
     std::string why;   // why the last person could not be loaded, for the player
     unsigned revision=1;
     int invalid=0;

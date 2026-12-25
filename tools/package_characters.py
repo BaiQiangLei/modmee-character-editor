@@ -12,6 +12,9 @@ MODULE = "character.bin"
 START = "tools/characters/START.txt"
 # pack.py reads and writes GLB files and their colours with material_colours.py
 HELPERS = ("tools/prepare_character.py", "tools/material_colours.py")
+# The list of people that an imported character's folder needs. pack.py takes the one beside modmee.asi, and this copy when it is not
+# there (#145). It lies beside pack.py, so that nobody takes it for a file to copy into the game.
+PEOPLE = {"plugins/modmee_people.txt": "tools/characters/modmee_people.txt"}
 
 
 def package(build, output):
@@ -24,8 +27,12 @@ def package(build, output):
     for name, data in source.items():
         if name.startswith("tools/characters/") and name != START or name in HELPERS:
             files[name] = data
+        elif name in PEOPLE:
+            files[PEOPLE[name]] = data
         elif name == "LICENSE" or "/" not in name and name.startswith("NOTICE") and name.endswith(".md"):
             files["Licenses/" + name] = data
+    if not files.keys() >= set(PEOPLE.values()):
+        raise ValueError("No list of people")
     files["SHA256SUMS.txt"] = universal.manifest(files)
     result = universal.archive(files)
     with ZipFile(io.BytesIO(result)) as packaged:

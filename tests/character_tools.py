@@ -25,8 +25,8 @@ from _browser_character import textured  # noqa: E402
 from _pe_fixture import image  # noqa: E402
 
 NOTICES = sorted(p.name for p in ROOT.glob("NOTICE*.md"))
-PAGE = "https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.8"
-GUIDE = "https://github.com/Modmee/modmee-character-editor/blob/v0.42.8/tools/characters/README.md"
+PAGE = "https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.9"
+GUIDE = "https://github.com/Modmee/modmee-character-editor/blob/v0.42.9/tools/characters/README.md"
 
 
 def flat(name):
@@ -86,7 +86,8 @@ with tempfile.TemporaryDirectory(prefix="modmee-character-tools-") as tmp:
     module = image("character.bin")
     (build/"character.bin").write_bytes(module)
     tree = {n: (ROOT/n).read_bytes() for n in ("LICENSE", *NOTICES, "README.md", "tools/README.md", "tools/prepare_character.py",
-                                               "tools/material_colours.py", "tools/stock_colours.py", "tools/clothing/README.md")}
+                                               "tools/material_colours.py", "tools/stock_colours.py", "tools/clothing/README.md",
+                                               "plugins/modmee_people.txt")}
     tree |= {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in (ROOT/"tools/characters").rglob("*") if p.is_file() and "__pycache__" not in p.parts}
     u.sources = lambda: ("5"*40, dict(tree))
     first, second = tmp/"first.zip", tmp/"second.zip"
@@ -111,9 +112,10 @@ with tempfile.TemporaryDirectory(prefix="modmee-character-tools-") as tmp:
         names = z.namelist()
         want = {"character.bin", "START HERE.txt", "REVISION.txt", "SHA256SUMS.txt", "tools/prepare_character.py", "tools/material_colours.py"}
         want |= {n for n in tree if n.startswith("tools/characters/")} - {"tools/characters/START.txt"}
-        want |= {"Licenses/"+n for n in ("LICENSE", *NOTICES)}
+        want |= {"Licenses/"+n for n in ("LICENSE", *NOTICES)} | {"tools/characters/modmee_people.txt"}
         assert set(names) == want and len(names) == len(want), sorted(set(names) ^ want)
         assert z.read("character.bin") == module and z.read("START HERE.txt") == tree["tools/characters/START.txt"]
+        assert z.read("tools/characters/modmee_people.txt") == tree["plugins/modmee_people.txt"], "the same list as in the main package (#145)"
         sums = dict(line.split("  ")[::-1] for line in z.read("SHA256SUMS.txt").decode().splitlines())
         assert sums == {n: hashlib.sha256(z.read(n)).hexdigest() for n in names if n != "SHA256SUMS.txt"}
         assert not any(n.lower().endswith((".exe", ".dll", ".asi", ".cmd", ".ps1", ".bat")) for n in names)
@@ -156,10 +158,11 @@ with tempfile.TemporaryDirectory(prefix="modmee-character-tools-") as tmp:
         assert (p.returncode != 0) == fails, (args, p.returncode, p.stdout[-400:], p.stderr[-800:])
         return p.stderr.strip().splitlines()[-1] if fails else p.stdout
 
-    def game(name):
+    def game(name, people=True):
         plugins = tmp/name/"plugins"
         plugins.mkdir(parents=True)
-        (plugins/"modmee_people.txt").write_text("fixture=1")
+        if people:
+            (plugins/"modmee_people.txt").write_text("fixture=1")
         return plugins
 
     # ---- by hand
@@ -173,6 +176,7 @@ with tempfile.TemporaryDirectory(prefix="modmee-character-tools-") as tmp:
     assert slot.read_bytes() == module, "the character runs with the module of this download"
     assert not (plugins/"modmee_core").exists(), "nothing is copied into the folder of the editor"
     assert (plugins/"modmee_characters/selected.txt").read_text().split()[0] == "0" and json.loads((home/"tools/characters/slots.json").read_text())
+    assert (plugins/"modmee_characters/0/modmee_people.txt").read_text() == "fixture=1", "the installed list goes first"
     print("PASS a whole character imported from a folder of its own: no character.bin in the plugins folder before, and none after")
 
     # ---- F5 > Models > Import as character: the real converter starts these tools
@@ -203,7 +207,8 @@ with tempfile.TemporaryDirectory(prefix="modmee-character-tools-") as tmp:
 
     own = home/"character.bin"
     older = module+b" of an older version"
-    without, beside = game("a game without"), game("a game that has an older one")
+    # (the first one has no list of people beside modmee.asi either, as in #145: Modmee has the list inside and goes on without it)
+    without, beside = game("a game without", people=False), game("a game that has an older one")
     for plugins in (without, beside):
         (plugins/"modmee.asi").write_bytes(b"inert fixture")
     installed = beside/"modmee_core/character.bin"
@@ -214,6 +219,24 @@ with tempfile.TemporaryDirectory(prefix="modmee-character-tools-") as tmp:
         assert (plugins/"modmee_character_0.asi").read_bytes() == module, "its own module first"
     assert not (without/"modmee_core").exists() and installed.read_bytes() == older
     print("PASS Import as character in F5: the converter runs the tools from their own folder, with and without an older character.bin in the game")
+    listed = tree["plugins/modmee_people.txt"]
+    assert (without/"modmee_characters/0/modmee_people.txt").read_bytes() == listed, "the tools' own list when the game's folder has none (#145)"
+    assert (beside/"modmee_characters/0/modmee_people.txt").read_text() == "fixture=1" and not (without/"modmee_people.txt").exists()
+    mine = home/"tools/characters/modmee_people.txt"
+    mine.unlink()  # a download that was not unpacked whole
+    nobody = ("Missing character catalogue (modmee_people.txt). Run Modmee's setup again: it puts the file beside modmee.asi. "
+              "Or unpack the whole download of the character tools once more")
+    for empty in (None, b"", b"# nobody\n; =\n"):
+        if empty is not None:
+            (without/"modmee_people.txt").write_bytes(empty)
+        said = run(hero("nobody"), "--rig", rig, "--plugins", without, fails=True)
+        # F5 shows a line of up to 180 characters, and none with a path in it
+        assert said == "Import failed - "+nobody and len(nobody) <= 180 and not re.search(r"[\\/]", nobody), said
+    assert nobody in press("nobody at all", without, fails=True), "F5 shows the whole sentence"
+    assert not (without/"modmee_characters/1").exists() and not (without/"modmee_character_1.asi").exists(), "nothing begun"
+    mine.write_bytes(listed)
+    (without/"modmee_people.txt").unlink()
+    print("PASS no list of people beside modmee.asi: the tools take their own copy, and without one F5 says in full where the file comes from")
 
     # ---- the same choice for --refresh-slot, which players start by hand
     for plugins in (without, beside):

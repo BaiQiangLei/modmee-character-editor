@@ -25,6 +25,25 @@ def check_catalogue(path):
     raise ValueError("Empty character catalogue (modmee_people.txt)")
 
 
+# Modmee has this list inside and goes on without the file, so nobody notices that it is missing until an import asks for it (#145).
+# The download of these tools brings a copy of it. In a checkout of the source it is the file both packages are made from.
+HERE = Path(__file__).resolve().parent
+OWN_LISTS = (HERE / "modmee_people.txt", HERE.parent.parent / "plugins/modmee_people.txt")
+
+
+def catalogue(plugins):
+    """The list of people that a slot gets: the one beside modmee.asi, or the tools' own when that one is missing or empty."""
+    for path in (plugins / "modmee_people.txt", *OWN_LISTS):
+        try:
+            check_catalogue(path)
+            return path
+        except (ValueError, OSError):
+            pass
+    # No slash in it: the editor shows no message that could hold a path.
+    raise ValueError("Missing character catalogue (modmee_people.txt). Run Modmee's setup again: it puts the file beside modmee.asi. "
+                     "Or unpack the whole download of the character tools once more")
+
+
 def check_plugins(root):
     """The folder an import goes into is the one Modmee's setup filled. A folder above or beside it got no reason at all."""
     if (root / "modmee.asi").is_file():

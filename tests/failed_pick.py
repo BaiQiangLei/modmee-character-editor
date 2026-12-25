@@ -50,6 +50,7 @@ namespace vise{struct NativeHandle{uint64_t lo=0,hi=0;};}
 // ---- the settings: written now, read by the next tick as in the mod ----
 struct Config{bool enabled=true,capture_shape=false,group_rows=true,look_keeps_f5=true;uint64_t src_model=DEFAULT_SOURCE_MODEL,head_model=0;uint32_t src_kit=0,source_kit=0;};
 Config g_cfg,on_disk;
+bool look_given_up(){return false;}  // look_given_up.inc: tests/look_given_up.py
 int writes=0;
 void ini_set(const char* k,const std::string& v){
     ++writes;

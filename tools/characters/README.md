@@ -2,7 +2,7 @@
 
 These are the tools for importing a whole character. They are a download of their own since 0.42.5. **Import as character** in F5 needs the optional Python setup and this second download, everything else in F5 works without it. A character that you already imported keeps working: it has a module of its own.
 
-**Why a download of its own.** Microsoft Defender can delete `character.bin`, the module that runs an imported character in the game. It did so on 1 of 24 fresh Windows machines, where we handed the file over alone, and called it `Trojan:Win32/Wacatac.B!ml`. We do not know why. The file is built from `source/src/plugin.cpp`, as the target `character` in [CMakeLists.txt](https://github.com/Modmee/modmee-character-editor/blob/v0.42.8/source/CMakeLists.txt). The import puts a copy of it into `plugins` for each character, named `modmee_character_N.asi`, so a scanner can name that copy as well.
+**Why a download of its own.** Microsoft Defender can delete `character.bin`, the module that runs an imported character in the game. It did so on 1 of 24 fresh Windows machines, where we handed the file over alone, and called it `Trojan:Win32/Wacatac.B!ml`. We do not know why. The file is built from `source/src/plugin.cpp`, as the target `character` in [CMakeLists.txt](https://github.com/Modmee/modmee-character-editor/blob/v0.42.9/source/CMakeLists.txt). The import puts a copy of it into `plugins` for each character, named `modmee_character_N.asi`, so a scanner can name that copy as well.
 
 **If your scanner names it,** leave the scanner on and do not force the file. You cannot import whole characters then, and a character whose copy is gone does not load. Please write us the path and the name that the scanner shows: [#116](https://github.com/Modmee/modmee-character-editor/issues/116).
 
@@ -10,7 +10,7 @@ This experimental importer fits a whole model to the FR1 skeleton and builds a s
 
 ## Set up
 
-1. Install Modmee 0.42.8 with its own setup.
+1. Install Modmee 0.42.9 with its own setup.
 2. Unpack the whole download of the character tools into a new folder of its own, for example `D:\ModmeeCharacterTools`. Nothing has to be copied into the game or the VISE folder: the tools take the `character.bin` of their own folder. Only when there is none do they take the one that an older Modmee left in `plugins\modmee_core`.
 3. Install 64-bit Python 3.12. Then give the tools a Python environment of their own with NumPy, SciPy and Pillow. Packages in your user folder do not count, and that is where `pip` puts them when it may not write into Python's own folder. Run these commands in PowerShell, in the folder of the character tools, with your own paths. In a new PowerShell window set the three names again.
 
@@ -47,6 +47,20 @@ giletlifevest_mr1_000_regular_c_full_ws20+lo.zdd
 | `MODMEE_FR1_RIG` | only for a folder of your own with the six files. Without it F5 takes `plugins\modmee_garments\reference`. An older Modmee needs it: enter that folder |
 
 If `MODMEE_CHARACTER_PACK` still names the `pack.py` of an older Modmee, that one goes on working with the `character.bin` which setup leaves in your game. The **Playable characters** section of `GARMENT-STUDIO.md` in the main download describes the page in F5.
+
+## If a message stops the import
+
+**Missing character catalogue (modmee_people.txt).** Before the tools write anything they look the model's name up in the mod's list of the game's people. Setup puts that list into the plugins folder, beside `modmee.asi`. Since 0.42.9 the tools bring a copy of their own (`tools\characters\modmee_people.txt`) and take it when there is none, so this message should no longer come. With older tools run the setup of Modmee again. By hand: the file lies in `payload\editor\plugins` of the main download, copy it beside `modmee.asi` ([#145](https://github.com/Modmee/modmee-character-editor/issues/145)).
+
+## Fingers that bend
+
+New in 0.42.9: the import puts the fingers of the model on the game's own finger joints, so the hand closes around a gun and opens again. A character that you imported with older tools keeps its flat, stiff hands until you import it again:
+
+1. Download the character tools of 0.42.9 and unpack them into a new folder. Set `MODMEE_CHARACTER_PACK` to the `pack.py` in it (step 5 above) and start the launcher again.
+2. In the game open **F5 → Models → Your imported characters**, pick the character and press **Remove** twice. It moves to `plugins\modmee_characters\removed`, nothing is deleted. If F5 says that the slot frees at the next game start, start the game again now.
+3. Import the same model file again with **Import as character**. Its fit, which you had set in F5, starts from the beginning.
+
+The import finds the fingers by their joints, or by the shape of the hand when the file has none. We saw the first way in the game; the second one was tested without the game only. A hand whose fingers it cannot find for certain stays as before: a mitten, fingers without a gap between them, the big paws of a mascot, or a file that is already on the game's skeleton. `imported_fingers=0` in `modmee.ini` imports without it.
 
 ## Fit and play
 

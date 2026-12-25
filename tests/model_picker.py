@@ -184,6 +184,7 @@ int main(){
     // The page looks at the folders beside the game (pages_beside=1). Windows moves no folder while a file in it is open, and that
     // look opens some: Remove lets it end first. A disk that does not answer holds the game for half a second at the most.
     g_cfg.pages_beside=true;
+    g_page_patience=5000;  // (after a removal the page waits for its new list, however busy the computer is that runs this)
     for(const int takes:{60,2500}){
         const auto root=folder()/"0";
         if(takes>60){fs::create_directories(root);std::ofstream(root/"custom.txt")<<"Trevor";}

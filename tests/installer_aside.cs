@@ -66,6 +66,11 @@ class InstallerAside
         Need(now.SequenceEqual(then), what + ": " + String.Join(", ", now.Except(then).Concat(then.Except(now))));
     }
 
+    static void Rights(string file, string rights)
+    {
+        using (var chmod = System.Diagnostics.Process.Start("chmod", rights + " \"" + file + "\"")) chmod.WaitForExit();
+    }
+
     static bool Stuck(Transaction tx)
     {
         var stuck = typeof(Transaction).GetProperty("Stuck", Hidden);
@@ -226,6 +231,28 @@ class InstallerAside
             Need(tx.Last() == dir && tx.Interrupted(), "the backup");
             tx.Undo(tx.Last());
             Need(!Stuck(tx), "after a Recover that worked");
+            Same(Shot(root, false), before, "Recover");
+        });
+        Case("Windows lets nobody at a file (a virus scanner, no rights): no offer, Install would stop at the same file", () => {
+            var rule = typeof(Transaction).GetMethod("InUse", Hidden);
+            Func<Exception, bool> waits = e => (bool)rule.Invoke(null, new object[] { e });
+            Need(waits(new UnauthorizedAccessException()), "a refused file (5) counts as a Recover that never works again");
+            Need(!waits(new IOException("Invalid backup entry.")), "a list that is cut off counts as a file in use");
+            if (Path.DirectorySeparatorChar == '\\') return;  // the rest takes the rights of a real file away, as Linux does it
+            string root = Fresh("shut"), file = Place(root, Plugin);
+            var before = Shot(root, false);
+            Stopped(root);
+            var tx = new Transaction(files, root);
+            Rights(file, "000");
+            try
+            {
+                bool shut = false;
+                try { File.ReadAllText(file); } catch (UnauthorizedAccessException) { shut = true; }
+                if (!shut) { Console.WriteLine("       (rights stop nobody here: not tried on a real file)"); return; }
+                Need(Try(() => tx.Undo(tx.Last())) != null && !Stuck(tx), "an offer to put the backup aside");
+            }
+            finally { Rights(file, "644"); }
+            tx.Undo(tx.Last());
             Same(Shot(root, false), before, "Recover");
         });
         Case("another setup is at work: no offer, and nothing is put aside", () => {

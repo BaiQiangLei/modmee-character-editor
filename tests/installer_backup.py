@@ -77,13 +77,14 @@ told = re.findall(r"^\*\*New in (\d+\.\d+\.\d+)\*\*$", readme, re.M)
 before = next((v for v in told if v != this), "not in README.md")
 lists = dict(re.findall(r'new Helper\("(\w+\.exe)"(.*?)\n        \}\);', code["Installation.cs"], re.S))
 for name in PROGRAMS:
-    newest = (re.findall(r'^\s*\{ "[0-9a-f]{64}", \d+ \}, // (\d+\.\d+\.\d+)$', lists.get(name, ""), re.M) or ["none"])[-1]
+    # one program in two versions is one entry with both behind it (0.42.8 has the converter of 0.42.7); the last one counts
+    newest = (re.findall(r'^\s*\{ "[0-9a-f]{64}", \d+ \}, // (?:\d+\.\d+\.\d+, )*(\d+\.\d+\.\d+)$', lists.get(name, ""), re.M) or ["none"])[-1]
     gone = re.search("`" + re.escape(name) + r"`, not in the package since (\d+\.\d+\.\d+)\b", readme)
     check(bool(gone) == (name not in package_lmb.BINARIES), f"README.md says {'since when ' + name + ' is not' if gone else 'that ' + name + ' is'} in the package, and so does the packer")
     last = told[told.index(gone[1]) + 1] if gone and gone[1] in told[:-1] else before
     check(newest in (before, last), f"the version before {this} is {before}, and the newest {name} on the list is the one of {newest}" + (
         ", the last version that had it") * (newest == last != before) + (
-        f". Add SHA-256 and size of {name} in the public ZIP of {last} to Helper (installer/Installation.cs)") * (newest not in (before, last)))
+        f". Add SHA-256 and size of {name} in the public ZIP of {last} to Helper (installer/Installation.cs), or only {last} behind the last entry when it is that same file") * (newest not in (before, last)))
 check(window.count("tx.Note") >= 2, "the window shows the sentence after an install and after an undo")
 check("tx.Except()" in window and window.count("tx.Missing(") >= 2, "the window says before the install what is not copied and what is missing")
 for n in ("installer/START.txt", "README.md"):

@@ -130,6 +130,7 @@ struct { bool open = false; } g_cc;
 struct { bool on = false; } g_pe;
 struct { int st = 0; } g_wd_keep;
 struct { bool dress_gate = true, enabled = false, body_meshes = true, other_record = true; uint64_t src_model = 0; } g_cfg;
+bool look_wanted(){return g_cfg.enabled;}  // look_given_up.inc: tests/look_given_up.py
 enum class Stage { Init, WaitModel, BuildSrc, Ready, Broken };
 Stage g_stage = Stage::Init;
 uint64_t g_src_active = 0;

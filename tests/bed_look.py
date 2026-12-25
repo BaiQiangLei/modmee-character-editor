@@ -51,6 +51,7 @@ bool wd_full_body(int){return false;}
 bool ol_clothing(uint32_t h){return is_wearable(h);}
 struct Config{bool sleep_look=true,shape=true,enabled=false,frame=true,capture_shape=true,dress_gate=true,bed_look=true,hold_again=true,rest_sliders=true;
               uint64_t src_model=ANDY,head_model=0;uint32_t src_kit=KIT,source_kit=0;}g_cfg;
+bool look_wanted(){return g_cfg.enabled;}  // look_given_up.inc: tests/look_given_up.py
 struct{bool on=false,open=false;}g_cc,g_pe,g_subj;
 bool g_bs_on,g_game_cut,g_load_screen,g_load_now,g_gt_on=true,g_shape_ok=true,g_wear_ok=true,g_wd_extra_done=true;
 uint32_t g_who_played,g_cc_who,g_load_over_gen=3,g_wd_gen=4;

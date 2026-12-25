@@ -1287,7 +1287,7 @@ const char* gt_why_not(uint32_t who, bool activity = false)
         return "his look is going on";
     if (who == PERSCHAR_JASON && g_ol.who == who && ol_on() && (g_ol.items.empty() || g_ol.kill))
         return "his look is not ready";
-    if (who == PERSCHAR_LUCIA && g_cfg.enabled && (g_stage != Stage::Ready || g_src_items.empty()))
+    if (who == PERSCHAR_LUCIA && look_wanted() && (g_stage != Stage::Ready || g_src_items.empty()))
         return "her look is going on";
     return "";
 }

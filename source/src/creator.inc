@@ -4638,6 +4638,13 @@ void cc_pick_hold_tick()  // cc_tick
             vc_release("the look is on the editor's copy");
     }
 }
+// 0.42.9, look_after_original: somebody's look is picked for Lucia while her original outfit is still due from "Back to the original" in the
+// same visit to F5. The outfit is not due any more, or the close leaves the look's clothes out (wd_exact_note). Jason: ol_ask does it.
+void cc_look_after_original()
+{
+    if (g_cfg.look_after_original && !cc_other() && orig_due_for(PERSCHAR_LUCIA))
+        orig_cancel(PERSCHAR_LUCIA);
+}
 void cc_pick_person(int k)
 {
     if (cc_other() && g_cc_who != PERSCHAR_JASON) {
@@ -4652,6 +4659,8 @@ void cc_pick_person(int k)
         reset_layers(g_cc_who);
     }
     cc_pick_hold();  // VIEWCOVER hold: the view stays still until the look is on the copy
+    if (k >= 0)
+        cc_look_after_original();
     if (k >= 0 && group_person_put(k))
         return;
     if (cc_other()) {  // Jason: the person's head, skin and body parts go onto him, his clothes stay (other_look.inc)
@@ -8868,6 +8877,7 @@ void cc_unfreeze_tick()
     g_unfz_at = -1;
 }
 #include "npc_variants.inc"
+#include "load_without_outfit.inc"  // 0.42.9: a saved person whose outfit the game does not give
 #include "group_pick.inc"  // the other people of one group (#51)
 // #133 ("opened the menu with Jason selected and the camera is focused on a random NPC"; GUESS: that player sent no log).
 // The copy can only be touched from the game script that made it. Once that script has ended, nothing here ran for the
@@ -9208,8 +9218,8 @@ void cc_doll_tick()
         }
         const uint64_t model = d.made_of();
         const bool variant=d.model && g_npc.variant && d.model==g_npc.model;
-        const uint32_t kit=variant?g_npc.worn_kit:0;
-        if (variant && (!variants::ui.loading() || !variants::available() || !variants::outfit_ready(model,kit))) {
+        const uint32_t kit=variant && !variants::ui.bare?g_npc.worn_kit:0;  // bare: not given in it, asked for once more without
+        if (variant && (!variants::ui.loading() || !variants::available() || !variants::outfit_ready(model,g_npc.worn_kit))) {
             if (!variants::ui.loading() || g_now-d.at>10.0) {
                 variants::fail("The game did not load this outfit. Wait a moment, then try again.");
                 logf("stand-in: model %016llx in outfit %08x did not come into memory in 10 s", (unsigned long long)model, kit);
@@ -9220,7 +9230,10 @@ void cc_doll_tick()
         const bool attempt=script_moves::may_ask() || g_now-d.at>2.0;
         const std::string why=attempt?spawn_ped(model,pos,0.f,d.task,kit):std::string("waiting for a busy script");
         if (variant && attempt && !why.empty() && !why.starts_with("no ped task token")) {
-            variants::fail("The game could not make a copy of this person here. Try again in free roam.");
+            const bool unknown=variants::outfit_unknown(model,kit);  // load_without_outfit.inc
+            if (unknown && variants::ask_without(d,why)) return;
+            variants::fail(unknown && g_cfg.load_without_outfit ? "The game does not give this person that outfit. Choose another one." :
+                "The game could not make a copy of this person here. Try again in free roam.");
             logf("stand-in: no copy of model %016llx in outfit %08x (%s)", (unsigned long long)model, kit, why.c_str());
             d.want=false;
             d.st=CcDoll::Off;
@@ -9242,6 +9255,9 @@ void cc_doll_tick()
             return;
         if (r < 0 || !exists(h)) {
             logf("stand-in: the copy was refused or timed out (answer %d, handle %llx %llx)", r, (unsigned long long)h.lo, (unsigned long long)h.hi);
+            // (No answer in time: that copy can still come, so there is no second one.)
+            if (r < 0 && g_now - d.task.started <= 15.0 && d.model && g_npc.variant && d.model == g_npc.model && variants::ask_without(d, "the game refused it"))
+                return;
             variants::ui.why = "The game refused the copy of this person. Try again in free roam.";
             if (g_cc.open && !g_subj.on && !g_pe.on)
                 g_cc_note = g_cc_who == PERSCHAR_JASON ? "Preview unavailable. You are editing Jason directly." :
@@ -11123,7 +11139,7 @@ void wself_follow_tick()
         wait();
         return;
     }
-    const bool whole = who == PERSCHAR_JASON ? ol_on() : g_cfg.enabled;
+    const bool whole = who == PERSCHAR_JASON ? ol_on() : look_wanted();
     if (who == PERSCHAR_JASON ? !(g_ol.loaded && g_ol.who == who && (ol_on() || g_ol.st == OlState::Off) &&
                                  !g_ol_back_real && !g_ol_kick_real && !g_ol.kill) :
         (whole && (g_stage != Stage::Ready || g_src_active != g_cfg.src_model))) {
@@ -16315,7 +16331,7 @@ void ch_tick()
                        : g_ol_back_real || g_ol_backing_real                                 ? "his own look was still going back on"
                        : g_own_back_real || coll_valid(g_pending)                            ? "her look was still on its way"
                        : g.who == PERSCHAR_JASON && g_ol.who == g.who && ol_busy()           ? "his look machine was still at work"
-                       : g.who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage != Stage::Ready ? "her look was still being made ready"
+                       : g.who == PERSCHAR_LUCIA && look_wanted() && g_stage != Stage::Ready ? "her look was still being made ready"
                        : orig_due_for(g.who)                                                 ? "the original outfit was still due"
                        : g_wd_keep_done_at < std::max(g.left_at, last)                       ? "the wardrobe had not looked at the body since"
                        : puts > 0 && g_now - last < CH_SETTLE                                ? "the game was still building the pieces"

@@ -113,7 +113,7 @@ bool task_read(uintptr_t p, void* out, size_t n) { std::memcpy(out, reinterpret_
 #undef safe_read
 """ + (named.read_text() if named.exists() else "") + "\n"
 # (a tree that has the switch: it is on, as in the settings file)
-code = code.replace(old, outfit + game).replace("bool group_rows = true,", "bool group_rows = true, outfit_by_name = true,", 1)
+code = code.replace(old, outfit + game).replace("bool group_rows = true,", "bool group_rows = true, outfit_by_name = true, load_without_outfit = true,", 1)
 assert "outfit_by_name = true" in code
 
 # ---- the step of F5's copy that asks for a person, as cc_doll_tick has it
@@ -136,10 +136,12 @@ struct Doll {
 using CcDoll = Doll;
 struct { bool variant = true; uint64_t model = 0; uint32_t worn_kit = 0; } g_npc;
 namespace variants {
-struct { std::string why; bool loading() const { return true; } } ui;
+struct { std::string why; bool bare = false; bool loading() const { return true; } } ui;
 bool available() { return true; }
 bool outfit_ready(uint64_t, uint32_t) { return true; }
 void fail(std::string why) { ui.why = std::move(why); }
+bool outfit_unknown(uint64_t, uint32_t) { return false; }  // nobody saved is asked for here a second time: load_without_outfit.py
+bool ask_without(Doll&, const std::string&) { return false; }
 }
 bool prog_frequent() { return true; }
 namespace script_moves {  // which of the game's scripts asks for the copy: script_moves.py

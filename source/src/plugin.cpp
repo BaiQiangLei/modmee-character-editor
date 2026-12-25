@@ -81,6 +81,7 @@
 #include "core/preview.hpp"
 #include "core/panel.hpp"
 #include "core/panel_seen.hpp"
+#include "core/play_wait.hpp"
 #include "vise_compat.hpp"
 #include "core/model_motion.hpp"
 #include "core/model_body.hpp"
@@ -142,7 +143,7 @@
 #include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.42.8"
+#define CORE_VERSION "0.42.9"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -2432,6 +2433,17 @@ struct Config {
     bool f5_stops_time = false;  // the row "Stop time while editing" (clock_still.inc)
     bool sleep_in = true;  // the row "Lucia sleeps in" / "Jason sleeps in" (sleep_in.inc): nothing until an outfit is chosen
     // - what the log says for a test in the game
+    // 0.42.9: one key per change, 0 = as 0.42.8. What each does: MEND_0429_KEYS below
+    // - an imported character
+    bool imported_holds = true;  // the gun, the phone or the bottle in its hand is drawn (characters/model_held.inc)
+    bool imported_turns = true;  // it stands and looks as the player does, after a fight too (characters/model_turn.inc)
+    bool imported_fingers = true;  // its fingers hang on the game's finger joints, from the next import on (pack.py reads it too, model_pose.inc)
+    bool play_says_why = true;  // "Play as" says what it waits for: "Put your weapon away first" (imported.inc, playtick)
+    bool play_after_save = true;  // GUESS: "Play as" asks again by itself when a save of the game got in the way (imported.inc, playtick)
+    // - the Character page and saved looks
+    bool look_given_up = true;  // GUESS: nobody waits any more for a look that could not be read (look_given_up.inc)
+    bool look_after_original = true;  // Lucia: a look picked after "Back to the original" in one visit keeps its clothes (creator.inc, cc_look_after_original)
+    bool load_without_outfit = true;  // a saved person whose outfit the game does not give is asked for without one (load_without_outfit.inc)
 };
 struct SmoothKey {
     const char* key;
@@ -2552,6 +2564,11 @@ const char* seen_in_game(std::string_view key)
     // - the time while F5 is open, and the way from a person to a saved look
     if (key == "f5_stops_time") return "seen right in the game on 25 December 2026";
     // - what the log says for a test in the game
+    // 0.42.9
+    // - an imported character
+    if (key == "imported_holds") return "seen right in the game on 25 December 2026";
+    if (key == "imported_turns") return "seen right in the game on 25 December 2026";
+    if (key == "imported_fingers") return "seen right in the game on 25 December 2026";
     return "not played";
 }
 // 0.42.6, repairs of old faults: one key per repair
@@ -2636,6 +2653,19 @@ constexpr MendKey MEND_0428_KEYS[] = {
     {"f5_stops_time", &Config::f5_stops_time, "the time of day stands still while F5 is open, and its light with it"},
     {"sleep_in", &Config::sleep_in, "Lucia and Jason sleep in the saved outfit chosen for bed on F5's Outfits page, the game's own when none is"},
     // - what the log says for a test in the game
+};
+// 0.42.9: one key per change
+constexpr MendKey MEND_0429_KEYS[] = {
+    // - an imported character
+    {"imported_holds", &Config::imported_holds, "with an imported character on, the gun in the hand, a holster, the phone or a bottle is seen too"},
+    {"imported_turns", &Config::imported_turns, "an imported character keeps to the player's place and direction after a fistfight, a throw or a fall"},
+    {"imported_fingers", &Config::imported_fingers, "the fingers of a character imported from now on bend with the player's, down to the last joint"},
+    {"play_says_why", &Config::play_says_why, "Play as says at once what it waits for, a weapon in the hand for example, and goes on by itself when that is over"},
+    {"play_after_save", &Config::play_after_save, "GUESS: when the game saves while an imported character loads, Play as asks again by itself and no longer stops with Import paused"},
+    // - the Character page and saved looks
+    {"look_given_up", &Config::look_given_up, "GUESS: when the character Modmee starts with cannot be read, nothing waits for that look: Lucia counts as herself until you choose somebody"},
+    {"look_after_original", &Config::look_after_original, "Lucia: a look picked after Back to the original in the same visit to F5 keeps its clothes when F5 closes, as it does for Jason"},
+    {"load_without_outfit", &Config::load_without_outfit, "a person saved under NPC variants is loaded with the saved clothes also when the game does not give the outfit they were saved in"},
 };
 // A switch that got a new name, because an older version wrote its old one with 0 into every modmee.ini: a line with the old name does
 // nothing, and modmee.log says so once (tests/renamed_switches.py goes through this list). One line per switch, under the line of its part
@@ -3272,6 +3302,36 @@ const char* DEFAULT_INI =
     "# sleep_look=1. 0 = as in 0.42.7: always the game's own bed clothes\n"
     "sleep_in=1\n"
     // - what the log says for a test in the game
+    // 0.42.9
+    // - an imported character
+    "# New in 0.42.9, seen right in the game on 25 December 2026. 1 = with an imported character on, the gun in the hand, a holster, the\n"
+    "# phone or a bottle is seen too. 0 = as in 0.42.8: the game hides them together with the body under the imported character\n"
+    "imported_holds=1\n"
+    "# New in 0.42.9, seen right in the game on 25 December 2026. 1 = an imported character keeps to the player's place and direction\n"
+    "# after a fistfight, a throw or a fall. 0 = as in 0.42.8: it can stay turned around or beside the player's place\n"
+    "imported_turns=1\n"
+    "# New in 0.42.9, seen right in the game on 25 December 2026 with a model that has joints for its fingers; fingers found by the\n"
+    "# shape of the hand were not seen there yet. 1 = the fingers of an imported character bend with the player's. It counts for the\n"
+    "# next import, done with the character tools of this version: remove the character under Models, Your imported characters, and\n"
+    "# import it again. 0 = as in 0.42.8: they stay stiff\n"
+    "imported_fingers=1\n"
+    "# New in 0.42.9, not tried in the game yet. 1 = Play as says at once what it waits for (Put your weapon away first) and goes on by\n"
+    "# itself when that is over. 0 = as in 0.42.8: it says Preparing the preview for 18 seconds, then Import timed out\n"
+    "play_says_why=1\n"
+    "# New in 0.42.9, a guess, not tried in the game yet. 1 = when the game saves while an imported character loads, Play as waits and\n"
+    "# asks again by itself, up to three times. 0 = as in 0.42.8: it could stop with Import paused, and you had to press it again\n"
+    "play_after_save=1\n"
+    // - the Character page and saved looks
+    "# New in 0.42.9, not tried in the game yet. 1 = when the character Modmee starts with cannot be read (a changed game) and is the one\n"
+    "# chosen for Lucia, she counts as herself until you choose somebody else: what you pick goes on her, her sliders work and the nearest\n"
+    "# person can be taken. 0 = as in 0.42.8: all of that waits for a look that never comes. Needs look_keeps_f5=1\n"
+    "look_given_up=1\n"
+    "# New in 0.42.9, not tried in the game yet. 1 = Lucia: a look you pick after Back to the original in the same visit to F5 brings its\n"
+    "# clothes along when F5 closes, as it does for Jason. 0 = as in 0.42.8: she got the look and kept her own clothes\n"
+    "look_after_original=1\n"
+    "# New in 0.42.9, not tried in the game yet. 1 = a person you saved under NPC variants is loaded also when the game does not give the\n"
+    "# outfit they were saved in: the game picks one, and the clothes you saved go on over it. 0 = as in 0.42.8: the load ended there\n"
+    "load_without_outfit=1\n"
     "f5_face_hold=1\n"
     "f5_slider_ms=85\n"
     "f5_reveal=1\n"
@@ -3513,6 +3573,9 @@ void load_cfg(bool force)
         for (const MendKey& s : MEND_0428_KEYS)
             if (k == s.key)
                 c.*s.at = on;
+        for (const MendKey& s : MEND_0429_KEYS)
+            if (k == s.key)
+                c.*s.at = on;
         for (const RenamedKey& s : RENAMED_KEYS)
             if (k == s.was)
                 old_names += std::string(old_names.empty() ? "" : ", ") + s.was + " (it is called " + s.now + " now)";
@@ -3624,6 +3687,8 @@ void load_cfg(bool force)
         logf("config: %s=%d (0.42.7, %s: %s; 0 = as 0.42.6)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
     for (const MendKey& k : MEND_0428_KEYS)
         logf("config: %s=%d (0.42.8, %s: %s; 0 = as in 0.42.7)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
+    for (const MendKey& k : MEND_0429_KEYS)
+        logf("config: %s=%d (0.42.9, %s: %s; 0 = as in 0.42.8)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
     if (g_cfg.f5_worst_script)
         logf("config: f5_best_script is on with the value 2, for a test: F5's copy is made from the game script that runs the mod least");
     if (!bad_key.empty())
@@ -3679,6 +3744,7 @@ enum class Cap { None, Wear, Wait, Restore };
 Cap g_cap = Cap::None;
 double g_cap_at = 0;
 std::vector<Item> g_cap_saved;
+#include "look_given_up.inc"  // 0.42.9: her look could not be read, so nobody waits for it
 // request-mode apply in flight
 uint32_t g_pending = 0xFFFFFFFF;
 bool g_dress_soft = false;  // a creator piece: a refusal is not "the person left memory"
@@ -4743,6 +4809,15 @@ float cc_other_frame(float base) {
         ? std::clamp(g_cc_size, std::max(base, CC_MIN_SIZE), CC_MAX_SIZE) : base;
 }
 double g_frame_check_at = 0;
+bool wr_byte(uintptr_t a, uint8_t v)
+{
+    __try {
+        *reinterpret_cast<volatile uint8_t*>(a) = v;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 bool wr_float(uintptr_t a, float v)
 {
     if (!readable(a, 4))
@@ -8256,7 +8331,7 @@ void tick_steps(double dt)
         return;
     }
 
-    if (rests && g_cfg.enabled)
+    if (rests && look_wanted())
         return;  // her look is wanted, and there is none
     // shape capture: wear the person's whole kit for a moment and read the body controls it brings
     if (rests) {
@@ -8309,7 +8384,7 @@ void tick_steps(double dt)
         }
     }
 
-    if (!g_cfg.enabled) {
+    if (!look_wanted()) {
         // Load and subsequent re-dresses are checked on the played character in story_repair_tick.
         // Issue #14 (a): with "Lucia's own look" chosen in the editor this way back ran on the editor's copy only (while the
         // editor is open the look step works on the copy), and nothing put it on the played Lucia at the close: she kept

@@ -34,6 +34,11 @@ def compiler():
 
 
 build, start = compiler()
+# Rights stop nobody who is root. Without these two privileges they do, so that a file the system refuses can be tried here, too.
+if start and os.sep == "/" and os.geteuid() == 0:
+    less = ["setpriv", "--bounding-set=-dac_override,-dac_read_search"]
+    if shutil.which(less[0]) and subprocess.run([*less, "true"], capture_output=True).returncode == 0:
+        start = [*less, *start]
 if build:
     with tempfile.TemporaryDirectory(prefix="modmee-aside-") as tmp:
         tmp = Path(tmp)

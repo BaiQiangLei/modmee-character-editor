@@ -219,6 +219,7 @@ void street_write(FILE*);
     fn(creator, "int cc_look_now()\n{") + maybe(creator, "uint64_t cc_look_coming()\n{", "std::string cc_look_name()\n{") + \
     fn(creator, "std::string cc_look_name()\n{") + r"""
 std::string cc_head_name() { return ""; }
+void cc_look_after_original() {}  // tests/look_after_original.py
 """ + fn(creator, "void cc_pick_person(int k)\n{") + (street or "void street_write(FILE*) {}\n") + r"""
 """ + part(pages, "struct PageLines {", "#ifdef MODMEE_LOCAL_GARMENTS") + part(creator, "struct CcSlot {", "struct SlotEdit {") + r"""
 std::vector<CcSlot> g_cc_slots;

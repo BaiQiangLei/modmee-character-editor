@@ -119,7 +119,7 @@ void consume_own(){
     assert(false);
 }
 """ + section(editor, 'bool cc_other() {', '\n') + \
-    stand_in("group_person_put") + function(editor, 'int cc_look_now()\n{') + function(editor, 'void cc_pick_person(int k)\n{') + r"""
+    stand_in("group_person_put", "look_after_original") + function(editor, 'int cc_look_now()\n{') + function(editor, 'void cc_pick_person(int k)\n{') + r"""
 using Request=std::pair<uint64_t,uint64_t>;
 bool corrupt, reject;
 int applies;

@@ -508,6 +508,15 @@ void of_the_street(){
         want(as_in(was),"the one who was worn comes back all the same");
 
 #if !OLD_TREE
+        now_case=std::string(who_name(who))+", somebody else of that model was read before the click";
+        begin(who,STREET);const auto worn_one=worn_head();const float at=slider();read(STREET_MODEL,7);
+        click(1);arrive();
+        want(wears(1)&&!g_cc_undo.back().street,"the step keeps nobody it cannot know");
+        esc();
+        want(!ol_busy()&&g_bc_want==-1&&note("Only the look stays"),"somebody who was never worn is not asked for, and the note says so");
+        arrive();
+        want(worn_one!=person(7)[0].h&&worn_head()!=person(7)[0].h&&std::abs(slider()-at)<1e-4f,"the sliders are back, the other one is not on");
+        read(STREET_MODEL,5);
         now_case=std::string(who_name(who))+", the adult check on the way back";
         const auto child=[](PersonRead r){r.items[0].h=zt::CHILD_ITEMS[0];return r;};
         places(who);begin(who,STREET);

@@ -1,5 +1,5 @@
-Modmee character tools 0.42.8
-Windows x64   |   for Modmee Character Editor 0.42.8   |   GPL-3.0
+Modmee character tools 0.42.9
+Windows x64   |   for Modmee Character Editor 0.42.9   |   GPL-3.0
 
 What this is for
 
@@ -11,7 +11,7 @@ this download. Characters that you already imported keep working too.
 
 What you need
 
-* Modmee 0.42.8, installed with its own setup.
+* Modmee 0.42.9, installed with its own setup.
 * 64-bit Python 3.12 with NumPy, SciPy and Pillow.
 * Six files of your own game, version 1.0.2.1. Modmee reads them out of the
   game with your vicerpf.exe, see step 3. No game files come with Modmee.
@@ -40,6 +40,16 @@ Set up
 tools\characters\README.md has all commands. Imports are experimental. Back
 up your saves and your VISE folder before the first one.
 
+New in 0.42.9
+
+* The fingers bend, and the hand closes around a gun. A character that you
+  imported with older tools keeps its stiff hands until you import it again:
+  point MODMEE_CHARACTER_PACK to this folder and start the launcher again.
+  In F5 > Models > Your imported characters press Remove twice. Then import
+  the same model file again.
+* "Missing character catalogue (modmee_people.txt)" no longer comes. The
+  tools bring this list themselves.
+
 Why this is a download of its own
 
 Microsoft Defender can delete character.bin, the module that runs an
@@ -58,4 +68,4 @@ https://github.com/Modmee/modmee-character-editor/issues/116
 
 SHA256SUMS.txt lists the checksum of every file in this ZIP. License texts
 are under Licenses. The source of this version:
-https://github.com/Modmee/modmee-character-editor/tree/v0.42.8
+https://github.com/Modmee/modmee-character-editor/tree/v0.42.9

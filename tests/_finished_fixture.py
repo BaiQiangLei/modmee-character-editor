@@ -30,12 +30,15 @@ def gltf(p):
     return np.stack([p[..., 0], p[..., 2], -p[..., 1]], axis=-1)
 
 
-def model(path, sex='fr1', rename=None, extra=(), scale=1., raised=0., turned=False, skinned=True, drop=(), shirt=False, dense=False):
+def model(path, sex='fr1', rename=None, extra=(), scale=1., raised=0., turned=False, skinned=True, drop=(), shirt=False, dense=False,
+          joints=None, tubes=(), skins=()):
     """A body of tubes on the game's skeleton. extra: (bone, parent, game position, [(bone, share)...]) small rings.
     shirt: only its trunk and arms, a little wider, as a garment for that body.
-    dense: its trunk of 24,000 triangles (or as many as it says) in no order at all."""
+    dense: its trunk of 24,000 triangles (or as many as it says) in no order at all.
+    joints: other places for the main joints. tubes: more skin, (centres, radius, shares per centre) each.
+    skins: more skin as it is, (points, normals, triangles, bone) each."""
     g = f.Gltf()
-    rest = dict(zip(STEMS, main_joints(sex)))
+    rest = dict(zip(STEMS, main_joints(sex) if joints is None else joints))
     bones = [('SKEL_'+s.title().replace('_u', '_U'), 'SKEL_'+PARENT[s].title() if s in PARENT else None, rest[s]) for s in STEMS]
     bones += [('BM_'+s.title(), 'SKEL_'+s.title(), rest[s]) for s in ('spine0', 'l_calf')]   # the skinned twins
     bones += [(n, up, np.asarray(at, float)) for n, up, at, _ in extra]
@@ -110,7 +113,17 @@ def model(path, sex='fr1', rename=None, extra=(), scale=1., raised=0., turned=Fa
             limb([s+'_thigh', s+'_calf', s+'_foot'], .06)
             ring([rest[s+'_foot']-[0, .1*t, .04] for t in np.linspace(0, 1, 4)], .04, [[('SKEL_'+s.title()+'_Foot', 1.)]]*4)
     for n, _, at, share in extra:
-        ring([np.asarray(at, float)+[0, 0, -.004*k] for k in range(3)], .01, [share]*3)
+        if share:
+            ring([np.asarray(at, float)+[0, 0, -.004*k] for k in range(3)], .01, [share]*3)
+    for at, radius, shares in tubes:
+        ring(at, radius, shares)
+    for P, N, T, bone in skins:
+        out = dict(pos=((gltf(P)+[0, raised, 0]) @ turn*scale).astype('<f4'), nrm=gltf(N) @ turn, uv=P[:, :2]-P[:, :2].min(0), idx=T.ravel(),
+                   material=paint)
+        if skinned:
+            row = [column[number[bone.lower()]], 0, 0, 0]
+            out |= dict(joints=np.tile(row, (len(P), 1)), weights=np.tile([1., 0, 0, 0], (len(P), 1)))
+        prims.append(out)
     title = 'Shirt' if shirt else 'Body'
     mesh = g.node(name=title, mesh=g.mesh(title, prims), **(dict(skin=0) if skinned else {}))
     g.doc['scenes'][0]['nodes'] = [0, mesh]

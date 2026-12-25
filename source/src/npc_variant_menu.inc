@@ -32,6 +32,7 @@ bool start(Look x)
     ui.next=0;
     ui.find={};
     ui.differ=0;
+    ui.bare=false;
     ui.why.clear();
     refused.clear();
     ui.show(Browser::Preview);
@@ -245,6 +246,7 @@ void rows(CcView& v)
         cc_row(v,2,label(x.model)+" / "+hex(digest(x.encode())));
         cc_row(v,4,std::to_string(x.outfit.size())+" equipped, "+std::to_string(x.appearance.size())+
             " appearance, "+std::to_string(x.controls.size())+" controls");
+        if (ui.bare) cc_row(v,4,"The game did not give this outfit. They wear the clothes you saved.");
         cc_row(v,4,!ui.checked?"Checking appearance ...":ui.matched?
             "Readable fields match. Hidden details unverified.":ui.differ>1?
             "The game left "+std::to_string(ui.differ-1)+" of the saved pieces off.":std::string("Partial only. Some fields unavailable or different."));

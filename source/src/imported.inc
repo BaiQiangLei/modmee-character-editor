@@ -462,9 +462,10 @@ void stageLibrary(){
     }
 }
 bool playtick(double dt){
-    static uint64_t clearSince=0,reported=0,last=0;
+    static uint64_t clearSince=0,reported=0,last=0,waitSince=0,notBefore=0;
     static bool saved=false;
-    if(last!=importSwitch.sequence()){last=importSwitch.sequence();clearSince=0;saved=false;}
+    static const char* waiting="";  // play_says_why: the sentence that stands on the panel, "" = there is nothing to wait for
+    if(last!=importSwitch.sequence()){last=importSwitch.sequence();clearSince=waitSince=notBefore=0;saved=false;waiting="";}
     const auto ms=GetTickCount64();
     if (!importSwitch.busy()) return panel::dismissing(ms);
     const bool changed=in_load() || !importSwitch.matches(target());
@@ -475,7 +476,7 @@ bool playtick(double dt){
             panel::hide();
             release();
             if(!changed && !g_cc.open && gameFront())g_story_open={g_now+2.,g_load_over_gen,g_who_played,g_cfg.editor_vk};
-            fail(changed?"Character changed. Switch cancelled.":cancel?"Switch cancelled.":"Import timed out. Try again.");
+            fail(changed?"Character changed. Switch cancelled.":cancel?"Switch cancelled.":modmee::play_late(waiting));
             return false;
         }
     }
@@ -492,14 +493,35 @@ bool playtick(double dt){
         }
         const bool front=gameFront();
         if(hosted)panel::track(front);
+        // play_says_why (0.42.9): while something stands in the way the time does not run out, for two minutes at most.
+        const auto patience=[&](const char* sentence){
+            waiting=sentence;
+            if(!*sentence){waitSince=0;return;}
+            if(!waitSince)waitSince=ms;
+            if(ms-waitSince<102000)deadline=std::max(deadline,ms+18000);
+        };
         if(front && (g_bs_sv || g_bs_sq || g_save_window.soon(ms))){
-            panel::show("Waiting for the save window to clear...");
+            constexpr const char* save="Waiting for the save window to clear...";
+            panel::show(save);
+            if(g_cfg.play_says_why)patience(save);
             clearSince=0;
             return false;
         }
-        panel::show(!front?"Return to the game to continue":"Preparing the preview...");
+        if(ms<notBefore){  // play_after_save
+            panel::show("Resuming the same model...");
+            clearSince=0;
+            return false;
+        }
         const auto player=real_player_ped();
-        if(!front||!who_fresh()||!allowed()||!row::quiet_world()||!row::lead()||
+        const char* why="";
+        if(g_cfg.play_says_why && front){
+            if(player.valid()&&exists(player))why=bs_unsafe(player,true);
+            const char* const before=waiting;
+            patience(modmee::play_wait(why));
+            if(*waiting && (waiting!=before || ms>=reported)){reported=ms+10000;logf("PLAY21 waiting: %s",why);}
+        }
+        panel::show(!front?"Return to the game to continue":*waiting?waiting:"Preparing the preview...");
+        if(*waiting||!front||!who_fresh()||!allowed()||!row::quiet_world()||!row::lead()||
            g_bs.st!=BodySwap::Off||g_bs_sv||g_bs_sq||g_pe.on||g_subj.on||g_npc_browse||su_tryon_on()||g_bs_test||
            !g_bs_orphans.empty()||!g_bs_tasks.empty()||coll_valid(g_pending)||g_story_editor_hide||
            !player.valid()||!exists(player)||bs_q(bsn::IS_ENTITY_VISIBLE,player)!=1||story_alpha(player)!=255){
@@ -508,7 +530,7 @@ bool playtick(double dt){
         }
         if(!clearSince)clearSince=ms;
         if(ms-clearSince<400)return false;
-        auto why=bs_unsafe(player,true);
+        if(!g_cfg.play_says_why)why=bs_unsafe(player,true);
         if(*why||!GetLastInputInfo(&li)||!li.dwTime){
             if(ms>=reported){reported=ms+2000;logf("PLAY21 waiting: %s",why);}
             return false;
@@ -555,6 +577,15 @@ bool playtick(double dt){
        importSwitch.resume(target(),saved)){
         logf("PLAY retry bank=%d result=%d saved=%d",bank,result,int(saved));
         clearSince=0;saved=false;deadline=ms+38000;
+        panel::show("Resuming the same model...");
+        return true;
+    }
+    // play_after_save (0.42.9): the try after a save stopped before it had begun, so nothing of it is in the game. Until 0.42.8 this was
+    // "Import paused. Try again.", and a second press by hand. The module does not say what stopped it (its own log does).
+    if(g_cfg.play_after_save && hosted && result==-1 && !actor && !marked && !cancel && !saved && !stopped && ms<deadline &&
+       (bank<0 || bank>=8 || library[bank].meshes!=0) && importSwitch.again(target())){
+        logf("PLAY retry after a save: it stopped before it had begun, again in 1.5 s (%d of %d)",importSwitch.askedAgain(),importSwitch.Again);
+        clearSince=0;notBefore=ms+1500;deadline=ms+38000;
         panel::show("Resuming the same model...");
         return true;
     }

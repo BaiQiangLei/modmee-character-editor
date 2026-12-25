@@ -2,7 +2,8 @@
 
 A test game of 0.42.8 showed Lucia up again still in the pajamas. The mornings here are the ones of players' logs: the game asks
 for the street clothes 37 to 136 ms before the bed's slot goes and once more 149 to 1220 ms after it, and that second request is
-made of what is worn at that moment. Also: a black screen in between, a dress call that lands after the slot went (the order of
+made of what is worn at that moment; right after the bed's own last request, and 1.2 s later (within 0.5 s of it Modmee does
+not look at the outfit again, so the chosen one did not go on over the street clothes there). Also: a black screen in between, a dress call that lands after the slot went (the order of
 the test kit), no request at all before the slot goes, the day's own clothes chosen for bed, and a night without a chosen
 outfit, which has to stay exactly as it was. The rig is tests/sleep_in.py: the real catalogue, outfit files, merge and bed code.
 Run python3 tests/sleep_up.py."""

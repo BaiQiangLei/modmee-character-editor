@@ -66,6 +66,7 @@ uint64_t g_bc_street; bool g_ol_own_asked,g_ol_picked_in_subj; List g_ol_base_ow
 void live_cancel(){} void ol_drop(uint32_t&){} void ol_base_load(){} void ol_prev_drop(){} bool ol_try_cached(uint64_t){return false;}
 uint32_t model_id_of(uint64_t m){return uint32_t(m);} void cc_pick_hold(){} void reset_layers(uint32_t){}
 bool group_person_put(int){return false;}
+void cc_look_after_original(){}  // tests/look_after_original.py
 struct{struct{void reset(){}}delivery;}g_look_backend;
 """ + fn(editor, "void full_target(uint32_t who, uint64_t model)\n{") + fn(editor, "bool full_pending(uint32_t who)\n{") + fn(editor, "bool full_pick(uint32_t who, uint64_t model)\n{") + \
     fn(editor, "bool lc_unconfirmed()\n{") + fn(editor, "void lc_cancel()\n{") + \
