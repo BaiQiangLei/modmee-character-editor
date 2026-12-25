@@ -168,7 +168,7 @@ void wine(bool open, bool front, int picked, uint32_t pad)
 {
     using modmee::panel::UnusedGuard;
     static const bool there = pp_wine() != nullptr;
-    if (!there || !g_cfg.plain_on_wine || g_cfg.panel_plain)
+    if (!there || !g_cfg.plain_on_wine || g_cfg.panel_plain || g_cfg.panel_float)
         return;
     const auto what = g_unused.step(GetTickCount64(), open, picked + moves(open && front, pad));
     if (what == UnusedGuard::Plain && !g_pp_auto.exchange(true)) {

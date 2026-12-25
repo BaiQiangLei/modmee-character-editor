@@ -6,7 +6,9 @@ of a finger hangs on the hand, as in 0.42.8 and before, and the finger stays as 
 finger the file has joints for is laid onto the finger of the game's rest skeleton, joint on joint and with the palm turned
 the same way, and its skin hangs on the game's finger joints. Where the file stops at the wrist, finger_shape.py finds the
 fingers by the shape of the hand and gives them their joints first. A hand whose fingers are not clearly found stays as it was.
+When something in here breaks, the character comes in without it, as with imported_fingers=0 (alone, pack.fitted).
 """
+from contextlib import contextmanager
 import re
 from types import SimpleNamespace
 import unicodedata
@@ -30,6 +32,22 @@ WORDS = (('thumb', '親指'), ('index', 'pointer', 'forefinger', '人指', '人�
          ('pink', 'little', '小指'))
 PALM = re.compile('meta|carpal|palm|inhand|in_hand')
 TIP = re.compile('end|tip|nub|eff|top')
+
+
+class Broken(Exception):
+    """The part about the fingers broke, not the import."""
+
+
+@contextmanager
+def alone():
+    """Around each step that is about the fingers only. No memory left and a missing library are about the whole import and
+    go through as they are. So does a cancel, which is no Exception."""
+    try:
+        yield
+    except (MemoryError, ImportError):
+        raise
+    except Exception as error:
+        raise Broken from error
 
 
 def plain(name):

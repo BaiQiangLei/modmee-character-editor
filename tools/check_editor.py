@@ -19,8 +19,9 @@ CHECKS = ("core", "file_contracts", "runtime", "runner_lock", "pose_chain", "ste
           # - the Character page and saved looks
           "look_click",
           # - F5 on Linux
+          "own_icons", "wine_glow", "panel_closed", "panel_float",
           # - how F5 opens and draws
-          "panel_quiet", "panel_tape", "panel_way",
+          "panel_quiet", "panel_tape", "panel_way", "step_asks",
           # - the time while F5 is open, and the way from a person to a saved look
           "clock_still", "sleep_in", "sleep_up", "find_words",
           # - an imported character
@@ -28,6 +29,8 @@ CHECKS = ("core", "file_contracts", "runtime", "runner_lock", "pose_chain", "ste
           # - what the log says for a test in the game
           # 0.42.9
           "mend_0429_keys", "play_wait", "look_given_up", "look_after_original", "load_without_outfit",
+          # 0.43.0
+          "mend_0430_keys", "saved_look_clothes", "look_service",
           )
 
 

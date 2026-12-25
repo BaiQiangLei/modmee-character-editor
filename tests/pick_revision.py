@@ -70,7 +70,10 @@ for file, name, times, what in (
         ("local_garment.inc", "list_out", 1, "a garment leaves F5's lists"),
         ("local_garment.inc", "remove", 1, "an imported piece is taken out of the sets"),
         ("sharing_npc.inc", None, 1, "a shared character on a person of the street"),
-        ("creator.inc", None, 1, "a saved character on a person of the street")):
+        ("creator.inc", "pe_put_saved", 1, "a saved character on a person of the street"),
+        # (saved_look_clothes: whether the choice stays is said beside the two calls in cc_slot_wardrobe: over in the one
+        #  without picked pieces, marked anew in the other)
+        ("creator.inc", "saved_look_note", 1, "a saved character with somebody's whole look")):
     text = (src / file).read_text()
     calls = [m.start() for m in re.finditer(r"\n +wd_revision_on\(\);", text)]
     inside = [c for c in calls if name is None or around(text, c) == name]

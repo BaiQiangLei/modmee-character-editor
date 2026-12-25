@@ -407,7 +407,7 @@ def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes
     if digits is not None and body is not None:
         # The joints of the fingers get weights of their own behind those of the main joints (tools/fingers.py).
         from tools import fingers
-        tables,found=fingers.split(j,b,graph,body,tables)
+        with fingers.alone():tables,found=fingers.split(j,b,graph,body,tables)
         if found is not None:
             digits.append(found)
             columns=found.columns
@@ -749,18 +749,20 @@ def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None
         from tools.auto_rig import shoulder_blend,share_short_edges
         smooth=shoulder_blend(obj)
         smooth(.018)
-    if digits:fingers.hold(obj,digits[0],lambda at:axes(at)-origin)
+    if digits:
+        with fingers.alone():fingers.hold(obj,digits[0],lambda at:axes(at)-origin)
     posed=pose_arms(obj)
     if posed:obj.credit['turned']=posed
     align_arms(obj)
     if digits:
-        pose_arms(obj.fingers.ghost)
-        align_arms(obj.fingers.ghost)
+        with fingers.alone():
+            pose_arms(obj.fingers.ghost)
+            align_arms(obj.fingers.ghost)
     if static:
         smooth(.008)
         share_short_edges(obj)
     if fingers.ON and not clothes:
         # A hand the file has no finger joints for: its shape shows where the fingers are.
         from tools import finger_shape
-        finger_shape.add(obj)
+        with fingers.alone():finger_shape.add(obj)
     return obj

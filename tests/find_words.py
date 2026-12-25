@@ -1,7 +1,7 @@
-"""Find (Ctrl+K) knows underwear, lingerie, panties, briefs, boxers, nightwear, sleepwear, pajamas, pyjamas and swimwear.
+"""Find (Ctrl+K) knows underwear, lingerie, panties, briefs, boxers, nightwear, sleepwear, pajamas, pyjamas, swimwear and T-shirts.
 
 The clothes were there, under "Bras", "Bodysuits", "Bikini", "Tops" and "Shorts", but none of these words led to them, so a
-player asked whether Modmee has any. The list of places is built here by the source's own finder (finder.inc), over the real
+player asked whether Modmee has any. "T-shirt" led to Shirts and Sweatshirts, and nearly all of the game's stand under Tops. The list of places is built here by the source's own finder (finder.inc), over the real
 catalogue of clothes and the real language packs. Run python3 tests/find_words.py."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -91,6 +91,12 @@ int main(int argc,char** argv){
                 all[hits[0]].label==(sex==1?"Lucia sleeps in":"Jason sleeps in"),at+how+word+": what they sleep in comes first: "+show(all,hits));
         };
         for(const auto& w:WANT)find(w.word,sex==1?w.her:w.his,w.bed,"");
+        // Shirts and Sweatshirts have the letters of "T-shirt" in their names: Tops, where they are, comes first
+        for(const char* word:{"t-shirt","T-Shirts","t shirt","tshirt","tshirts","tee","tees"}){
+            const auto hits=rank(all,word);
+            check(!hits.empty()&&all[hits[0]].kind==0&&all[hits[0]].page==P_WD-3,at+word+": Tops comes first: "+show(all,hits));
+            if(word[1]=='e')check(hits.size()==1,at+word+": nothing else is found: "+show(all,hits));
+        }
         find("Under",sex==1?std::set<int>{6,7,13}:std::set<int>{13},false,"half a word: ");
         // the words of the packs: each leads at least to every place whose line has it
         for(int k=0;k<int(std::size(WD_SHORT));++k){
@@ -108,13 +114,13 @@ int main(int argc,char** argv){
             const auto& l=g_ui_language;
             const std::string old=normalize(d.label+" "+l.display(d.label)+" "+d.context+" "+l.display(d.context)+" "+d.key);
             check(d.action==A_SLEEP_IN||(words.empty()?d.terms==old:d.terms.starts_with(old)),at+d.label+": found by its own words as before");
-            for(const char* w:{"underwear","nightwear","swimwear","boxers"})check((d.label+d.context+d.key).find(w)==std::string::npos,at+d.label+": the word is searched, not shown");
+            for(const char* w:{"underwear","nightwear","swimwear","boxers","tees"})check((d.label+d.context+d.key).find(w)==std::string::npos,at+d.label+": the word is searched, not shown");
         }
         std::string clothes;for(int i:rank(all,"bras"))clothes+=all[i].label;check(clothes=="Bras",at+"Bras as before: "+clothes);
         clothes.clear();for(int i:rank(all,"hats"))clothes+=all[i].label;check(clothes.rfind("Hats",0)==0,at+"Hats as before: "+clothes);
     }
     if(failed){printf("FAIL %d of %d checks\n",failed,failed+passed);return 1;}
-    printf("PASS %d checks: underwear, nightwear and swimwear are found, in three languages\n",passed);
+    printf("PASS %d checks: underwear, nightwear, swimwear and T-shirts are found, in three languages\n",passed);
 }
 """
 
@@ -130,8 +136,10 @@ def catalogue():
     woman, man = 2, 1
     for kind, sex, name in ((6, woman, r"Bra$"), (6, woman, "Bikini Top"), (7, woman, "Swimsuit"), (13, woman, "Bikini Bottoms"), (13, man, "Briefs"),
                             (0, woman, "Pajama"), (11, woman, "Pajama Shorts"), (11, woman, "Lounge Shorts"), (11, man, "Lounge Shorts"), (11, man, "Swim Shorts"),
-                            (8, woman, "Slip Dress")):
+                            (8, woman, "Slip Dress"), (0, woman, "T-Shirt"), (0, man, "T-Shirt")):
         assert has(kind, sex, name), (kind, sex, name)
+    shirts = [int(c) for c, n, _ in pieces if "T-Shirt" in names[int(n)]]
+    assert shirts.count(0) > .95*len(shirts) > 400, "T-shirts are under Tops"
     # and the search opens the row by the very name, action and number it has on the Outfits page
     if new:
         row = cut("sleep_in.inc", "void row(CcView& v)", "\n}")

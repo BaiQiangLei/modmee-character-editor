@@ -30,7 +30,7 @@ bool cc_rows_down(const CcPadHit& ph)
     if (ph.up || ph.dn || ph.lf || ph.rt || ph.a || ph.a_down || ph.b || ph.lb || ph.rb || ph.r3 || ph.x || ph.y || ph.l3 || ph.view_down || ph.toggle)
         return true;
     for (const int k : KEYS)
-        if (GetAsyncKeyState(k) & 0x8000)
+        if (step_asks::key(k) & 0x8000)
             return true;
     return false;
 }

@@ -243,8 +243,11 @@ std::atomic<uint32_t> g_tb_view_in{0};
 // frame (tb_cam_over), and they go on 2 s after the last input (input_rest).
 std::atomic<uint32_t> g_tb_any_in{0};
 void cc_any_input() { g_tb_any_in.fetch_add(1, std::memory_order_relaxed); }
+#include "step_asks.inc"  // f5_no_wait: what the step asks Windows about keys and the window in front
 void cc_input_poll()  // keyboard + mouse: a new Windows input while the game (or the panel) is in front
 {
+    if (step_asks::later())
+        return;  // (the next tick sees it)
     static DWORD last = 0;
     LASTINPUTINFO li{sizeof li};
     if (!GetLastInputInfo(&li) || li.dwTime == last)
@@ -1562,7 +1565,10 @@ void cg_paint()
         shape(cc_lay().pw + cc_px(16), cc_px(150), bw, bh, cc_px(8), DARK, false);
         text(f2, t, cc_lay().pw + cc_px(26), cc_px(150), bw - cc_px(20), bh, DIM);
     }
-    BitBlt(dc, 0, 0, g.W, g.H, mem, 0, 0, SRCCOPY);
+    if (g_pf.on)
+        pf_take_dots(mem, g.W, g.H);  // (#74: into F5's own picture)
+    else
+        BitBlt(dc, 0, 0, g.W, g.H, mem, 0, 0, SRCCOPY);
     DeleteObject(f1);
     DeleteObject(f2);
     SelectObject(mem, ob);
@@ -1670,6 +1676,7 @@ LRESULT cg_catch(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     return DefWindowProcW(h, m, wp, lp);
 }
+#include "panel_float_view.inc"  // #74: with panel_float the mouse of the view goes through F5's window
 // ---- typing (the search box). The game takes the keyboard in a way that leaves no key messages for a window of
 // its process, so the letters are heard by a low-level keyboard hook: set only while the editor is open, acted on only
 // while a window of the game is in front, and every key is passed on untouched. If the hook cannot be set, the key
@@ -1811,6 +1818,11 @@ void cc_pointer_check(HWND h)  // the mouse moved here: Windows has just asked f
 }
 LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
+    if (m == WM_CLOSE && pp_wine()) {  // #74, Linux: the desktop closes a window of F5's: as its X. It was destroyed, and F5 stayed away until the next start
+        if (g_ccw.v.open)
+            cc_ev(g_ccw.v.import_id && !g_ccw.v.model_edit ? editor_input::Close : 5);
+        return 0;
+    }
     if (h == g_cgw.catch_w && h)
         return cg_catch(h, m, wp, lp);
     if (h == g_cgw.marks_w && h)
@@ -1827,6 +1839,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         if (m>=WM_MOUSEFIRST && m<=WM_MOUSELAST) return 0;
     }
+    if (LRESULT r = 0; pf_view(h, m, wp, lp, r)) return r;
     switch (m) {
     case WM_SETCURSOR:
         SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
@@ -2219,6 +2232,7 @@ DWORD WINAPI cc_ui_thread(void*)
         ShowWindow(g_cgw.catch_w, SW_HIDE);
         ShowWindow(g_cgw.marks_w, SW_HIDE);
         g_cgw.shown = false;
+        pf_no_dots();
     };
     HWND game = nullptr;
     modmee::panel::Presentation frame;
@@ -2356,13 +2370,15 @@ DWORD WINAPI cc_ui_thread(void*)
         if (!shown)
             fade_t0 = GetTickCount64();
         const ULONGLONG fade_ms = GetTickCount64() - fade_t0;
-        const int alpha = fade_ms < 180 ? static_cast<int>(40 + 215 * fade_ms / 180) : 255;
+        static const bool fades = !pp_wine();  // (#74: Wine puts it only into the part handed over last: the rest stayed faint for up to 5 s)
+        const int alpha = fades && fade_ms < 180 ? static_cast<int>(40 + 215 * fade_ms / 180) : 255;
         if (fade_ms < 200 && !g_cfg.panel_dirty)  // (panel_dirty: the picture is drawn once, only its see-through-ness goes on)
             g_ccw.dirty = true;
         if (moved) {
             g_ccw.W = W;
             g_ccw.H = H;
-            SetWindowPos(wnd, HWND_TOPMOST, x, y, W, H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            if (!pf_place(wnd, game, x, y, W, H))  // (#74: on Linux, with panel_float=1)
+                SetWindowPos(wnd, HWND_TOPMOST, x, y, W, H, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             shown = true;
             lw = W, lh = H, lx = x, ly = y;
         }
@@ -2453,14 +2469,18 @@ DWORD WINAPI cc_ui_thread(void*)
         if (!v.import_id && CC_GRAB && g_cgw.catch_w && g_cgw.marks_w && gw > 200) {
             if (!g_cgw.shown || moved || gw != g_cgw.W || gh != g_cgw.H) {
                 g_cgw.W = gw, g_cgw.H = gh, g_cgw.GW = cr.right, g_cgw.GH = cr.bottom;
-                SetWindowPos(g_cgw.marks_w, wnd, o.x, o.y, gw, gh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                SetWindowPos(g_cgw.catch_w, g_cgw.marks_w, o.x, o.y, gw, gh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                if (!g_pf.on) {  // (#74: there F5's own window does the work of both)
+                    SetWindowPos(g_cgw.marks_w, wnd, o.x, o.y, gw, gh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    SetWindowPos(g_cgw.catch_w, g_cgw.marks_w, o.x, o.y, gw, gh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
                 g_cgw.shown = true;
                 g_cgw.dirty = true;
             }
             if (g_cgw.dirty) {
                 g_cgw.dirty = false;
                 cg_paint();
+                if (g_pf.on)
+                    su_present(wnd, x, y, alpha, false);
             }
         } else
             cg_hide();
@@ -2480,6 +2500,7 @@ DWORD WINAPI cc_ui_thread(void*)
     g_cgw.catch_w = g_cgw.marks_w = nullptr;
     g_cc_wnd.store(nullptr);
     su_free();
+    pf_free();
     DestroyWindow(wnd);
     if (mine && game && IsWindow(game))
         SetForegroundWindow(game);
@@ -3064,7 +3085,7 @@ struct CcFake {
 bool cc_key(int vk, CcKey& k, bool repeat)
 {
     const auto told = g_cctold.at == g_now ? g_cctold.key[vk & 255] : CcTold::Ask;
-    const bool down = told != CcTold::Ask ? told == CcTold::Down : (GetAsyncKeyState(vk) & 0x8000) != 0 || (vk == g_ccfake.vk && g_now < g_ccfake.key_until);
+    const bool down = told != CcTold::Ask ? told == CcTold::Down : (step_asks::key(vk) & 0x8000) != 0 || (vk == g_ccfake.vk && g_now < g_ccfake.key_until);
     bool hit = false;
     k.fresh = false;
     if (down && !k.was) {
@@ -3471,18 +3492,17 @@ void cc_pad_stop()  // before this DLL goes: the thread runs code of it
 // Every tick, open or not. front: a window of the game is the one in front.
 bool cc_front()
 {
-    if (g_now < g_ccfake.key_until || g_now < g_ccfake.pad_until) return true;
-    DWORD pid=0;
-    const HWND wnd=GetForegroundWindow();
-    return wnd && GetWindowThreadProcessId(wnd,&pid) && pid==GetCurrentProcessId();
+    return g_now < g_ccfake.key_until || g_now < g_ccfake.pad_until || step_asks::front();
 }
 // The editor's key in this tick (f5_key_sure): core/steady.hpp says which press waits for the next one.
 steady::EditorKey g_editor_key;
 bool cc_editor_key()
 {
+    if (step_asks::later())
+        return false;  // the next tick looks, at the window's word and at Windows' together
     uint64_t own = g_panel_key.load();  // the window's word before Windows': a press it calls over has been noted there by then
     const bool over = g_panel_over.load() || !g_cfg.f5_once;
-    const bool tapped = (GetAsyncKeyState(g_cfg.editor_vk) & 1) != 0;  // before cc_key: asking takes the mark away
+    const bool tapped = (step_asks::ask(g_cfg.editor_vk) & 1) != 0;  // before cc_key: asking takes the mark away
     const bool edge = cc_key(g_cfg.editor_vk, g_story_key, false);
     if (!g_cfg.f5_key_sure)
         return edge;
@@ -8321,6 +8341,7 @@ struct CcOpeningOutfit {
     int marks = 0;
     HcSpec hair;
     decltype(g_wear.kinds) picks, was;
+    std::map<uint32_t, uint32_t> saved_looks;  // since then: a saved character's whole look, by its revision -> on whom (saved_look_note)
 
     void begin() {
         clear_outfit_pick();
@@ -8394,6 +8415,7 @@ bool wardrobe_edited(uint32_t who)
 }
 bool g_wd_changed_in_subj = false;  // the wardrobe changed while the editor worked on the played character's copy
 double g_wd_keep_kick = 0;          // when the editor closed with a changed set: the played character gets it at once
+bool saved_look_on(uint32_t who);   // (below, with the saved characters) one of them brought the whole look that is on
 void wd_exact_note(uint32_t who, std::vector<Item> items);  // wear_ui.inc (note 7i): the copy's own list goes on the played one at the close
 // Undo and a look chosen again (undo_keeps_look). The choice is known by the revision of the set. A whole look, another saved
 // character, another outfit or Original look end it, and Undo puts the old set back: up to 0.42.5 without the choice, so F5
@@ -9589,6 +9611,8 @@ void cc_doll_tick()
                         g_ol_back_real = true;  // his own look: the person's look comes off him too (or his own goes on again)
                     g_ol_own_asked = false;
                 }
+                if (!relook && !gone && g_subj.who == real && g_cc_who == real && saved_look_on(real))
+                    g_wd_changed_in_subj = true;  // chosen here as a look from the list is: the game's outfit must not go over it
                 if (!relook && !gone && g_subj.who == real && g_cc_who == real && g_wd_changed_in_subj &&
                     g_game_open_who == real && (g_outfit_pick.current(real) || g_style_pick.current(real) || g_game_open_set != g_wear.kinds || g_game_open_tattoo_off != g_wear.tattoo_off ||
                                                 g_game_open_fit != wd_hair_fitted() || g_game_open_face != g_wear.face || full_look_edited())) {
@@ -10421,6 +10445,9 @@ void cc_cam_tick(uintptr_t custom=0)  // open: every tick the point the camera c
                      drawn ? end_us / 1000.0 / drawn : 0.0, g_su.by_cpu ? "on" : g_cfg.panel_software ? "refused by Windows" : "off", drawn ? give_us / 1000.0 / drawn : 0.0);
                 if (direct)
                     logf("editor menu: %u of these pictures went straight to the screen (panel_direct); the ones handed over are what takes the mouse below them", direct);
+                static uint32_t late0 = 0;
+                if (const uint32_t late = step_asks::g_asked.ticks; late != late0)
+                    logf("editor menu: %u ticks went on with the keys of the tick before, because a picture was on its way to Windows (f5_no_wait=1, GUESS, not tried in the game yet)", late - late0), late0 = late;
                 built0 = built;
             }
         }
@@ -11476,6 +11503,7 @@ struct SuSurprise {
     std::string name;
 } g_su_surp;
 void tw_tick();                          // twin.inc: every tick, after the editor's copy
+namespace look_service { void tick(); }  // look_service.inc: ... and after that what other mods asked for
 void tw_hold(bool on, const char* why);  // (below) the editor's twin copy shows the last settled state meanwhile (edit_twin=1)
 // The view is held while a Surprise is on its way: the in-between steps are not for the eye.
 // The view cover (viewcover.h) holds a still from the press until the whole change is on the copy: the look that
@@ -11850,6 +11878,28 @@ void su_mark_outfit(const WearSet& picks)
         g_wd_copy_settled = {};  // the same saved picks may have settled in a native outfit
     }
 }
+// saved_look_clothes (0.43.0): a saved character put on in F5 brings somebody's whole look, clothes and all, as a look from
+// the list does. Up to 0.42.9 only the list said so. With nothing picked in the wardrobe the saved one counted as no choice of
+// clothes, and when F5 closed, the character's own went on over the look. Every such click of a visit is kept by the revision it
+// gave the look: Undo and Redo bring the revision back with the look, and another look, a saved character without one and "Back
+// to the original" all move on from it.
+void saved_look_note(int n)
+{
+    if (!g_cfg.saved_look_clothes || !g_cfg.look_clothes || !g_full_model)
+        return;
+    wd_revision_on();
+    g_full_edit = g_wd_gen;  // also for the look that is worn already: this click is a choice of its clothes too, as in lc_tick
+    g_wd_copy_settled = {};  // the pieces the copy had come to rest in are from before the click
+    g_cc_opening_outfit.saved_looks[g_full_edit] = g_cc_who;
+    logf("wardrobe: saved character %d brings a whole look, its clothes stay on when F5 closes (saved_look_clothes=1)", n);
+}
+bool saved_look_on(uint32_t who)
+{
+    const auto& clicks = g_cc_opening_outfit.saved_looks;
+    const auto click = clicks.find(g_full_edit);
+    return g_cfg.saved_look_clothes && click != clicks.end() && click->second == who && full_look_edited() &&
+           full_pick(who, who == PERSCHAR_JASON ? g_ol.model : g_cfg.enabled ? g_cfg.src_model : 0);  // (the person may be gone)
+}
 void cc_slot_wardrobe(int n)
 {
     const auto note = "Loaded character " + std::to_string(n) + ". Appearance may still be streaming.";
@@ -11863,10 +11913,12 @@ void cc_slot_wardrobe(int n)
             ++g_wd_gen;
             g_wd_copy_settled = {};
         }
+        saved_look_note(n);
         cc_touch();
         g_cc_note = note;
         return;
     }
+    saved_look_note(n);
     wd_changed(note);
     su_mark_outfit(g_wear);
     // A slot's old shop history predates this explicit selection. Include
@@ -16439,6 +16491,7 @@ void cc_tick()
     }
     tk_lap("editor: the stand-in");
     tw_tick();  // SMOOTH-c: the editor's twin copy (edit_twin=1; twin.inc)
+    STEADY("look service", look_service::tick(););
     cc_gone_tick();
     cc_lost_tick();
     cc_orphan_tick();
@@ -16720,7 +16773,7 @@ void cc_tick()
                     if (edit.replace) edit.name.clear();
                     else ix::erase_last(edit.name);
                     edit.replace = false;
-                } else if (e.a >= 32 && e.a < 127 && GetAsyncKeyState(VK_CONTROL)>=0) {
+                } else if (e.a >= 32 && e.a < 127 && step_asks::key(VK_CONTROL)>=0) {
                     if (edit.replace) edit.name.clear();
                     edit.replace = false;
                     if (edit.name.size() < 60 && (e.a != ' ' || !edit.name.empty())) edit.name += char(e.a);
@@ -16907,7 +16960,7 @@ void cc_tick()
          pu = cc_key(VK_PRIOR, kpu, true), pd = cc_key(VK_NEXT, kpd, true), home = cc_key(VK_HOME, khome, false);
     // Tab / Shift+Tab (owner 12-11 15:05): the next / the last row, and past the page's last (first) row out to the next
     // (last) page. Not while Alt is down (Alt+Tab is Windows').
-    const bool tab = cc_key(VK_TAB, ktab, true) && GetAsyncKeyState(VK_MENU) >= 0;
+    const bool tab = cc_key(VK_TAB, ktab, true) && step_asks::key(VK_MENU) >= 0;
     static CcKey renameKey, copyKey, pasteKey, faceKey;
     static CcKey favoriteKey;
     const bool star = cc_key(VK_INSERT,favoriteKey,false);
@@ -17082,7 +17135,7 @@ void cc_tick()
             if (g_cc.sel!=wrow || pu || pd || !g_cpad.wheel_reset.matches_row(now)) pad_a_at=-1;
             if (wrow >= 0 && g_cc.sel == wrow && !(pu || pd)) {
                 const int t = now.rows[wrow].arg;
-                const bool sh = GetAsyncKeyState(VK_SHIFT) < 0 || ph.a_down;
+                const bool sh = step_asks::key(VK_SHIFT) < 0 || ph.a_down;
                 if (ph.a) {
                     g_cpad.wheel_reset={editor_input::Reset,wrow};
                     pad_a_at=g_cpad.wheel_reset.bind(now) ? g_now : -1;
@@ -17128,7 +17181,7 @@ void cc_tick()
             }
         }
         if (tab && n && !(pu || pd)) {  // Tab / Shift+Tab: the next / the last row; past the end of the page: the next / last page
-            const bool back = GetAsyncKeyState(VK_SHIFT) < 0;
+            const bool back = step_asks::key(VK_SHIFT) < 0;
             int i = g_cc.sel;
             bool in = false;
             while (true) {

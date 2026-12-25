@@ -50,6 +50,9 @@ LRESULT DefWindowProcW(HWND,UINT,WPARAM,LPARAM){return 0;}
 struct{bool panel_pointer=true;}g_cfg;
 struct{HWND catch_w=nullptr,marks_w=nullptr;}g_cgw;
 LRESULT cg_catch(HWND,UINT,WPARAM,LPARAM){return 0;}
+// closing F5's window from a Linux desktop: tests/panel_closed.py
+constexpr UINT WM_CLOSE=0x10;namespace editor_input{constexpr int Close=1;}
+struct{struct{bool open=true,model_edit=false;int import_id=0;}v;}g_ccw;void cc_ev(int){}const char* pp_wine(){return nullptr;}
 int logged=0;std::string line;
 void logf(const char* f,...){char b[400];va_list a;va_start(a,f);vsnprintf(b,sizeof b,f,a);va_end(a);line=b;++logged;}
 #ifdef OLD

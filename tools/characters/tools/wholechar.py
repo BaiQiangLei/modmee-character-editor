@@ -326,7 +326,7 @@ def build(path,sex,src,out,*,prepared=None):
         p,t=finished.place(obj,b)
     elif getattr(obj,'fingers',None) is not None:
         from tools import fingers
-        p,t=fingers.place(obj,b)
+        with fingers.alone():p,t=fingers.place(obj,b)
     else:p,t=retarget(obj,b)
     if getattr(obj,'layer',None) is not None:
         from tools.layers import settle

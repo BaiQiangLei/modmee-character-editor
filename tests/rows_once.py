@@ -55,6 +55,7 @@ enum {VK_F5=0x74,VK_UP=0x26,VK_DOWN=0x28,VK_LEFT=0x25,VK_RIGHT=0x27,VK_RETURN=0x
       VK_HOME=0x24,VK_TAB=9,VK_INSERT=0x2D,VK_APPS=0x5D,VK_F2=0x71,VK_F3=0x72,VK_F6=0x75,VK_MENU=0x12,VK_CONTROL=0x11,WM_NULL=0};
 std::set<int> down;
 short GetAsyncKeyState(int k){return down.count(k)?short(0x8001):short(0);}
+''' + (Path(__file__).parent / 'step_asks.hpp').read_text() + r'''
 int PostMessageW(HWND,int,int,int){return 1;}
 void logf(const char*,...){}
 void tk_lap(const char*){}

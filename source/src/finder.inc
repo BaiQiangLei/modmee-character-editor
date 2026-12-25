@@ -71,7 +71,7 @@ int increment(const CcRow& r){
 const char* wear_words(int kind,int sex){
     if(sex==2&&(kind==6||kind==7))return "";  // for a man's body the shops keep six tops there, nothing else
     switch(kind){
-    case 0:return "nightwear sleepwear pajamas pyjamas";
+    case 0:return "nightwear sleepwear pajamas pyjamas t-shirt t-shirts tshirts tee tees";
     case 6:return "underwear lingerie swimwear bikini";
     case 7:return "underwear lingerie swimwear swimsuit";
     case 8:return "nightwear sleepwear nightdress";

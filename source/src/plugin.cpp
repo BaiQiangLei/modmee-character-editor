@@ -65,6 +65,8 @@
 #include "core/document.hpp"
 #include "core/snapshot.hpp"
 #include "core/npc_variant.hpp"
+#include "core/person_look.hpp"
+#include "modmee_service.h"
 #ifdef MODMEE_CHARACTER
 #include "characters/mesh_check.hpp"
 #endif
@@ -143,7 +145,7 @@
 #include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.42.9"
+#define CORE_VERSION "0.43.0"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -2444,6 +2446,15 @@ struct Config {
     bool look_given_up = true;  // GUESS: nobody waits any more for a look that could not be read (look_given_up.inc)
     bool look_after_original = true;  // Lucia: a look picked after "Back to the original" in one visit keeps its clothes (creator.inc, cc_look_after_original)
     bool load_without_outfit = true;  // a saved person whose outfit the game does not give is asked for without one (load_without_outfit.inc)
+    // 0.43.0: one key per change, 0 = as 0.42.9. What each does: MEND_0430_KEYS below
+    // - the Character page and saved looks
+    bool saved_look_clothes = true;  // a saved character with somebody's whole look keeps the clothes of the look when F5 closes (creator.inc, saved_look_on)
+    // - how F5 opens and draws
+    bool f5_no_wait = false;    // GUESS: the game does not wait while F5's picture is on its way to Windows (step_asks.inc)
+    // - F5 on Linux
+    bool panel_float = false;  // GUESS (#74): F5's window belongs to the game's window, nothing is cut out of it (panel_float.inc)
+    // - for other mods
+    bool look_service = true;  // how people look, for a mod that asks (look_service.inc): nothing until one does
 };
 struct SmoothKey {
     const char* key;
@@ -2569,6 +2580,9 @@ const char* seen_in_game(std::string_view key)
     if (key == "imported_holds") return "seen right in the game on 25 December 2026";
     if (key == "imported_turns") return "seen right in the game on 25 December 2026";
     if (key == "imported_fingers") return "seen right in the game on 25 December 2026";
+    // 0.43.0
+    // - for other mods
+    if (key == "look_service") return "seen right in the game on 25 December 2026";
     return "not played";
 }
 // 0.42.6, repairs of old faults: one key per repair
@@ -2666,6 +2680,17 @@ constexpr MendKey MEND_0429_KEYS[] = {
     {"look_given_up", &Config::look_given_up, "GUESS: when the character Modmee starts with cannot be read, nothing waits for that look: Lucia counts as herself until you choose somebody"},
     {"look_after_original", &Config::look_after_original, "Lucia: a look picked after Back to the original in the same visit to F5 keeps its clothes when F5 closes, as it does for Jason"},
     {"load_without_outfit", &Config::load_without_outfit, "a person saved under NPC variants is loaded with the saved clothes also when the game does not give the outfit they were saved in"},
+};
+// 0.43.0: one key per change
+constexpr MendKey MEND_0430_KEYS[] = {
+    // - the Character page and saved looks
+    {"saved_look_clothes", &Config::saved_look_clothes, "a saved character with somebody's whole look keeps the clothes of the look when F5 closes, as a look from the list does"},
+    // - how F5 opens and draws
+    {"f5_no_wait", &Config::f5_no_wait, "GUESS: the game does not wait while F5's picture is on its way to Windows, F5's keys come from the tick before"},
+    // - F5 on Linux
+    {"panel_float", &Config::panel_float, "GUESS, Linux only: F5's window belongs to the game's window, for desktops that place windows side by side, and nothing is cut out of it"},
+    // - for other mods
+    {"look_service", &Config::look_service, "another mod, such as a movie editor, can ask how people look and give that look to others; the adult check stands in front of it"},
 };
 // A switch that got a new name, because an older version wrote its old one with 0 into every modmee.ini: a line with the old name does
 // nothing, and modmee.log says so once (tests/renamed_switches.py goes through this list). One line per switch, under the line of its part
@@ -3332,6 +3357,24 @@ const char* DEFAULT_INI =
     "# New in 0.42.9, not tried in the game yet. 1 = a person you saved under NPC variants is loaded also when the game does not give the\n"
     "# outfit they were saved in: the game picks one, and the clothes you saved go on over it. 0 = as in 0.42.8: the load ended there\n"
     "load_without_outfit=1\n"
+    // 0.43.0
+    // - the Character page and saved looks
+    "# New in 0.43.0, not tried in the game yet. 1 = a saved character that has somebody's whole look brings the clothes of the look along\n"
+    "# when F5 closes, as a look from the list does. 0 = as in 0.42.9: they got the look and kept their own clothes, unless you had picked\n"
+    "# something in the wardrobe\n"
+    "saved_look_clothes=1\n"
+    // - how F5 opens and draws
+    "# New in 0.43.0, not tried in the game yet. 1 = while a picture of F5 is on its way to Windows, the game does not wait for Windows'\n"
+    "# answer about keys and windows; F5 goes on with the one from the picture before. 0 = as in 0.42.9: it waits\n"
+    "f5_no_wait=0\n"
+    // - F5 on Linux
+    "# Linux only (Wine, Proton), new in 0.43.0, not tried in the game yet. 1 = F5's window belongs to the game's window and lies over it:\n"
+    "# for desktops that put it beside the game or behind it, or go on showing F5's loading picture. 0 = as in 0.42.9\n"
+    "panel_float=0\n"
+    // - for other mods
+    "# New in 0.43.0, seen right in the game on 25 December 2026. 1 = another mod, such as a movie editor, can ask Modmee how people look and\n"
+    "# put that look on others. Nothing happens until one asks, and the adult check stands in front of it. 0 = as in 0.42.9: nobody can ask\n"
+    "look_service=1\n"
     "f5_face_hold=1\n"
     "f5_slider_ms=85\n"
     "f5_reveal=1\n"
@@ -3576,6 +3619,9 @@ void load_cfg(bool force)
         for (const MendKey& s : MEND_0429_KEYS)
             if (k == s.key)
                 c.*s.at = on;
+        for (const MendKey& s : MEND_0430_KEYS)
+            if (k == s.key)
+                c.*s.at = on;
         for (const RenamedKey& s : RENAMED_KEYS)
             if (k == s.was)
                 old_names += std::string(old_names.empty() ? "" : ", ") + s.was + " (it is called " + s.now + " now)";
@@ -3689,6 +3735,8 @@ void load_cfg(bool force)
         logf("config: %s=%d (0.42.8, %s: %s; 0 = as in 0.42.7)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
     for (const MendKey& k : MEND_0429_KEYS)
         logf("config: %s=%d (0.42.9, %s: %s; 0 = as in 0.42.8)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
+    for (const MendKey& k : MEND_0430_KEYS)
+        logf("config: %s=%d (0.43.0, %s: %s; 0 = as in 0.42.9)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
     if (g_cfg.f5_worst_script)
         logf("config: f5_best_script is on with the value 2, for a test: F5's copy is made from the game script that runs the mod least");
     if (!bad_key.empty())
@@ -7107,6 +7155,7 @@ LookBackend1021::Key LookBackend1021::current() const
 #include "cat_reset.inc"  // ui2: a category's Default card (reads orig.inc's lists)
 #include "thumbs.inc"  // ui2 build B
 #include "twin.inc"  // SMOOTH-c: the editor's twin copy (edit_twin): when the card pictures and portraits are taken (thumbcap.cpp takes them)
+#include "look_service.inc"  // how people look, for other mods (modmee_service.h): last, it uses all of the above
 #include "impex.inc"  // 12-11: share characters - export / import of saved characters and people of the world
 #include "slots_beside.inc"  // 0.42.7: saved characters are written beside the game
 #include "vn.inc"
@@ -7457,6 +7506,7 @@ void tick_steps(double dt)
         g_tkl.open = busy;
     tk_begin(tk_asked);
     tk_long_say();
+    step_asks::turn();
     if (dt > 0 && dt < 5)
         g_now += dt;
     clock_still::part();  // before everything that ends this tick early: a loading screen, a cut, a step that fails
@@ -8719,6 +8769,7 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
 extern "C" __declspec(dllexport) void core_shutdown()
 {
     clock_still::rests("Modmee is unloaded");
+    look_service::leave(true);  // nobody calls into a core that is gone
     iris_live::surface::shutdown();
 #ifdef MODMEE_LOCAL_GARMENTS
     eye_piece::shutdown();  // (after the line above: it may just have put his stock picture back on)

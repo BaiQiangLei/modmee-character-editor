@@ -519,6 +519,7 @@ void su_free_fmt()
     }
     g_su.fmt_s = 0;
 }
+#include "own_icons_panel.inc"  // #74: signs and words where Windows' fonts are missing
 void su_free_surface()
 {
     su_paper_forget();
@@ -545,6 +546,7 @@ void su_free()
     su_thumbs_free();
     su_studio_free();
     su_free_fmt();
+    oi_free();
     su_rel(g_su.rt);
     su_free_surface();
     su_rel(g_su.dw);
@@ -621,7 +623,7 @@ bool su_fonts(float s)
         {L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15.5f},
     };
     for (int i = 0; i < SF_N; ++i) {
-        if (FAILED(g_su.dw->CreateTextFormat(d[i].fam, nullptr, d[i].w, DWRITE_FONT_STYLE_NORMAL, d[i].st, d[i].px * s, L"en-us", &g_su.fmt[i]))) {
+        if (FAILED(g_su.dw->CreateTextFormat(oi_family(d[i].fam), nullptr, d[i].w, DWRITE_FONT_STYLE_NORMAL, d[i].st, d[i].px * s, L"en-us", &g_su.fmt[i]))) {
             su_free_fmt();
             return false;
         }
@@ -681,6 +683,13 @@ struct SuCol {
 constexpr SuCol SU_WHITE{1, 1, 1, 1}, SU_INK{0.06f, 0.065f, 0.08f, 1}, SU_DIM{1, 1, 1, 0.56f}, SU_FAINT{1, 1, 1, 0.32f}, SU_GOLD{1.f, 0.80f, 0.26f, 1},
                  SU_GOLD_INK{0.62f, 0.42f, 0.02f, 1}, SU_LINE{1, 1, 1, 0.085f}, SU_PINK{1.f, 0.42f, 0.60f, 1}, SU_TEAL{0.36f, 0.93f, 0.80f, 1};
 inline SuCol su_a(SuCol c, float a) { return {c.r, c.g, c.b, c.a * a}; }
+// #74: a see-through colour in a gradient. Wine's Direct2D does not multiply it by its see-through-ness as Windows' does: the faint
+// glow behind the loading cover came out as a pink wall over the whole view. There it gets the colour as it has to come out.
+inline D2D1_COLOR_F su_glow(SuCol c, float a)
+{
+    static const bool wine = pp_wine() != nullptr;
+    return wine ? D2D1::ColorF(c.r * a, c.g * a, c.b * a, a) : D2D1::ColorF(c.r, c.g, c.b, a);
+}
 struct SuDraw {
     ID2D1RenderTarget* rt;
     ID2D1SolidColorBrush* br = nullptr;
@@ -729,7 +738,7 @@ struct SuDraw {
     }
     void wtext(SuFont f, const wchar_t* s, float x, float y, float w, float h, SuCol c, int align = 1)
     {
-        if (!g_su.fmt[f])
+        if (!g_su.fmt[f] || oi_draw(rt, f, s, x, y, w, h, D2D1::ColorF(c.r, c.g, c.b, c.a), align))
             return;
         g_su.fmt[f]->SetTextAlignment(align == 1 ? DWRITE_TEXT_ALIGNMENT_CENTER : align == 2 ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING);
         rt->DrawText(s, static_cast<UINT32>(wcslen(s)), g_su.fmt[f], D2D1::RectF(x, y, x + w, y + h), b(c));
@@ -3093,7 +3102,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
                 ID2D1RadialGradientBrush* rb = nullptr;
                 ID2D1GradientStopCollection* st = nullptr;
                 const SuCol gc = su_pic_col(slot_pic, g_sua.load_who);
-                const D2D1_GRADIENT_STOP gs[2] = {{0.f, D2D1::ColorF(gc.r, gc.g, gc.b, 0.10f)}, {1.f, D2D1::ColorF(gc.r, gc.g, gc.b, 0.f)}};
+                const D2D1_GRADIENT_STOP gs[2] = {{0.f, su_glow(gc, 0.10f)}, {1.f, su_glow(gc, 0.f)}};
                 if (SUCCEEDED(rt->CreateGradientStopCollection(gs, 2, &st)) &&
                     SUCCEEDED(rt->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(D2D1::Point2F(mx, cy0 + 120 * s), D2D1::Point2F(0, 0), 520 * s, 520 * s), st, &rb)))
                     rt->FillRectangle(D2D1::RectF(PW, cy0 - 420 * s, static_cast<float>(W), cy0 + 660 * s), rb);
@@ -3192,7 +3201,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
         {  // a soft gold glow behind the card
             ID2D1RadialGradientBrush* rb = nullptr;
             ID2D1GradientStopCollection* st = nullptr;
-            const D2D1_GRADIENT_STOP gs[2] = {{0.f, D2D1::ColorF(SU_GOLD.r, SU_GOLD.g, SU_GOLD.b, 0.08f)}, {1.f, D2D1::ColorF(SU_GOLD.r, SU_GOLD.g, SU_GOLD.b, 0.f)}};
+            const D2D1_GRADIENT_STOP gs[2] = {{0.f, su_glow(SU_GOLD, 0.08f)}, {1.f, su_glow(SU_GOLD, 0.f)}};
             if (SUCCEEDED(rt->CreateGradientStopCollection(gs, 2, &st)) &&
                 SUCCEEDED(rt->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(D2D1::Point2F(mx, cy0 + 110 * s), D2D1::Point2F(0, 0), 480 * s, 480 * s), st, &rb)))
                 rt->FillRectangle(D2D1::RectF(PW, cy0 - 380 * s, static_cast<float>(W), cy0 + 620 * s), rb);
@@ -3625,6 +3634,11 @@ struct SuShown {
     modmee::PicBox owed;  // panel_tape: what was drawn since the window had everything. Only there it is compared,
     bool owes = false;    // when every picture since then was drawn from its steps
 } g_sush;
+std::atomic<int> g_su_giving{0};  // a picture is on its way to Windows right now: step_asks.inc looks at it (f5_no_wait)
+struct SuGiving {
+    SuGiving() { g_su_giving.fetch_add(1); }
+    ~SuGiving() { g_su_giving.fetch_sub(1); }
+};
 void su_owed(const modmee::PicBox* part)
 {
     SuShown& S = g_sush;
@@ -3661,6 +3675,7 @@ void su_count(double ms, double drawn, double end)
         g_suct.longest = us;
 }
 bool su_present(HWND wnd, int x, int y, int alpha = 255, bool all = true, int cols = 0);
+#include "panel_float.inc"  // #74: F5's window belongs to the game's, for Linux (panel_float=1)
 #include "panel_plain.inc"  // #30: the way of 0.25.4, for Linux (panel_plain=1)
 // true: the window shows the picture now. false: not possible, everything has to go
 bool su_present_part(HWND wnd, int x, int y, int alpha, int cols)
@@ -3693,7 +3708,7 @@ bool su_present_part(HWND wnd, int x, int y, int alpha, int cols)
     u.hdcDst = sdc, u.pptDst = &dst, u.psize = &sz;
     u.hdcSrc = g_su.mem, u.pptSrc = &src;
     u.pblend = &bf, u.dwFlags = ULW_ALPHA, u.prcDirty = &part;
-    const BOOL ok = UpdateLayeredWindowIndirect(wnd, &u);
+    const BOOL ok = (SuGiving{}, UpdateLayeredWindowIndirect(wnd, &u));
     ReleaseDC(nullptr, sdc);
     if (!ok) {
         ++S.refused;
@@ -3722,7 +3737,7 @@ void su_present_alpha(HWND wnd, int alpha)
         return;
     }
     BLENDFUNCTION bf{AC_SRC_OVER, 0, static_cast<BYTE>(std::clamp(alpha, 0, 255)), AC_SRC_ALPHA};
-    if (alpha < 255 && UpdateLayeredWindow(wnd, nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA))
+    if (alpha < 255 && (SuGiving{}, UpdateLayeredWindow(wnd, nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA)))
         g_sush.alpha = alpha, ++g_suct.faded;
     else if (alpha < 255 || !su_present(wnd, g_sush.x, g_sush.y, alpha))
         g_ccw.dirty = true;  // (then drawn again)
@@ -3733,13 +3748,14 @@ bool su_present(HWND wnd, int x, int y, int alpha, bool all, int cols)
     if (!g_su.mem) return false;
     if (g_su_direct) return g_su_direct(wnd, x, y, alpha, all);
     if (pp_way(wnd)) return pp_present(wnd, x, y, alpha, all, cols);
+    if (g_pf.on) return pf_present(wnd, x, y, alpha, all, cols);
     if (g_cfg.panel_dirty && !all && su_present_part(wnd, x, y, alpha, cols)) return true;
     HDC sdc = GetDC(nullptr);
     if (!sdc) return false;
     POINT dst{x, y}, src{0, 0};
     SIZE sz{g_su.W, g_su.H};
     BLENDFUNCTION bf{AC_SRC_OVER, 0, static_cast<BYTE>(std::clamp(alpha, 0, 255)), AC_SRC_ALPHA};
-    const BOOL ok=UpdateLayeredWindow(wnd, sdc, &dst, &sz, g_su.mem, &src, 0, &bf, ULW_ALPHA);
+    const BOOL ok=(SuGiving{}, UpdateLayeredWindow(wnd, sdc, &dst, &sz, g_su.mem, &src, 0, &bf, ULW_ALPHA));
     ReleaseDC(nullptr, sdc);
     if (ok && g_cfg.panel_dirty && g_su.bits) {
         SuShown& S = g_sush;

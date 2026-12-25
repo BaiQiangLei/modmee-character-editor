@@ -4,7 +4,8 @@ On 24 December F5 closed and opened again 19 ms later, once in 35 closings, whil
 the keyboard hook of the F5 window BEFORE it notes that the key is down: a tick in between closed F5 on the window's word, and
 the next tick saw the same press go down. The production key code runs here on a keyboard with that order. Every line of the
 table is one real sequence; it is played with the ticks shifted through a whole picture, a tenth of a millisecond at a time,
-and with Windows noting the press sooner or later after the hook."""
+and with Windows noting the press sooner or later after the hook.
+With f5_no_wait=1 the whole table must hold as well, with a picture of F5 on its way to Windows at any question the step asks."""
 from _steady_fixture import cut, faults, run, src
 
 creator = (src / "creator.inc").read_text()
@@ -14,6 +15,7 @@ hook = cut(creator, "HHOOK g_ty_hook = nullptr;\n", "// #111: a mod that turns t
 listen = cut(creator, "            if (!g_ty_hook) {\n                g_ty_shift", "            {\n                std::lock_guard<std::mutex> lock(ui_pack_lock);")
 tick = creator.index("void cc_tick()\n{")
 press = cut(creator, "    const bool queued = g_story_open.take();\n", "    CcPadHit ph = cc_pad_tick(front);", tick)
+no_wait = (src / "step_asks.inc").exists()
 
 program = faults + r"""
 using HWND=int;using DWORD=uint32_t;using HHOOK=int*;using ULONGLONG=uint64_t;using WPARAM=uintptr_t;using LPARAM=intptr_t;using LRESULT=intptr_t;
@@ -31,14 +33,18 @@ uint64_t ticks_at(int64_t t){return static_cast<uint64_t>(t/15625*15625/1000);} 
 uint64_t GetTickCount64(){return ticks_at(us);}
 DWORD GetTickCount(){return static_cast<DWORD>(GetTickCount64());}
 HWND front_window=1;                                                    // 1 the game, 2 the F5 window, 3 another program, 0 none
-HWND GetForegroundWindow(){return front_window;}
+void picture();
+HWND GetForegroundWindow(){picture();return front_window;}
 DWORD GetCurrentProcessId(){return 7;}
 DWORD GetWindowThreadProcessId(HWND w,DWORD* pid){*pid=w==3?8:7;return w!=0;}
 struct{bool down=false,since=false;}board;                              // Windows' own memory: held now, pressed since it was asked last
-short GetAsyncKeyState(int vk){if(vk!=VK_F5)return 0;const short s=static_cast<short>((board.down?0x8000:0)|(board.since?1:0));board.since=false;return s;}
+short GetAsyncKeyState(int vk){picture();if(vk!=VK_F5)return 0;const short s=static_cast<short>((board.down?0x8000:0)|(board.since?1:0));board.since=false;return s;}
 int waited_lines=0;
 void logf(const char* f,...){char b[700];va_list v;va_start(v,f);vsnprintf(b,sizeof b,f,v);va_end(v);waited_lines+=strstr(b,"(f5_once)")!=nullptr;}
-struct{int editor_vk=VK_F5;bool f5_key_sure=true,f5_once=true;}g_cfg;
+struct{int editor_vk=VK_F5;bool f5_key_sure=true,f5_once=true,f5_no_wait=false;}g_cfg;
+std::atomic<int> g_su_giving{0};
+bool pictures=false;uint32_t dice=1;                                    // f5_no_wait: is one on its way right now?
+void picture(){if(pictures)dice=dice*1664525u+1013904223u,g_su_giving=(dice>>16)%5<3;}
 struct{bool open=false;}g_cc;
 struct{bool on=false;}g_subj;
 bool g_bs_on=false;uint32_t g_load_over_gen=0,g_cc_who=1,g_who_played=1;bool who_fresh(){return true;}
@@ -48,10 +54,12 @@ std::atomic<bool> g_panel_over{true};
 int cc_type_char(int,bool,bool){return 0;}
 void cc_ev(int,int){}
 #include "core/steady.hpp"
-""" + ('#include "core/panel_seen.hpp"\nnamespace panel_says{void nobody(bool){}}\nbool cc_release_pending(){return false;}\n'
+using SHORT=short;
+""" + ('#include "step_asks.inc"\n' if no_wait else "namespace step_asks{void turn(){}}\n") + ('#include "core/panel_seen.hpp"\nnamespace panel_says{void nobody(bool){}}\nbool cc_release_pending(){return false;}\n'
        if (src / "core/panel_seen.hpp").is_file() else "") + keys + front + hook + r"""
 std::vector<int64_t> changes;                                           // when F5 opened or closed
 void cc_tick(){
+    step_asks::turn();picture();
 """ + press + r"""
     if(f5 && front){g_cc.open=!g_cc.open;changes.push_back(us);front_window=g_cc.open?2:1;}
 }
@@ -155,6 +163,7 @@ const std::vector<Row> table={
 };
 int main(int argc,char** v){
     const bool old=argc>1 && !strcmp(v[1],"old");
+    pictures=g_cfg.f5_no_wait=argc>1 && !strcmp(v[1],"no_wait");
     g_cfg.f5_once=!old;
     int bad=0,twice=0;long played=0;double slowest=0;
     for(const Row& r:table){
@@ -175,10 +184,10 @@ int main(int argc,char** v){
         if(!twice){puts("FAIL f5_once=0 is not as in 0.42.5");return 1;}
         printf("PASS f5_once=0 is as in 0.42.5: %d of %ld sequences count one press twice\n",twice,played);return 0;
     }
-    if(!bad && slowest>2.01){printf("FAIL a press takes up to %.2f pictures\n",slowest);return 1;}
+    if(!bad && slowest>(pictures?4.01:2.01)){printf("FAIL a press takes up to %.2f pictures\n",slowest);return 1;}
     if(!bad && !waited_lines){puts("FAIL nothing in the log about a press the window heard first");return 1;}
     printf("%s %ld sequences, %d of %zu lines of the table wrong; a press is answered after %.2f pictures at most\n",bad?"FAIL":"PASS",played,bad,table.size(),slowest);
     return bad!=0;
 }
 """
-run({"once": (program, [(), ("old",)])})
+run({"once": (program, [(), ("old",)] + [("no_wait",)] * no_wait)})

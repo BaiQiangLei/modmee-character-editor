@@ -1942,6 +1942,7 @@ moving about (falling, swimming, jumping, climbing)	移动中（下落、游泳�
 names them anew: about 8 min, stand still	重新命名它们：约 8 分钟，保持静止
 nightwear sleepwear nightdress	睡衣 睡裙
 nightwear sleepwear pajamas pyjamas	睡衣 睡裤 睡裙 家居服
+nightwear sleepwear pajamas pyjamas t-shirt t-shirts tshirts tee tees	睡衣 睡裤 睡裙 家居服 T恤 T恤衫 短袖
 no additem.txt in the folder (mkaddon.py makes it)	文件夹中没有 additem.txt（由 mkaddon.py 生成）
 no checked record of this person on this PC yet (Read everyone once on Saved characters)	这台电脑上还没有此人已验证的记录（在“已保存角色”中读取所有人一次）
 no look of the other sex is on any more: the character's own body	不再有异性的外观：角色自身的身体

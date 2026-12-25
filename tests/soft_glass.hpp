@@ -3,6 +3,7 @@
 // a second one that shows what the graphics card drew (Direct3D, DirectComposition). What a screen would show can be asked for, point by
 // point. Every call of the new way can be refused: the n-th one, or for good.
 #include "soft_d2d.hpp"
+#include <atomic>
 #include <cstdarg>
 #include <set>
 #include <type_traits>
@@ -329,8 +330,10 @@ inline int SetDIBitsToDevice(HDC, int px, int py, DWORD w, DWORD h, int, int, UI
         }
     return static_cast<int>(h);
 }
+extern std::atomic<int> g_su_giving;  // shopui.inc: the step is told that a picture is on its way (f5_no_wait)
 inline BOOL UpdateLayeredWindow(HWND w, HDC, const POINT* at, const SIZE* size, HDC from, const POINT*, uint32_t, const BLENDFUNCTION* bf, DWORD)
 {
+    assert(g_su_giving.load() == 1);
     if (soft::no("UpdateLayeredWindow") || w->way == 2 || !(w->ex & WS_EX_LAYERED))
         return 0;
     if (from) {
@@ -343,6 +346,7 @@ inline BOOL UpdateLayeredWindow(HWND w, HDC, const POINT* at, const SIZE* size, 
 }
 inline BOOL UpdateLayeredWindowIndirect(HWND w, const UPDATELAYEREDWINDOWINFO* u)
 {
+    assert(g_su_giving.load() == 1);
     if (soft::no("UpdateLayeredWindowIndirect") || w->way == 2)
         return 0;
     const RECT r = *u->prcDirty;

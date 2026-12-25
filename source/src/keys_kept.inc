@@ -36,12 +36,12 @@ void forget()  // a key held while F5 opens, or while its window comes back to t
 }
 void look()
 {
-    const bool ctrl = GetAsyncKeyState(VK_CONTROL) < 0, alt = GetAsyncKeyState(VK_MENU) < 0, shift = GetAsyncKeyState(VK_SHIFT) < 0;
+    const bool ctrl = step_asks::key(VK_CONTROL) < 0, alt = step_asks::key(VK_MENU) < 0, shift = step_asks::key(VK_SHIFT) < 0;
     for (size_t i = 0; i < N; ++i) {
         const int vk = KEYS[i];
         if (vk == g_cfg.editor_vk)  // f5_key_sure and f5_once look after that one, and asking here would take their mark away
             continue;
-        const bool down = GetAsyncKeyState(vk) < 0, now = down && !g_down[i];
+        const bool down = step_asks::key(vk) < 0, now = down && !g_down[i];
         g_down[i] = down;
         // a letter alone is typed into a field and comes as text; Alt+Tab is Windows'
         if (!now || (letter(vk) ? !ctrl || alt : vk == VK_TAB && alt))
@@ -70,7 +70,7 @@ void tell(bool front)
         return;
     }
     look();
-    const bool shift = GetAsyncKeyState(VK_SHIFT) < 0;
+    const bool shift = step_asks::key(VK_SHIFT) < 0;
     while (g_waiting && ((g_now - g_line[0].at > KEEP && !g_down[g_line[0].key]) || (KEYS[g_line[0].key] == VK_TAB && g_line[0].shift != shift)))
         drop_first();  // (Shift+Tab goes back, Tab goes on: with the other one held by now it would go the wrong way)
     const size_t next = g_waiting ? g_line[0].key : N;
@@ -93,4 +93,4 @@ void tell(bool front)
 }
 }  // namespace keys_kept
 // Ctrl is held with that letter (keys_kept tells of a letter only when it was)
-bool cc_ctrl(int vk) { return GetAsyncKeyState(VK_CONTROL) < 0 || (g_cctold.at == g_now && g_cctold.key[vk & 255] == CcTold::Down); }
+bool cc_ctrl(int vk) { return step_asks::key(VK_CONTROL) < 0 || (g_cctold.at == g_now && g_cctold.key[vk & 255] == CcTold::Down); }

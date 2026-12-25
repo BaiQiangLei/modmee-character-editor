@@ -66,6 +66,7 @@ struct NativeCall{
     bool return_bool()const{return r!=0;}int return_i32()const{return static_cast<int>(r);}NativeHandle return_handle()const{return{r,0};}
 };}
 struct{bool open=false,cmp=false;}g_cc;
+namespace step_asks{void turn(){}}                             // (f5_no_wait: tests/step_asks.py)
 uint32_t g_who_played=1;
 enum Who{Nobody,F5,Other};
 struct Script{uint32_t key;bool runs=true,note=false;};   // note: "this script has stopped the clock"

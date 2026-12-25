@@ -28,7 +28,7 @@ const char* pp_wine()  // the version of Wine (Proton has one, too) this runs on
 // UpdateLayeredWindow after the other call.
 bool pp_way(HWND wnd)
 {
-    const bool plain = g_cfg.panel_plain || g_pp_auto.load();
+    const bool plain = (g_cfg.panel_plain && !g_pf.on) || g_pp_auto.load();  // (panel_float needs every point's own see-through-ness)
     if (wnd == g_pp.wnd && plain == g_pp.plain)
         return plain;
     const bool changed = wnd == g_pp.wnd;  // the switch, while the game runs

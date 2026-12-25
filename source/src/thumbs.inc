@@ -1358,8 +1358,11 @@ bool g_tb_all = false;
 double g_tb_sup_since = -1;   // since when a piece is tried on
 double tb_idle()
 {
+    static double was = 0;
+    if (step_asks::later())
+        return was;
     LASTINPUTINFO li{sizeof li};
-    return GetLastInputInfo(&li) ? static_cast<double>(GetTickCount() - li.dwTime) / 1000.0 : 0.0;
+    return was = GetLastInputInfo(&li) ? static_cast<double>(GetTickCount() - li.dwTime) / 1000.0 : 0.0;
 }
 bool tb_set_same(const WearSet& a, const WearSet& b)
 {

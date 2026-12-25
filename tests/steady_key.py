@@ -4,7 +4,7 @@ The mod asks once a tick whether the key is down. A press that began and ended b
 tick in which Windows names no window as the one in front, and one while the game's script stood still were lost without a
 word in the log: "F5 does nothing", "F5 does not close". The production key code runs here on a keyboard that behaves like
 Windows'."""
-from _steady_fixture import cut, faults, new, run, src
+from _steady_fixture import cut, faults, new, root, run, src
 
 creator = (src / "creator.inc").read_text()
 keys = cut(creator, "struct CcKey {\n", "\n// ---- the pad (owner 12-09")
@@ -44,6 +44,7 @@ void cc_ev(int,int){}
 """
 if new:
     program += '#include "core/steady.hpp"\n'
+program += "#define STEP_ASKS_FRONT\n" + (root / "tests/step_asks.hpp").read_text()
 if (src / "core/panel_seen.hpp").is_file():
     program += '#include "core/panel_seen.hpp"\nnamespace panel_says{void nobody(bool){}}\nbool cc_release_pending(){return false;}\n'
 program += keys + front + hook + r"""

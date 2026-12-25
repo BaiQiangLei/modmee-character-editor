@@ -35,6 +35,12 @@ begin = between("    ID2D1RenderTarget* rt = su_paper_begin(w, W, H);", "    con
 end = between("    const double end0 = su_motion_ms();\n    const HRESULT ended = su_paper_end(rt, W, H);", "\n}\n", True)
 render = between("bool su_render(const CcView& v, CcWin& w, int W, int H, int cols = 0)", "\n}\n", True)
 present = between("struct SuShown {", "// the bitmap as a PNG with its see-through-ness")
+# F5 on Linux (#74) has tests of its own (own_icons.py, panel_float.py, panel_part.py). Here all of Windows' fonts are there and panel_float is off
+SIGNS, FLOAT = '#include "own_icons_panel.inc"', '#include "panel_float.inc"'
+if SIGNS in free:
+    free = free.replace(SIGNS, "void oi_free() {}  //", 1)
+if FLOAT in present:
+    present = present.replace(FLOAT, "struct { bool on = false; } g_pf;\nbool pf_present(HWND, int, int, int, bool, int) { assert(!\"panel_float is off\"); return false; }  //", 1)
 
 code = r'''
 #include "soft_glass.hpp"

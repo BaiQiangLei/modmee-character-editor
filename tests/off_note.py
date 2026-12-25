@@ -118,6 +118,8 @@ HANDLE CreateThread(void*,int,DWORD(*f)(LPVOID),void*,int,void*){++threads;start
 int WaitForSingleObject(HANDLE,DWORD){++joined;if(started){auto f=started;started=nullptr;f(nullptr);}return 0;}
 void CloseHandle(HANDLE){}
 // ---- the mod around it
+#define STEP_ASKS_FRONT
+''' + (root / 'tests/step_asks.hpp').read_text() + r'''
 std::string said;
 void logf(const char* f,...){char b[1200];va_list a;va_start(a,f);vsnprintf(b,sizeof b,f,a);va_end(a);said+=b;said+="\n";}
 template<class F> bool steady_thread(const char*,F&& f){f();return true;}

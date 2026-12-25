@@ -78,10 +78,11 @@ int main(int argc, char** argv) {
 """ + ("    g_log_limit.most(uint64_t(most) * 1024 * 1024);\n" if has else "    (void)most;\n") + r"""
     const std::string fill(size_t(wide_line), 'x');
     std::vector<std::thread> others;
-    std::atomic<int> alive{threads - 1};
+    std::atomic<int> alive{threads - 1}, begun{0};
     auto write = [&](int who, bool wait = false) {
         for (int n = 0; n < lines; ++n) {
             logf("w%d n%d %s", who, n, fill.c_str());
+            if (n == 0) for (++begun; begun < threads;) std::this_thread::yield();  // (a busy server starts one of them late: all are here now)
             if (who == 0 && n % 50 == 0) core_tick(0);
             if (wait && n % 50 == 0) g_disk.wait();
         }

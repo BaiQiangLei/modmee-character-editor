@@ -4902,7 +4902,7 @@ void separate_layers(){
 """ + section('outfitlib.inc','constexpr int SU_OUTFIT_PAGES[]','\n') + section(
     'outfitlib.inc','bool su_outfit_kind(int k)\n{','// The file checked whole first') + section(
     'creator.inc','void su_put(WearSet& w, int k, std::vector<Item> v)\n{','// one random piece of kind k') + section(
-    'creator.inc','void su_mark_outfit(const WearSet& picks)\n{','void cc_slot_wardrobe(int n)') + r"""
+    'creator.inc','void su_mark_outfit(const WearSet& picks)\n{','\n}\n') + r"""}
 // GTAFits review picks and Try on selected, on this file's wardrobe.
 namespace sharing { bool guard(){return true;} }
 bool g_wd_unavailable=false;

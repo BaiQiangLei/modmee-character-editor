@@ -9,6 +9,9 @@ nothing changes at all.
 All of it runs a second time with panel_plain=1 (#30, 0.42.5): the way F5 was shown until 0.25.4, for Linux players who cannot
 see it. There the window has one colour that is not there, and the simulated one keeps Windows' rule that a window goes one of
 the two ways until its layered style was off for a moment.
+
+And on Wine (#74, 0.42.8), whose window differs in one rule: how see-through all of it is goes only into the part that is handed
+over with it. With panel_float=1 the window is one line less high, no point of it is empty, and it shows the body's dots itself.
 """
 from pathlib import Path
 import subprocess
@@ -39,6 +42,14 @@ present = present[:present.rindex("}\n") + 2]
 if (src / "panel_plain.inc").exists():  # (read in here: a window and a drawing surface are numbers in this test)
     line = next(l for l in present.splitlines() if l.startswith('#include "panel_plain.inc"'))
     present = present.replace(line, (src / "panel_plain.inc").read_text().replace("GetDC(wnd) : nullptr", "GetDC(wnd) : 0"))
+FLOAT = (src / "panel_float.inc").exists()
+if FLOAT:
+    line = next(l for l in present.splitlines() if l.startswith('#include "panel_float.inc"'))
+    floating = (src / "panel_float.inc").read_text().replace("HDC mem = nullptr;", "HDC mem = 0;")
+    # (where the window is put, and that it belongs to the game's: tests/panel_float.py)
+    placed = between(floating, "bool pf_place(HWND wnd,", "\n}\n", True)
+    floating = floating.replace(placed, "bool pf_place(HWND, HWND, int, int, int, int) { g_pf.on = g_cfg.panel_float && g_wine; g_pf.fresh = g_pf.on; return g_pf.on; }\n")
+    present = present.replace(line, "const char* pp_wine();\n" + floating)
 # the curtain and RESET: what they ask for (their pictures are drawn by the stand-in below)
 curtain = between(shop, "        const double tn = su_motion_ms();\n        const float dt = g_sua.curtain_t" if NEW else
                   "        const ULONGLONG tn = GetTickCount64();\n        const float dt = g_sua.curtain_t", "            const float ca = ") + "        }\n"
@@ -94,7 +105,7 @@ double now_ms = 1000;
 ULONGLONG GetTickCount64() { return static_cast<ULONGLONG>(std::floor(std::floor(now_ms / 15.625) * 15.625)); }
 int QueryPerformanceFrequency(LARGE_INTEGER* f) { f->QuadPart = 10000000; return 1; }
 int QueryPerformanceCounter(LARGE_INTEGER* t) { t->QuadPart = static_cast<LONGLONG>(now_ms * 10000); return 1; }
-struct { bool smooth_motion = true, panel_dirty = true, panel_plain = false; } g_cfg;
+struct { bool smooth_motion = true, panel_dirty = true, panel_plain = false, panel_float = false; } g_cfg;
 std::string said;
 void logf(const char* f, ...)
 {
@@ -112,6 +123,29 @@ void check(bool ok, const std::string& what) { if (!ok) ++wrong, printf("FAILED:
 int W = 1920, H = 1080, x = 0, y = 0;
 struct { HDC mem = 5; void* bits = nullptr; int W = 0, H = 0; } g_su;
 std::vector<uint32_t> bitmap, screen;
+std::vector<BYTE> strength;  // Wine: how much of each point is shown, as handed over with it. On Windows it is one number for the whole window
+bool in_full() { return std::all_of(strength.begin(), strength.end(), [](BYTE a) { return a == 255; }); }
+// bitmaps and the surfaces they are selected into, for panel_float's own picture
+struct Dib { int w = 0, h = 0; std::vector<uint32_t> p; };
+using HBITMAP = Dib*;
+using HGDIOBJ = Dib*;
+std::vector<Dib*> dc_has(100);
+int surfaces = 0, bitmaps = 0;
+constexpr int SRCCOPY = 0;
+HDC CreateCompatibleDC(const void*) { static int next = 10; ++surfaces; return next++; }
+void DeleteDC(HDC) { --surfaces; }
+HGDIOBJ SelectObject(HDC dc, HGDIOBJ b) { std::swap(dc_has.at(dc), b); return b; }
+void DeleteObject(Dib* b) { if (b) --bitmaps; delete b; }
+HBITMAP CreateDIBSection(const void*, const BITMAPINFO* bi, uint32_t, void** bits, const void*, uint32_t)
+{
+    assert(bi->bmiHeader.biHeight < 0 && bi->bmiHeader.biBitCount == 32);
+    ++bitmaps;
+    auto* b = new Dib{bi->bmiHeader.biWidth, -bi->bmiHeader.biHeight, {}};
+    b->p.resize(static_cast<size_t>(b->w) * b->h);
+    *bits = b->p.data();
+    return b;
+}
+void BitBlt(HDC to, int, int, int, int, HDC from, int, int, int) { dc_has.at(to)->p = dc_has.at(from)->p; }
 int screen_alpha = -1, screen_x = 0, screen_y = 0;
 bool refuse_part = false, refuse_alpha = false, deaf_alpha = false, refuse_all = false;
 uint64_t handed = 0, painted_points = 0;
@@ -155,23 +189,42 @@ BOOL UpdateLayeredWindow(HWND, HDC, const POINT* dst, const SIZE* size, HDC mem,
         ++calls_alpha;
         if (refuse_alpha) return 0;
         if (!deaf_alpha) screen_alpha = bf->SourceConstantAlpha;
+        if (!deaf_alpha && !g_wine) strength.assign(strength.size(), bf->SourceConstantAlpha);  // (Wine says yes and nothing changes)
         return 1;
     }
     if (refuse_all) return 0;
     if (way == 2) return ++mixed, 0;
     way = 1, ++calls_whole, handed += static_cast<uint64_t>(size->cx) * size->cy;
     screen = bitmap, screen_alpha = bf->SourceConstantAlpha, screen_x = dst->x, screen_y = dst->y;
+    strength.assign(screen.size(), bf->SourceConstantAlpha);
     return 1;
 }
 BOOL UpdateLayeredWindowIndirect(HWND, const UPDATELAYEREDWINDOWINFO* u)
 {
     if (way == 2) return ++mixed, 0;
     if (refuse_part || refuse_all) return 0;
+    if (g_cfg.panel_float && u->hdcSrc != g_su.mem) {  // panel_float's own picture, one line less high
+        const Dib& from = *dc_has.at(u->hdcSrc);
+        assert(u->cbSize == sizeof *u && u->psize->cx == W && u->psize->cy == H - 1 && from.w == W && from.h == H);
+        const RECT r = u->prcDirty ? *u->prcDirty : RECT{0, 0, W, H - 1};
+        assert(r.left >= 0 && r.top >= 0 && r.right <= W && r.bottom <= H - 1 && r.left < r.right && r.top < r.bottom);
+        way = 1;
+        if (!u->prcDirty) screen.assign(from.p.size(), 0), strength.assign(from.p.size(), 255);
+        for (long y = r.top; y < r.bottom; ++y) {
+            std::copy_n(from.p.data() + y * W + r.left, r.right - r.left, screen.data() + y * W + r.left);
+            std::fill_n(strength.data() + y * W + r.left, r.right - r.left, u->pblend->SourceConstantAlpha);
+        }
+        screen_alpha = u->pblend->SourceConstantAlpha, screen_x = u->pptDst->x, screen_y = u->pptDst->y;
+        ++(u->prcDirty ? calls_part : calls_whole), handed += static_cast<uint64_t>(r.right - r.left) * (r.bottom - r.top);
+        return 1;
+    }
     assert(u->cbSize == sizeof *u && u->psize->cx == W && u->psize->cy == H && screen.size() == bitmap.size());
     const RECT r = *u->prcDirty;
     assert(r.left >= 0 && r.top >= 0 && r.right <= W && r.bottom <= H && r.left < r.right && r.top < r.bottom);
     for (long y = r.top; y < r.bottom; ++y)
-        std::copy_n(bitmap.data() + y * W + r.left, r.right - r.left, screen.data() + y * W + r.left);
+        std::copy_n(bitmap.data() + y * W + r.left, r.right - r.left, screen.data() + y * W + r.left),
+            std::fill_n(strength.data() + y * W + r.left, r.right - r.left, u->pblend->SourceConstantAlpha);
+    if (!g_wine) strength.assign(strength.size(), u->pblend->SourceConstantAlpha);
     screen_alpha = u->pblend->SourceConstantAlpha, screen_x = u->pptDst->x, screen_y = u->pptDst->y;
     ++calls_part, handed += static_cast<uint64_t>(r.right - r.left) * (r.bottom - r.top);
     return 1;
@@ -228,7 +281,7 @@ bool su_render(const CcView& v, CcWin& w, int, int, int cols = 0)
 }
 void SetWindowPos(HWND, int, int, int, int, int, int) {}
 // ---- the thread
-const HWND wnd = 3;
+const HWND wnd = 3, game = 4;
 const HANDLE pace = 9;
 Presentation frame;
 bool shown = false, moving = false;
@@ -250,11 +303,25 @@ void turn()
 ''' + loop + r'''
     }
 }
+std::vector<uint32_t> dots;  // the body's dots, as they were painted for their own window (panel_float)
+int dots_w = 0, dots_h = 0;
 void same(const char* where)
 {
     if (!frame.ready) return;  // (a refused picture comes a little later)
     bool right = screen_x == x && screen_y == y && screen.size() == bitmap.size();
-    if (right && !g_cfg.panel_plain) right = screen == bitmap;
+    if (right && g_cfg.panel_float)
+        for (size_t i = 0; i < bitmap.size() - static_cast<size_t>(W); ++i) {  // an empty point is black at 1 of 255, a dot 175 of 255 solid under F5's own points
+            const uint32_t p = bitmap[i], a = p >> 24, dot = i / W < size_t(dots_h) && i % W < size_t(dots_w) ? dots[i / W * dots_w + i % W] : 0x010001u;
+            uint32_t want = a ? p : 0x01000000u;
+            if (dot != 0x010001u && a < 255) {
+                const double left = (255 - a) / 255.;
+                want = static_cast<uint32_t>(std::lround(a + 175 * left)) << 24;
+                for (int s = 0; s < 24; s += 8) want |= static_cast<uint32_t>(std::min(255l, std::lround((p >> s & 255) + (dot >> s & 255) * 175 / 255. * left))) << s;
+            }
+            for (int s = 0; s < 32; s += 8) right &= std::abs(int(screen[i] >> s & 255) - int(want >> s & 255)) <= (dot == 0x010001u ? 0 : 1);
+            if (!right) { printf("  point %zu,%zu: %08x, not %08x\n", i % W, i / W, screen[i], want); break; }
+        }
+    else if (right && !g_cfg.panel_plain) right = screen == bitmap;
     else if (right)
         for (size_t i = 0; i < bitmap.size(); ++i) {  // faint points: the colour that is not there; all others solid
             const uint32_t p = bitmap[i], rgb = p & 0xffffff, want = (p >> 24) < 96 ? 0x010001u : rgb == 0x010001u ? 0x010101u : rgb;
@@ -278,17 +345,19 @@ Count run(const char* what, double ms, F each)
     return {drawn, painted_points, handed, now_ms - from};
 }
 void settle() { for (int i = 0; i < 120; ++i) turn(); }
-int main(int argc, char**)
+int main(int argc, char** argv)
 {
-    const bool plain = g_cfg.panel_plain = argc > 1;
-    puts(plain ? "panel_plain=1, the way of 0.25.4 (#30):" : "the usual way:");
-    g_wine = plain ? nullptr : "11.0";
+    const std::string way_name = argc > 1 ? argv[1] : "";
+    const bool plain = g_cfg.panel_plain = way_name == "plain", floating = g_cfg.panel_float = way_name == "float", windows = way_name == "windows";
+    puts(plain ? "panel_plain=1, the way of 0.25.4 (#30):" : floating ? "panel_float=1 on Wine (#74):" : windows ? "the usual way on Windows:" : "the usual way on Wine:");
+    g_wine = plain || windows ? nullptr : "11.0";
     const double whole = 1920.0 * 1080;
     const auto none = [](int, double) {};
     Count c = run("the menu comes up (0.3 s)", 300, none);
-    check(screen_alpha == 255, "after 0.3 s it stands there in full");
-    check(plain ? said.find("panel_plain=1") != said.npos && said.find("Wine") == said.npos : said.find("Wine 11.0. If F5 opens and cannot be seen there, write panel_plain=1") != said.npos,
+    check(screen_alpha == 255 && in_full(), "after 0.3 s it stands there in full");
+    check(windows ? said.empty() : plain ? said.find("panel_plain=1") != said.npos && said.find("Wine") == said.npos : said.find("Wine 11.0. If F5 opens and cannot be seen there, write panel_plain=1") != said.npos,
           "modmee.log says which way it goes, and on Wine what to try");
+    check(windows ? calls_alpha >= 5 : plain || !calls_alpha, "on Windows it gets less see-through step by step, on Wine it is there at once (" + std::to_string(calls_alpha) + " steps)");
     check(c.handed <= 2 * whole && c.drawn <= 2, "coming up is one picture that gets less see-through, not a new one in every step (" + std::to_string(c.drawn) + " drawn)");
     settle();
     c = run("nothing changes (5 s)", 5000, none);
@@ -334,7 +403,16 @@ int main(int argc, char**)
 ''' + ("    g_sush.pic.forget();\n" if NEW else "") + r'''
     screen.assign(static_cast<size_t>(W) * H, 0x12345678u);  // (whatever Windows kept of a hidden window)
     c = run("it is hidden and comes again", 300, none);
-    check(screen_alpha == 255, "and stands there in full again");
+    check(screen_alpha == 255 && in_full(), "and stands there in full again");
+    // the usual case: it comes up with the loading cover, whose spinner changes a small part of it all the while
+    shown = false;
+''' + ("    g_sush.pic.forget();\n" if NEW else "") + r'''
+    screen.assign(static_cast<size_t>(W) * H, 0x12345678u);
+    g_view.load = 1, ++g_view.ver;
+    c = run("it comes up with the loading cover", 1500, none);
+    check(screen_alpha == 255 && in_full(), "the loading cover: all of F5 stands there in full, not only the part that was drawn last");
+    g_view.load = 0, ++g_view.ver;
+    settle();
 ''' + (r'''
     if (plain) {
         refuse_all = true, g_ccw.hover_row = 32, g_ccw.dirty = true;
@@ -357,6 +435,37 @@ int main(int argc, char**)
         run("the switch in the middle of coming up", 400, none);
         check(way == 1 && screen_alpha == 255, "it stands there in full");
         g_cfg.panel_plain = true;
+    } else if (floating) {
+        refuse_all = true, g_ccw.hover_row = 32, g_ccw.dirty = true;
+        turn(), turn();
+        check(!frame.ready, "a refused picture is known as one");
+        refuse_all = false;
+        run("the screen takes nothing for a while", 700, none);
+        check(frame.ready, "and drawn again");
+        c = run("a line changes twice a second (20 s)", 20000, [](int, double t) { static int n = 0; if (static_cast<int>(t / 500) != n) n = static_cast<int>(t / 500), ++g_view.ver, ++g_view.text; });
+        check(calls_whole >= 3 && calls_whole <= 5 && calls_part >= 30, "the whole picture goes every five seconds, else only the line (" + std::to_string(calls_whole) + ")");
+''' + (r'''
+        // the dots of the body: one in the view, one that lies half under the panel's soft edge
+        dots_w = 1500, dots_h = H;
+        Dib painted_dots{dots_w, dots_h, std::vector<uint32_t>(static_cast<size_t>(dots_w) * dots_h, 0x010001u)};
+        const auto dot_at = [&](int cx, int cy, uint32_t colour) { for (int j = -9; j <= 9; ++j) for (int i = -9; i <= 9; ++i) if (i * i + j * j < 80) painted_dots.p[static_cast<size_t>(cy + j) * dots_w + cx + i] = colour; };
+        dot_at(1200, 500, 0xffb038u), dot_at(PANEL - 12, 300, 0x40e0d0u);
+        dc_has[90] = &painted_dots;
+        const auto shows = [&](const char* what) { dots = painted_dots.p; pf_take_dots(90, dots_w, dots_h); check(su_present(wnd, x, y, 255, false), "the dots are taken"); same(what); };
+        shows("the dots of the body");
+        check(screen[static_cast<size_t>(500) * W + 1200] >> 24 == 175 && screen[static_cast<size_t>(500) * W + 1300] == 0x01000000u, "a dot in the view, and next to it the game shines through");
+        g_ccw.hover_row = 6, cc_slid(g_ccw);
+        run("a row lights up beside the dots", 300, none);
+        painted_dots.p.assign(painted_dots.p.size(), 0x010001u), dot_at(1240, 520, 0xffb038u);
+        shows("a dot is dragged");
+        check(screen[static_cast<size_t>(495) * W + 1200] == 0x01000000u, "where it was, nothing is left of it");
+        dots_w = dots_h = 0, dots.clear(), pf_no_dots();
+        check(su_present(wnd, x, y, 255, false), "the dots go"), same("without dots");
+        // the switch is changed while the game runs: F5 comes up the usual way again, and nothing is left over
+        g_cfg.panel_float = false, shown = false, g_sush.pic.forget(), pf_free();
+        run("panel_float=0: it comes up the usual way", 300, none);
+        check(screen_alpha == 255 && in_full() && !surfaces && !bitmaps, "all of it, and its own picture is given back");
+''' if FLOAT else "") + r'''
     } else {
     // Windows says no: everything goes the old way, and the picture is still right
     refuse_part = true;
@@ -421,7 +530,7 @@ with tempfile.TemporaryDirectory() as d:
     exe = Path(d) / "panel_part"
     subprocess.run(["clang++", "-std=c++20", "-O1", "-Wall", "-Wno-unused-variable", "-Wno-unused-function", "-Wno-unused-but-set-variable", "-Wno-misleading-indentation", "-Wno-dangling-else",
                     "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{src}", str(Path(d) / "t.cpp"), "-o", str(exe)], check=True)
-    runs = [subprocess.Popen([exe, *way], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for way in ([], ["plain"])]
+    runs = [subprocess.Popen([exe, *way], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for way in ([], ["windows"], ["plain"], *([["float"]] if FLOAT else []))]
     for r in runs:
         print(r.communicate()[0], end="")
     assert not any(r.returncode for r in runs), [r.returncode for r in runs]

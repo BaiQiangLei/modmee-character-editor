@@ -94,7 +94,7 @@ std::string all(const Config& c)  // every switch of every table, and what else 
         for (const auto& k : table)
             s += std::string(" ") + k.key + (c.*k.at ? "=1" : "=0");
     };
-    add(SMOOTH_KEYS), add(MEND_KEYS), add(QUIET_KEYS), add(MEND_0426_KEYS), add(MEND_0427_KEYS), add(MEND_0428_KEYS), add(MEND_0429_KEYS), add(STEADY_KEYS);
+    add(SMOOTH_KEYS), add(MEND_KEYS), add(QUIET_KEYS), add(MEND_0426_KEYS), add(MEND_0427_KEYS), add(MEND_0428_KEYS), add(MEND_0429_KEYS), add(MEND_0430_KEYS), add(STEADY_KEYS);
     return s;
 }
 int bad = 0, good = 0;

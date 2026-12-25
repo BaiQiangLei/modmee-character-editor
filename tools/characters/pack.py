@@ -218,14 +218,23 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None
         # A model that fits stays as it is. Few triangles can still need too much room, because every texture seam and
         # hard edge counts twice: then it is thinned step by step until it goes in.
         caps=(None,) if finished else (None,simplify.TRIANGLES,40000,25000)
-        for cap in caps:
-            obj=custom_rig.prepare(source,joints,static,False,None,None,pending or None,None,clothes=clothes,reference=rig,legacy_layout=legacy_layout,finished=finished,cap=cap)
-            obj.smooth_weights=smooth_weights
-            try:src=wholechar.build(source,slot_contract.RIG,rig,output,prepared=obj)
-            except wholechar.MeshBudgetExceeded:
-                if cap==caps[-1]:raise
-                shutil.rmtree(output)
-            else:break
+        def fitted(said=None):
+            for cap in caps:
+                obj=custom_rig.prepare(source,joints,static,False,None,None,pending or None,None,clothes=clothes,reference=rig,legacy_layout=legacy_layout,finished=finished,cap=cap)
+                obj.smooth_weights=smooth_weights
+                if said:obj.credit['fingers']=said
+                try:return obj,wholechar.build(source,slot_contract.RIG,rig,output,prepared=obj)
+                except wholechar.MeshBudgetExceeded:
+                    if cap==caps[-1]:raise
+                    shutil.rmtree(output)
+        said=None
+        try:obj,src=fitted()
+        except fingers.Broken as error:said='left on the hand, as with imported_fingers=0: '+stumbled(error.__cause__)
+        if said:
+            # Only the part about the fingers broke: the character comes in without it, from the start.
+            print('Fingers',said)
+            fingers.ON=False
+            obj,src=fitted(said)
         verify_wholechar.read_one(src,source)
         kit(src,stage,profile)
         region_map(stage,profile,getattr(obj,"edit_regions",None))
@@ -530,9 +539,11 @@ def reason(error):
             last.name in ('require','check') or re.search(r'(^|[:;]\s*)(raise|assert)\b',last.line or '')):
         # A check without its own text (#95) still needs a reason: an exception object is always truthy.
         return text or 'model or texture validation failed'
-    # No slashes: the editor shows no message that could hold a path.
-    detail=re.sub(r'[\\/]+',' ',type(error).__name__+' '+text)[:60].strip()
-    return 'this file is damaged or not written to the standard. Open it in Blender and export it again ('+detail+')'
+    return 'this file is damaged or not written to the standard. Open it in Blender and export it again ('+stumbled(error)+')'
+
+def stumbled(error):
+    """What Python fell over. No slashes: the editor shows no message that could hold a path."""
+    return re.sub(r'[\\/]+',' ',type(error).__name__+' '+' '.join(str(error).split()))[:60].strip()
 
 if __name__=='__main__':
     for stream in (sys.stdout, sys.stderr):

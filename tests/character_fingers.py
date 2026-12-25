@@ -28,7 +28,7 @@ for name in [n for n in sys.modules if n.split('.')[0] == 'gta6imp']:
 sys.path.insert(0, str(ROOT/'tools/characters'))
 import pack  # noqa: E402
 from gta6imp import autofit, autokit as K, writer as W  # noqa: E402
-from tools import custom_rig as C, fingers, finished, wholechar  # noqa: E402
+from tools import custom_rig as C, finger_shape, fingers, finished, wholechar  # noqa: E402
 
 MAIN = ['mixamorig:'+n for n in ('Hips', 'Spine', 'Spine2', 'Neck', 'Head')]+[
     'mixamorig:'+s+n for part in (('Arm', 'ForeArm', 'Hand'), ('UpLeg', 'Leg', 'Foot')) for s in ('Left', 'Right') for n in part]
@@ -252,6 +252,8 @@ with TemporaryDirectory(prefix='character-fingers-') as tmp:
             during.enter_context(patch.object(fingers, 'ON', on))
             during.enter_context(patch.object(wholechar, 'LIMBS_ON_JOINTS', False))
             pack.convert(path, rig, stage, profile)
+        convert.printed = note.getvalue().splitlines()
+        convert.files = {str(p.relative_to(stage)): p.read_bytes() for p in (stage/'kits').rglob('*') if p.is_file()}
         return decode(stage, profile), pack.import_notes(stage).get('fingers')
 
     plain = model(tmp/'plain.glb')
@@ -306,6 +308,38 @@ with TemporaryDirectory(prefix='character-fingers-') as tmp:
         legs = (weight*np.isin(ids, [np.uint32(K.joaat(n % s)) for s in 'LR' for n in ('BM_%s_Calf', 'BM_%s_Foot')])).sum(1) > .99
         assert len(a[0]) == len(b[0]) and legs.any() and np.linalg.norm(a[0][legs]-b[0][legs], axis=1).max() < .004
     print('PASS each finger lies on the finger joints of the game and closes with them, in all four levels; without the switch no finger joint moves it')
+
+    # Something in the part about the fingers breaks: the character comes in all the same, file for file as without the switch.
+    mitts = model(tmp/'mitts.glb', whole={})
+    stiff = {}
+    for path in (plain, mitts):
+        convert(path, False)
+        stiff[path] = convert.files
+        assert sum(n.endswith('.zdd') for n in convert.files) >= 3 and not any(x.startswith('Fingers') for x in convert.printed)
+        convert(path)
+        assert convert.files.keys() == stiff[path].keys() and convert.files != stiff[path]
+    broken = IndexError('index 5 is out of\nbounds in C:\\some/where')
+    note = 'left on the hand, as with imported_fingers=0: IndexError index 5 is out of bounds in C: some where'
+    for path, owner, name in ((plain, fingers, 'split'), (plain, fingers, 'hold'), (plain, fingers, 'known'), (plain, fingers, 'fit'),
+                              (plain, finger_shape, 'add'), (mitts, finger_shape, 'hand'), (mitts, fingers, 'place')):
+        with patch.object(owner, name, side_effect=broken) as part:
+            _, said = convert(path)
+        assert part.call_count == 1, (name, part.call_count)
+        assert convert.files == stiff[path], name
+        assert said == note and [x for x in convert.printed if x.startswith('Fingers')] == ['Fingers '+note], (name, said, convert.printed)
+    # No memory left, a missing library and a cancel end the import as ever, and so does what breaks beside the fingers.
+    for owner, name, error in ((fingers, 'split', MemoryError()), (fingers, 'place', ImportError('no such library')), (fingers, 'hold', KeyboardInterrupt()),
+                               (finger_shape, 'add', SystemExit(3)), (C, 'align_arms', ValueError('not the fingers')),
+                               (wholechar, 'weights', IndexError('not the fingers'))):
+        with patch.object(owner, name, side_effect=error) as part:
+            try:
+                convert(plain)
+            except BaseException as got:
+                assert got is error, (name, got)
+            else:
+                raise AssertionError(name+': the import went on')
+        assert part.call_count == 1, (name, part.call_count)
+    print('PASS when the part about the fingers breaks, the import goes on as without the switch and says why; anything else ends it as before')
 
     # The names of the usual programs, joints that only mark the tip, joints inside the palm, two and one joint per finger.
     # From here on without writing the files: fitted skin, weights and joints are looked at directly.

@@ -68,7 +68,7 @@ void DestroyWindow(HWND){}
 std::vector<std::string> lines;
 void logf(const char* f,...){char b[900];va_list v;va_start(v,f);vsnprintf(b,sizeof b,f,v);va_end(v);lines.push_back(b);if(getenv("SHOW"))puts(b);}
 bool log_has(const char* a,const char* b=""){return std::any_of(lines.begin(),lines.end(),[&](auto& l){return l.find(a)!=l.npos && l.find(b)!=l.npos;});}
-struct{bool panel_guard=true,smooth_motion=true,panel_says=true,plain_on_wine=true,panel_plain=false,f5_says_wait=true;int editor_vk=0x74;float ui_scale=1;}g_cfg;
+struct{bool panel_guard=true,smooth_motion=true,panel_says=true,plain_on_wine=true,panel_plain=false,panel_float=false,f5_says_wait=true;int editor_vk=0x74;float ui_scale=1;}g_cfg;
 struct CcView{bool open=false;uint32_t ver=1;int import_id=0;};
 constexpr int VK_PRIOR=0x21,VK_NEXT=0x22,VK_HOME=0x24,VK_LEFT=0x25,VK_UP=0x26,VK_RIGHT=0x27,VK_DOWN=0x28;
 std::set<int> keys_down;int asked=0;bool asked_editor=false;
@@ -77,7 +77,7 @@ struct{uint32_t was=0,mute=0;}g_cpad;                 // the controller's button
 struct{CcView v;bool dirty=true,interactive=false,held=false;float s=1;int reset_arm=0;}g_ccw;
 struct{bool shown=false,dirty=false;}g_cgw;
 struct Pic{void forget(){}};struct{Pic pic;}g_sush;
-struct{bool busy=false;}g_sua;struct{std::vector<int> boxes;}g_suh;struct{int drag=0;bool mine=false;}g_suwh;
+struct{bool on=false;}g_pf;struct{bool busy=false;}g_sua;struct{std::vector<int> boxes;}g_suh;struct{int drag=0;bool mine=false;}g_suwh;
 struct{std::atomic<float> panel_ratio{0};}g_ccui;
 std::atomic<uint64_t> g_tick_beat{0},g_editor_beat{0},g_panel_asked{0};std::atomic<bool> g_panel_loading{false},g_ty_active{false};
 int* g_ty_hook=nullptr;std::atomic<HWND> g_cc_wnd{nullptr};HWND g_cc_behind=nullptr;

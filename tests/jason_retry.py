@@ -138,6 +138,8 @@ void editor_open(){
     g_cc.open=true;
 """ + part(editor, '        g_cc_note.clear();  // shop-ui: a note from the last visit', '        g_npc_browse = false;') + r"""
 }
+bool g_wd_changed_in_subj=false;
+bool saved_look_on(uint32_t){return false;}  // a saved character's look: tests/saved_look_clothes.py
 void editor_close(){
     bool relook=false,gone=false;
     struct {uintptr_t ptr=456;} d;

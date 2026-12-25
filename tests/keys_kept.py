@@ -3,7 +3,8 @@
 In a test game of 24 December F5 took no search and no Enter for half a minute after a change of character: 0 of 5. F5 reads
 the keys only in the game script its copy of the character was made from, and that one ran 3 to 7 times a second. The code that
 reads the keys (creator.inc, finder.inc, rows_rest.inc) runs here on a simulated keyboard whose time also goes on inside a tick,
-with every press begun at another moment between two turns of that script.
+with every press begun at another moment between two turns of that script. With f5_no_wait=1 all of it must hold as well, with a
+picture of F5 on its way to Windows at any question the step asks.
 
     python3 tests/keys_kept.py        on a tree without the switch: how many presses get lost
 """
@@ -14,6 +15,7 @@ finder = (src / "finder.inc").read_text()
 rest = (src / "rows_rest.inc").read_text()
 plugin = (src / "plugin.cpp").read_text()
 there = (src / "keys_kept.inc").exists()
+no_wait = (src / "step_asks.inc").exists()
 keys = cut(creator, "struct CcKey {\n", "\n// During an unresolved story switch")
 pad = cut(creator, "struct CcPadHit {\n", '// "RB+RIGHT"')
 down = cut(rest, "bool cc_rows_down(const CcPadHit& ph)\n", "// something is under way")
@@ -27,16 +29,25 @@ constexpr int VK_UP=0x26,VK_DOWN=0x28,VK_LEFT=0x25,VK_RIGHT=0x27,VK_RETURN=0x0D,
     VK_TAB=9,VK_INSERT=0x2D,VK_APPS=0x5D,VK_F2=0x71,VK_F3=0x72,VK_F5=0x74,VK_F6=0x75,VK_MENU=0x12,VK_CONTROL=0x11,VK_SHIFT=0x10;
 struct Event{int64_t at;int vk;bool down;};
 std::vector<Event> events;size_t next_event=0;                          // the keyboard, in microseconds
-bool board[256]={};int64_t us=0;
-void time_goes(int64_t by){us+=by;while(next_event<events.size()&&events[next_event].at<=us){board[events[next_event].vk]=events[next_event].down;++next_event;}}
+bool board[256]={},since[256]={};int64_t us=0;                         // held; pressed since it was asked last
+void time_goes(int64_t by){us+=by;while(next_event<events.size()&&events[next_event].at<=us){const Event& e=events[next_event++];board[e.vk]=e.down;since[e.vk]|=e.down;}}
+std::atomic<int> g_su_giving{0};
+bool pictures=false;uint32_t dice=1;                                    // f5_no_wait: is one on its way right now?
+void maybe_one(){if(pictures)dice=dice*1664525u+1013904223u,g_su_giving=(dice>>16)%5<3;}
 int asked_f5=0;
-short GetAsyncKeyState(int vk){time_goes(3);if(vk==VK_F5)++asked_f5;return board[vk]?short(0x8000):short(0);}   // asking takes time too
+short GetAsyncKeyState(int vk){maybe_one();time_goes(3);if(vk==VK_F5)++asked_f5;const bool s=std::exchange(since[vk],false);return short((board[vk]?0x8000:0)|s);}   // asking takes time too
 double g_now=0;
-struct{int editor_vk=VK_F5;bool keys_kept=true;}g_cfg;
+struct{int editor_vk=VK_F5;bool keys_kept=true,f5_no_wait=false;}g_cfg;
 struct{bool open=true;}g_cc;
 bool game_in_front=true;
 struct{uint32_t was=0;}g_cpad;
 int lines=0;void logf(const char*,...){++lines;}
+using DWORD=uint32_t;using HWND=int;using ULONGLONG=uint64_t;using SHORT=short;
+ULONGLONG GetTickCount64(){return static_cast<uint64_t>(us/15625*15625/1000);}
+HWND GetForegroundWindow(){return game_in_front;}
+DWORD GetCurrentProcessId(){return 7;}
+DWORD GetWindowThreadProcessId(HWND,DWORD* pid){return *pid=7;}
+""" + ('#include "step_asks.inc"\n' if no_wait else "namespace step_asks{void turn(){}}\n") + r"""
 """ + pad + keys + r"""
 bool cc_front(){return g_now<g_ccfake.key_until||game_in_front;}
 """ + ('#include "keys_kept.inc"\n' if there else """
@@ -86,6 +97,7 @@ std::string play(const std::vector<Tap>& taps,int every,int64_t phase,double pic
     for(int n=0;us<last;++n){
         if(us<tick)time_goes(tick-us);
         g_now=us/1e6;
+        step_asks::turn();maybe_one();
         const double ms=(us-begin)/1000.;
         if(n%every==0 && !(ms>=sleeps_from && ms<sleeps_from+sleeps))editor_tick();
         else keys_kept::note();
@@ -95,7 +107,8 @@ std::string play(const std::vector<Tap>& taps,int every,int64_t phase,double pic
 }
 int bad=0;
 void say(bool ok,const char* what,const std::string& more=""){printf("%s %s%s%s\n",ok?"  ok  ":"  RED ",what,more.empty()?"":" - ",more.c_str());bad+=!ok;}
-int main(){
+int main(int argc,char**){
+    pictures=g_cfg.f5_no_wait=argc>1;
     std::string s;
     // the press begins at 'steps' moments between two turns of the script, some of them inside F5's own tick
     auto test=[&](const char* what,const std::vector<Tap>& t,int every,const std::string& want,int steps){
@@ -151,7 +164,7 @@ int main(){
     return bad!=0;
 }
 """
-run({"keys_kept": ("#define KEPT 1\n" if there else "") + program})
+run({"keys_kept": (("#define KEPT 1\n" if there else "") + program, [()] + [("no_wait",)] * no_wait)})
 if there:
     # the two places: the ticks of other scripts, and the editor's tick before anything reads a key
     branch = cut(plugin, "            ++waited;\n", "            return;\n")
