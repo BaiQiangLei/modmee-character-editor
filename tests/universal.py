@@ -12,11 +12,11 @@ import package_universal as u
 
 from _pe_fixture import image
 
-version = "0.42.6"
+version = "0.42.7"
 for path in ("installer/START.txt", "installer/Window.cs", "installer/Pictures.cs", "source/src/plugin.cpp",
              "EDITOR-GUIDE.md", "README.md", "REBUILD.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md"):
     assert version in (root/path).read_text(encoding="utf-8"), path
-assert 'AssemblyVersion("0.42.6.0")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
+assert 'AssemblyVersion("0.42.7.0")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
 for path in ("EDITOR-GUIDE.md", "README.md", "installer/START.txt", "source/src/creator.inc"):
     assert b"worldsmith by worldsmithh" in (root/path).read_bytes(), path
 
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (build/"modmee.asi").write_bytes(image("modmee.asi"))
     # The finished package: the source and the tests lie beside it as a ZIP of their own, not inside
     guides = ("EDITOR-GUIDE.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md", "REBUILD.md", "GARMENT-STUDIO.md")
-    tree = {n: (root/n).read_bytes() for n in (*u.preview_files(), "installer/START.txt", "LICENSE", "NOTICE.md", *guides)}
+    tree = {n: (root/n).read_bytes() for n in (*u.preview_files(), "installer/START.txt", "installer/" + u.CONFIG, "LICENSE", "NOTICE.md", *guides)}
     tree |= {p.relative_to(root).as_posix(): p.read_bytes() for d in ("tools/characters", "tools/clothing") for p in (root/d).rglob("*")
              if p.is_file() and "__pycache__" not in p.parts}
     tree |= {n: (root/n).read_bytes() for n in ("tools/TattooStudio.html", "tools/README.md", "tools/prepare_character.py", "tools/material_colours.py", "tools/stock_colours.py")}
@@ -84,6 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert ("Modmee-source.zip" in names) == inside
             assert not any("modmee_online" in n or "vise" in n.lower() or "luau" in n.lower() or n.startswith("payload/runtime") for n in names), names
             assert sum(n.startswith("payload/editor/") for n in names) == 11 and "Licenses/NOTICE.md" in names
+            assert z.read(u.CONFIG) == (root/"installer"/u.CONFIG).read_bytes(), "setup's file for .NET is not beside it"
             # The tools for importing whole characters are a download of their own. What works without them stays.
             theirs = [n for n in names if n.endswith(".bin") or n.startswith("tools/characters") or n == "tools/prepare_character.py"]
             assert not theirs, theirs

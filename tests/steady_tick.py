@@ -61,8 +61,9 @@ namespace rig{void tick(){step("rig");}void stop(){++rig_stops;}}
 namespace surface{void tick(){step("surface");}}
 namespace bed_body{void tick(){step("bed_body");}}
 namespace garment_visual{struct{void advance(){step("clock");}}clock;bool active(){return true;}void tick(){step("garment");}int released=0;void release(const char*){++released;}}
-STEP(live_tick)STEP(hh_tick)STEP(ol_tick)STEP(sk_tick)STEP(hc_tick)STEP(orig_tick)STEP(story_repair_tick)STEP(recover_old_garments)STEP(look_step)
+STEP(live_tick)STEP(hh_tick)STEP(hs_tick)STEP(ol_tick)STEP(sk_tick)STEP(hc_tick)STEP(orig_tick)STEP(story_repair_tick)STEP(recover_old_garments)STEP(look_step)
 void hh_clear_targets(){++hit_cleared;}
+void hs_clear(){}
 bool g_stack_clothes=false;struct{int count=0;}g_wd_outer;
 int g_who_played=1;
 bool activity_holds_target(int){return false;}
@@ -118,7 +119,7 @@ struct Host{
         assert(!locks && !held);
     }
 }host;
-const char* const all[]={"editor","recover_old_garments","garment","tick","processLive","sync","iris_live","live_tick","hh_tick","rigcheck","rig","ol_tick","surface",
+const char* const all[]={"editor","recover_old_garments","garment","tick","processLive","sync","iris_live","live_tick","hh_tick","rigcheck","rig",""" + ('"hs_tick",' if "hs_tick" in steps else "") + r""""ol_tick","surface",
                          "sk_tick","hc_tick","bed_body","orig_tick","story_repair_tick","look_step"};
 bool said(const char* a,const char* b=""){for(auto& l:lines)if(l.find(a)!=std::string::npos && l.find(b)!=std::string::npos)return true;return false;}
 #define SAY(ok,text) do{if(!(ok)){printf("FAIL %s\n",text);return 1;}}while(0)
@@ -148,7 +149,7 @@ int each(){         // every step in turn; a write and a C++ error as well
         for(const char* o:all)SAY(ran[o]==1,(std::string(o)+" did not run in the next tick").c_str());
     }
     SAY(said("cannot be written") && said("bad ?? value"),"the log lacks what went wrong");
-    puts("PASS each of the 19 steps can fail, with a read, a write or an error, and the others run");
+    printf("PASS each of the %zu steps can fail, with a read, a write or an error, and the others run\n",std::size(all));
     return 0;
 }
 int again(){        // the same step wrong in every tick, for ten minutes

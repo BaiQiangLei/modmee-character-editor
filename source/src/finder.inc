@@ -265,10 +265,10 @@ bool input(const CcView& now,const std::vector<CcEv>& events,bool front,const Cc
            CcKey& enter,CcKey& escape,CcKey& up,CcKey& down){
     static CcKey findKey,numberKey,stepKey,pasteKey;
     Keys keys;
-    keys.find=cc_key('K',findKey,false)&&GetAsyncKeyState(VK_CONTROL)<0;
+    keys.find=cc_key('K',findKey,false)&&cc_ctrl('K');
     keys.number=cc_key(VK_F3,numberKey,false);
     keys.step=cc_key(VK_F6,stepKey,false);
-    keys.paste=cc_key('V',pasteKey,false)&&GetAsyncKeyState(VK_CONTROL)<0;
+    keys.paste=cc_key('V',pasteKey,false)&&cc_ctrl('V');
     if(box.active){
         keys.ok=cc_key(VK_RETURN,enter,false)||pad.a;
         keys.cancel=cc_key(VK_ESCAPE,escape,false)||pad.b;

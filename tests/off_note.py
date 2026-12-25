@@ -23,9 +23,13 @@ def cut(text, first, after):
     i = text.index(first)
     return text[i:text.index(after, i)]
 
+start = cut(plugin, 'const char* g_pool_note = "not checked";', 'void pool_found(const Site& s)')   # the words for modmee.log
+if 'g_other_version' not in start:
+    start += 'bool g_other_version=false;\n'       # (0.42.6 does not ask for another version of the game)
 code = r'''
 #include <algorithm>
 #include <atomic>
+#include <set>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -46,7 +50,7 @@ struct PAINTSTRUCT{int x;};
 struct WNDCLASSW{WNDPROC lpfnWndProc;HINSTANCE hInstance;const wchar_t* lpszClassName;};
 constexpr int TRANSPARENT=1,TRUE=1,FALSE=0,DT_WORDBREAK=0x10,DT_NOPREFIX=0x800,DT_CALCRECT=0x400,WM_PAINT=15,WS_POPUP=1,LWA_ALPHA=2,SW_HIDE=0,SW_SHOWNOACTIVATE=4,PM_REMOVE=1,
     QS_ALLINPUT=0x4ff,DEFAULT_CHARSET=1,OUT_DEFAULT_PRECIS=0,CLIP_DEFAULT_PRECIS=0,CLEARTYPE_QUALITY=5,DEFAULT_PITCH=0,FF_DONTCARE=0,FW_SEMIBOLD=600,FW_NORMAL=400;
-constexpr DWORD WS_EX_LAYERED=0x80000,WS_EX_TRANSPARENT=0x20,WS_EX_TOPMOST=8,WS_EX_TOOLWINDOW=0x80,WS_EX_NOACTIVATE=0x8000000,INFINITE=0xffffffff,
+constexpr DWORD WS_EX_LAYERED=0x80000,WS_EX_TRANSPARENT=0x20,WS_EX_TOPMOST=8,WS_EX_TOOLWINDOW=0x80,WS_EX_NOACTIVATE=0x8000000,INFINITE=0xffffffff,WAIT_TIMEOUT=258,
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS=4,GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT=2;
 struct Obj{int px=0;bool live=true;};
 struct Dc{Obj* font=nullptr;};
@@ -117,9 +121,24 @@ void CloseHandle(HANDLE){}
 std::string said;
 void logf(const char* f,...){char b[1200];va_list a;va_start(a,f);vsnprintf(b,sizeof b,f,a);va_end(a);said+=b;said+="\n";}
 template<class F> bool steady_thread(const char*,F&& f){f();return true;}
-struct {bool off_note=true;int editor_vk=0x74;} g_cfg;
+struct {bool off_note=true;int editor_vk=0x74;uint64_t src_model=1;} g_cfg;
+// the checks of the start (plugin.cpp, Stage::Init): which places of the game are as Modmee knows them
+struct Site{unsigned rva;};
+constexpr Site S_LOCK_ENTER{1},S_OUTFIT_REQUEST{2},S_ENTITY_FROM_ID{3},S_SET_FLOAT_PARAM{4},S_ARCHETYPE_FROM_HASH{5},S_MODEL_REQUEST{6},S_MODEL_REQUEST_LOADED{7},
+    S_PED_OUTFIT_LIST{8},S_PED_OUTFIT_ID{9},S_PED_OUTFIT_LOADED{10},S_TASK_PIN{11},S_TASK_UNPIN{12},S_ENTITY_TO_GUID{13},S_HANDLE_TO_ENTITY{14};
+bool image_there=true,all_changed=false;int reports=0;
+bool find_image(){return image_there;}
+bool editor_pool_ok(){return false;}
+bool site_ok(const Site&){return !all_changed;}
+const char* image_how(){return "the test";}
+bool safe_read(uintptr_t,void*,size_t){return false;}
+bool lock_jump(const uint8_t*,const Site&,uintptr_t,int){return false;}
+namespace vise::game{uint64_t model_hash64(const char* n){return n[0];}}
+namespace runs_on{void game(uintptr_t){}}   // the game's version in modmee.log: a line of its own, with a test of its own
+uint64_t g_lucia_model=0;std::vector<uint64_t> g_copy_models;bool g_req_ok=false,g_shape_ok=false,g_wear_ok=false,g_spawn_ok=false;
+void cc_local_report(){++reports;}
 struct CcFake{int vk=0;uint32_t pad=0;double key_until=0,pad_until=0;} g_ccfake;
-double g_now=0;
+double g_now=0;bool still=false;    // still: the host says that no time goes by
 bool g_leave_found=false,g_pool_ok=false;
 int choices=0;bool combo=false;
 enum class Stage{Init,WaitModel,Broken};Stage g_stage=Stage::Broken;
@@ -132,10 +151,12 @@ struct CcPadHit{bool toggle=false;};
 CcPadHit cc_pad_tick(bool front,bool=false){return {combo&&front};}
 ''' + cut(creator, 'struct CcKey {', '// as if pressed, and the game counted') + cut(creator, '// one press, then repeats while held\nbool cc_key(', '// During an unresolved story switch') + r'''
 CcKey g_story_key;
-''' + cut(creator, 'bool cc_front()\n{', "// The editor's key in this tick") + cut(plugin, 'const char* g_pool_note = "not checked";', 'void pool_found(const Site& s)') + note + r'''
+''' + start + cut(creator, 'bool cc_front()\n{', "// The editor's key in this tick") + note + r'''
 void tick(){
-    g_now+=.05;clock_ms+=50;
-''' + cut(plugin, '    if (g_stage==Stage::Broken && !g_pool_ok)', '    tk_lap("hotkeys, commands");') + r'''
+    if(!still)g_now+=.05;
+    clock_ms+=50;
+''' + cut(plugin, '    if (g_stage==Stage::Broken && !g_pool_ok)', '    tk_lap("hotkeys, commands");') + cut(plugin, '    if (g_stage == Stage::Init) {\n        if (!find_image()) {', '        load_shape();\n') + r'''
+    }
 }
 void press(int ticks=2){key_vk=g_cfg.editor_vk;for(int i=0;i<ticks;++i)tick();key_vk=0;tick();}
 bool says(const wchar_t* s){return drawn.find(s)!=std::wstring::npos;}
@@ -144,6 +165,20 @@ int main(int argc,char** argv){
     if(test=="front"||test=="reload"||test=="refused"||test=="small"){g_leave_found=true;g_pool_note="leave mismatch";}
     else if(test=="unread")g_pool_note="lookup unreadable";
     else g_pool_note="enter mismatch";
+    // 0.42.7: the start's own checks run here, the lines of the tick as they are
+    const bool version=test=="version",no_game=test=="nogame"||test=="still";
+    if(version||test=="one"){    // every place of the game is another one: another version of it. Or only the first
+        g_stage=Stage::Init;all_changed=version;g_pool_note="lookup mismatch";tick();
+        check(g_stage==Stage::Broken&&reports==1,"Modmee stays off");
+        check(said.find("NOT STARTED: ")!=said.npos,"modmee.log says in one line that Modmee did not start");
+        check((said.find("another version")!=said.npos)==version,"and names another version of the game only when nothing fits");
+    }
+    if(no_game){                 // the program Modmee is loaded into has no game it knows
+        g_stage=Stage::Init;g_base=0;image_there=false;still=test=="still";
+        press();check(!threads,"while the game starts a press means nothing yet");
+        for(int i=0;i<620;++i)tick();
+        check(said.find("NOT STARTED yet")!=said.npos,"modmee.log says after half a minute that the game is not found");
+    }
     if(test=="fine"){   // it started: the key belongs to the editor, and no note comes
         g_pool_ok=true;g_stage=Stage::WaitModel;press();
         check(choices==3&&!threads,"when Modmee has started the note has nothing to say");
@@ -179,8 +214,9 @@ int main(int argc,char** argv){
             check(shows==3&&!over_other,"it hides while another program is in front");
         }
         if(test=="refused")check(!windows.size(),"without a window nothing is shown and nothing fails");
+        else if(windows.size()!=1)check(false,"there is one window for the note");
         else{
-            check(windows.size()==1&&!windows[0]->live,"the window is gone afterwards");
+            check(!windows[0]->live,"the window is gone afterwards");
             const Wnd& w=*windows[0];
             check((w.ex&(WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_LAYERED|WS_EX_TOOLWINDOW))==(WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_LAYERED|WS_EX_TOOLWINDOW),
                   "it takes no click and no key, and is not taken for a window of the game");
@@ -190,11 +226,12 @@ int main(int argc,char** argv){
         check(classes==0,"nothing stays registered");
         for(Obj* o:objects)check(!o->live,"every font and brush is given back");
         if(test!="refused"&&test!="reload"){
-            check(says(L"Modmee did not start")&&says(L"stays off")&&says(L"goes away by itself"),"it says what is the matter");
+            check((no_game?says(L"has not found the game")&&says(L"keys do nothing"):says(L"Modmee did not start")&&says(L"stays off"))&&says(L"goes away by itself"),"it says what is the matter");
+            check(says(L"1.0.2.1")==(version||no_game)&&says(L"newer Modmee")==(version||no_game),"another version of the game: only where nothing fits, and what helps then");
             check(says(L"lock_leave_front=1")==(test=="front"||test=="small"),"the setting is named only where it helps");
             check(says(L"modmee.ini")==(test=="front"||test=="small"),"and with it the file it belongs into");
-            check(says(L"without other mods")==(test=="changed"||test=="pad"),"any other change: which mod it is");
-            check(says(L"modmee.log")==(test=="unread"),"unreadable: the log is what we need");
+            check(says(L"without other mods")==(test=="changed"||test=="pad"||test=="one"),"any other change: which mod it is");
+            check(says(L"modmee.log")==(test=="unread"||version||no_game),"unreadable: the log is what we need");
         }
         offnote::stop();offnote::stop();
         check(joined==1,"the thread has ended before the mod goes");
@@ -209,7 +246,7 @@ with TemporaryDirectory() as tmp:
     exe = Path(tmp) / 'note'
     subprocess.run(['clang++', '-std=c++20', '-O1', '-Wall', '-Werror', '-Wno-unused-variable', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-cast-function-type',
                     '-fsanitize=address,undefined', '-fno-sanitize=leak', '-x', 'c++', '-', '-o', exe] + (['-DNOTE'] if have else []), input=code, text=True, check=True)
-    for case in ('front', 'small', 'changed', 'unread', 'pad', 'reload', 'refused', 'off', 'fine'):
+    for case in ('front', 'small', 'changed', 'unread', 'pad', 'reload', 'refused', 'off', 'fine', 'version', 'one', 'nogame', 'still'):
         bad += subprocess.run([exe, case], env={'ASAN_OPTIONS': 'detect_leaks=0'}).returncode != 0
 
 # It joins the mod in three places: behind the check that keeps Modmee off, at the unloading, and in the list of its parts.

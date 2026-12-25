@@ -447,6 +447,7 @@ namespace Modmee.Setup
 
         public void Undo(string expected)
         {
+            Stuck = false;
             using (Writer())
             {
                 string dir = Last();
@@ -454,13 +455,54 @@ namespace Modmee.Setup
                     throw new IOException("Backup changed. Refresh the installation.");
                 Closed(Files.At(root,"vise_core.dll"));
                 KeptConfig=null;
-                Restore(dir,true);
+                try { Restore(dir,true); }
+                catch (Exception e) { Stuck = !began && !InUse(e) && Interrupted(); throw; }
+            }
+        }
+
+        // Recover of a stopped operation was refused before it touched a file, and trying again changes nothing: a list that is cut
+        // off, a copy that is gone, a file that somebody changed since. Install waits for Recover, so without another way there
+        // is no way on at all. The window offers SetAside then.
+        public bool Stuck { get; private set; }
+        bool began; // Restore is past its checks: from there on files change
+
+        // Another program has a file open (32, 33), most often the game: closing it helps, and nothing else is needed.
+        static bool InUse(Exception e)
+        {
+            return e.HResult == unchecked((int)0x80070020) || e.HResult == unchecked((int)0x80070021);
+        }
+
+        public const string Aside = "Modmee-backups-old";
+
+        // The question before SetAside. reason: what Recover said
+        public static string AsideQuestion(string reason)
+        {
+            return "Setup cannot bring the previous files back:\n\n"+reason+"\n\n"+
+                "You can go on without them. Setup then moves the backup of the stopped operation to "+Aside+", next to Modmee-backups. "+
+                "Nothing is deleted, and no file of the game changes. After that, Install Modmee works again and puts all files of this version in place.\n\n"+
+                "Move the backup now? With Cancel everything stays as it is, and you can try Recover again.";
+        }
+
+        // Takes the backup of a stopped operation out of the way, as it is. Files of the game stay as they are.
+        public string SetAside(string expected)
+        {
+            using (Writer())
+            {
+                string dir = Last();
+                if (dir == null || !String.Equals(dir, expected, StringComparison.OrdinalIgnoreCase) || !Interrupted())
+                    throw new IOException("Backup changed. Refresh the installation.");
+                string old = Files.At(root, Aside), to = Files.At(old, Path.GetFileName(dir));
+                Directory.CreateDirectory(old);
+                Directory.Move(dir, to);
+                Stuck = false;
+                return to;
             }
         }
 
         void Restore(string dir,bool undo=false)
         {
             Note = null;
+            began = false;
             string journal = Files.At(dir, "pending.txt");
             if (!File.Exists(journal)) journal = Files.At(dir, "installed.txt");
             if (new FileInfo(journal).Length > 32768) throw new IOException("Invalid journal.");
@@ -477,8 +519,11 @@ namespace Modmee.Setup
                     row.Dest=LmbConfig.RestorePath(new Installation(root),row.Key,row.Saved,parts[1],parts[2]);
                     row.Next=parts[2];
                 }
-                if (row.Next != parts[2])
+                // Stopped half-way by another version of setup: its list says what it put there. To send the player back to that one
+                // is no way on: it does not start when a scanner took a file out of its package, and Install waits for Recover.
+                if (row.Next != parts[2] && Path.GetFileName(journal) != "pending.txt")
                     throw new IOException("Use the original version of the installer to undo these files.");
+                row.Next = parts[2];
                 row.Old = parts[1];
                 string current = row.State(row.Dest);
                 if (row.Old != "-")
@@ -512,6 +557,7 @@ namespace Modmee.Setup
                 rows.Add(row);
             }
             if (rows.Count == 0) throw new IOException("Empty backup journal.");
+            began = true;
             if (Path.GetFileName(journal) == "installed.txt")
             {
                 string pending = Files.At(dir,"pending.txt");

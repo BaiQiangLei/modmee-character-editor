@@ -1,6 +1,6 @@
 # Custom clothing in F5
 
-Modmee 0.42.6 includes **F5 → Clothes → Custom clothing**. It picks, fits, previews, recolours, saves and wears a garment entirely inside F5, without Python or any setup on the command line. See [GARMENT-STUDIO.md](../../GARMENT-STUDIO.md). The AutoFit route below remains available unchanged for existing setups. Custom clothing can also reuse AutoFit's game files read-only.
+Modmee 0.42.7 includes **F5 → Clothes → Custom clothing**. It picks, fits, previews, recolours, saves and wears a garment entirely inside F5, without Python or any setup on the command line. See [GARMENT-STUDIO.md](../../GARMENT-STUDIO.md). The AutoFit route below remains available unchanged for existing setups. Custom clothing can also reuse AutoFit's game files read-only.
 
 # Import clothing with AutoFit
 

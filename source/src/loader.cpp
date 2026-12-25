@@ -12,6 +12,8 @@
 #include <vise.hpp>
 #include "vise_compat.hpp"
 #include "script_host.hpp"
+#include "log_place.hpp"
+#include "core/settings_text.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -19,9 +21,13 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
+#include <iterator>
 #include <string>
+#include <string_view>
 
 namespace {
 #include "note_window.inc"
@@ -34,6 +40,7 @@ const vise_host_api_v1* g_api = nullptr;
 vise_handle_t g_tick{};
 std::filesystem::path g_dir, g_core_dir, g_core_src;
 std::wstring g_base;  // the name of this .asi without the ending: every file of the mod starts with it
+std::atomic<bool> g_log_elsewhere{false};  // 0.42.7: the log cannot be written there, so it is elsewhere (log_place.hpp)
 bool g_stand_down = false;
 bool g_hot = false;  // #18: VISE loaded a copy of this .asi from plugins\.vise-hot (its plugin watch)
 HMODULE g_core = nullptr;
@@ -62,7 +69,14 @@ void logf(const char* fmt, ...)
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    if (FILE* f = _wfopen((g_dir / (g_base + L".log")).c_str(), L"ab")) {
+    FILE* f = _wfopen((g_dir / (g_base + L".log")).c_str(), L"ab");
+    if (!f) {  // 0.42.7: it cannot be written there (log_place.hpp)
+        const bool fresh = !g_log_elsewhere.load();
+        f = modmee::open_elsewhere(g_base + L".log", fresh);
+        if (f && !g_log_elsewhere.exchange(true))
+            fprintf(f, "[loader] %ls.log could not be written in %ls, so it is here for this start of the game\n", g_base.c_str(), g_dir.c_str());
+    }
+    if (f) {
         SYSTEMTIME st;
         GetLocalTime(&st);
         fprintf(f, "%02d:%02d:%02d.%03d [loader] %s\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, buf);
@@ -93,6 +107,31 @@ void set_paths(const std::filesystem::path& self)
     g_core_dir = g_dir / (g_base + L"_core");
     g_core_src = g_core_dir / (g_base + L"_core.dll");
 }
+
+// One setting of modmee.ini: the core reads the settings, and it may not be there. As there, the last line with the key counts, and
+// the file may be saved in every way Windows has for text (core/settings_text.hpp). false: it has no such line.
+bool ini_line(const char* form, char (&value)[24])
+{
+    std::string text;
+    if (FILE* f = _wfopen((g_dir / (g_base + L".ini")).c_str(), L"rb")) {
+        char part[4096];
+        for (size_t n; (n = fread(part, 1, sizeof part, f)) != 0;)
+            text.append(part, n);
+        fclose(f);
+    }
+    modmee::settings_text(text);
+    bool found = false;
+    for (size_t at = 0, end; at < text.size(); at = end + 1) {
+        end = std::min(text.find('\n', at), text.size());
+        char v[24] = {};
+        if (sscanf(text.substr(at, end - at).c_str(), form, v) == 1)
+            memcpy(value, v, sizeof v), found = true;
+    }
+    return found;
+}
+bool ini_on(const char* v) { return !strcmp(v, "1") || !strcmp(v, "true") || !strcmp(v, "on") || !strcmp(v, "yes"); }
+
+#include "last_start.inc"  // 0.42.7: modmee.log says how the last start ended
 
 // #18: which VISE this is: the version from vise-bundle.json next to vise_core.dll (the runner bundle ships it;
 // vise_core.dll has no version resource), or "unknown" and why. `core` gets the path of vise_core.dll.
@@ -136,6 +175,9 @@ std::string vise_text(const vise_host_api_v1* host)
     return b;
 }
 
+namespace vise_note { HWND game_window(); }
+#include "start_note.inc"  // 0.42.7: why the core does not run, in plain words, in the log and on the screen
+
 void unload_core()
 {
     if (!g_core)
@@ -158,30 +200,42 @@ bool load_core(const CoreStamp& expected)
     // copy. Keep an already running core intact if the source is still busy.
     HANDLE file = CreateFileW(g_core_src.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
-        logf("core not readable yet (error %lu)", GetLastError());
-        return false;
+        const DWORD why = GetLastError();
+        logf("core not readable yet (error %lu)", why);
+        return start_note::found(start_note::UNREADABLE, why);
     }
     BY_HANDLE_FILE_INFORMATION info{};
-    if (!GetFileInformationByHandle(file, &info) ||
-        CoreStamp{info.ftLastWriteTime, info.nFileSizeHigh, info.nFileSizeLow} != expected) {
-        CloseHandle(file);
-        return false;
+    const bool asked = GetFileInformationByHandle(file, &info) != 0;
+    if (const CoreStamp inside{info.ftLastWriteTime, info.nFileSizeHigh, info.nFileSizeLow}; !asked || inside != expected) {
+        // 0.42.7: nobody can write it while it is held here. A drive that gives two answers for ever kept Modmee off without a word.
+        static CoreStamp before{};
+        const bool steady = asked && inside == before && start_note::third(start_note::UNREADABLE, ERROR_SHARING_VIOLATION);
+        before = inside;
+        if (!steady) {
+            CloseHandle(file);
+            return start_note::found(start_note::UNREADABLE, ERROR_SHARING_VIOLATION);
+        }
+        logf("the core's date or size is another one when it is open, and stays like that: it is loaded as it is");
     }
     wchar_t name[64];
     swprintf(name, 64, L"live_%llu.dll", static_cast<unsigned long long>(GetTickCount64()));
-    const auto copy = g_core_dir / name;
+    auto copy = g_core_dir / name;
     const bool copied = CopyFileW(g_core_src.c_str(), copy.c_str(), TRUE) != 0;
     const DWORD err = copied ? ERROR_SUCCESS : GetLastError();
     CloseHandle(file);
     if (!copied) {
         logf("could not copy the core (error %lu)", err);
-        return false;
+        if (!start_note::in_place(" start_in_place = %7[0-9a-z]", err))
+            return start_note::found(start_note::NO_COPY, err);
+        copy.clear();  // then the file itself
     }
-    HMODULE next = LoadLibraryW(copy.c_str());
+    HMODULE next = LoadLibraryW(copied ? copy.c_str() : g_core_src.c_str());
     if (!next) {
-        logf("could not load the core (error %lu)", GetLastError());
-        DeleteFileW(copy.c_str());
-        return false;
+        const DWORD why = GetLastError();
+        logf("could not load the core (error %lu)", why);
+        if (copied)
+            DeleteFileW(copy.c_str());
+        return start_note::found(start_note::NO_LOAD, why);
     }
     auto init = reinterpret_cast<init_fn>(GetProcAddress(next, "core_init"));
     const auto tick = reinterpret_cast<tick_fn>(GetProcAddress(next, "core_tick"));
@@ -189,8 +243,9 @@ bool load_core(const CoreStamp& expected)
     if (!init || !tick || !shutdown) {
         logf("the core lacks its entry points");
         FreeLibrary(next);
-        DeleteFileW(copy.c_str());
-        return false;
+        if (copied)
+            DeleteFileW(copy.c_str());
+        return start_note::found(start_note::OTHER_VERSION);
     }
     unload_core();
     g_core = next;
@@ -198,12 +253,15 @@ bool load_core(const CoreStamp& expected)
     g_core_tick = tick;
     g_core_shutdown = shutdown;
     const int st = init(g_api, g_dir.c_str());
-    logf("core loaded (%ls), init=%d", g_core_copy.filename().c_str(), st);
+    logf("core loaded (%ls), init=%d", (copied ? g_core_copy : g_core_src).filename().c_str(), st);
     if (st != 0) {
         unload_core();
-        return false;
+        return start_note::found(start_note::NO_LOAD, ERROR_DLL_INIT_FAILED);
     }
     g_loaded = expected;
+    start_note::runs();
+    if (!copied)
+        start_note::stop(start_note::NOT_SAVING, err);
     vise::Host(g_api).log(VISE_LOG_INFO, "[modmee] core loaded, init=0");
     return true;
 }
@@ -222,15 +280,17 @@ void retire_old()
     std::error_code ec;
     const auto old = g_dir / OLD_ASI, off = g_dir / L"lucia_mandy.asi.off";
     const bool running = old_running();
+    bool gone = true;
     if (std::filesystem::exists(old, ec)) {
         std::filesystem::remove(off, ec);
-        const bool ok = MoveFileExW(old.c_str(), off.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+        const bool ok = gone = MoveFileExW(old.c_str(), off.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
         logf("an older version (lucia_mandy.asi) is installed too: %s", ok ? "switched off (renamed to lucia_mandy.asi.off)"
                                                                             : "could not be renamed - please delete it");
     }
     if (running) {
         g_stand_down = true;
         logf("the older version is already running in this session: this one waits. Start the game once more.");
+        start_note::stop(gone ? start_note::OLDER_RUNS : start_note::OLDER_STAYS);
         return;
     }
     std::filesystem::remove(off, ec);
@@ -244,6 +304,7 @@ void retire_old()
 
 void VISE_CALL on_tick(void*, double dt)
 {
+    start_note::turn(GetTickCount64());
     if (g_stand_down)
         return;
     // File stability and retry delays are wall time. Some hosts tick with
@@ -255,6 +316,7 @@ void VISE_CALL on_tick(void*, double dt)
             logf("the older version (lucia_mandy.asi) got loaded as well: this one stops for this session. Delete lucia_mandy.asi and start the game again.");
             unload_core();
             g_stand_down = true;
+            start_note::stop(start_note::OLDER_STAYS);
             return;
         }
         WIN32_FILE_ATTRIBUTE_DATA fa{};
@@ -271,11 +333,14 @@ void VISE_CALL on_tick(void*, double dt)
                 logf("core file removed - unloading");
                 unload_core();
             }
+            start_note::found(error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? start_note::MISSING : start_note::UNREADABLE, error);
         } else {
             g_missing = false;
             const CoreStamp current{fa.ftLastWriteTime, fa.nFileSizeHigh, fa.nFileSizeLow};
             if ((g_core && current == g_loaded) || (!current.high && !current.low) || (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
                 g_observing = false;
+                if (!g_core)  // 0.42.7: up to 0.42.6 not even modmee.log had a line about it
+                    start_note::found(fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? start_note::NO_FILE : start_note::EMPTY);
             } else if (!g_observing || g_candidate != current) {
                 g_candidate = current;
                 g_observing = true;
@@ -311,18 +376,10 @@ struct Note {
     HMODULE self = nullptr;
 };
 
-bool wanted()  // the core reads the settings, and the core is not there: this one key from modmee.ini, if the file is there
+bool wanted()  // on when modmee.ini does not say
 {
-    bool on = true;
-    if (FILE* f = _wfopen((g_dir / (g_base + L".ini")).c_str(), L"rb")) {
-        for (char line[512]; fgets(line, sizeof line, f);) {
-            char value[8] = {};
-            if (sscanf(line, " vise_note = %7[0-9a-z]", value) == 1)
-                on = !strcmp(value, "1") || !strcmp(value, "true") || !strcmp(value, "on") || !strcmp(value, "yes");
-        }
-        fclose(f);
-    }
-    return on;
+    char v[24] = {};
+    return !ini_line(" vise_note = %7[0-9a-z]", v) || ini_on(v);
 }
 
 std::wstring words(const vise_host_api_v1* host, const char* missing)
@@ -378,13 +435,14 @@ DWORD WINAPI run(LPVOID given)
                 break;
         }
         const std::atomic<bool> quit{false};
-        note_window::show(game, {L"Modmee did not start", note->text.c_str()}, quit, false);
+        if (!start_note::g_began.load())  // (0.42.7: ScriptHook VI was refused, and VISE has started this file since)
+            note_window::show(game, {L"Modmee did not start", note->text.c_str()}, quit, false);
     }
     FreeLibraryAndExitThread(self, 0);  // VISE may have let go of this file long ago: the thread held it
     return 0;
 }
 
-void say(const vise_host_api_v1* host, const char* missing)
+void say_words(std::wstring text)
 {
     if (!wanted())
         return;
@@ -396,7 +454,7 @@ void say(const vise_host_api_v1* host, const char* missing)
         return;
     }
     auto note = std::make_unique<Note>();
-    note->text = words(host, missing);
+    note->text = std::move(text);
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&run), &note->self))
         return;
     const HANDLE thread = CreateThread(nullptr, 0, &run, note.get(), 0, nullptr);
@@ -408,9 +466,18 @@ void say(const vise_host_api_v1* host, const char* missing)
     CloseHandle(thread);
     logf("a note on the screen says so when the game's window is in front (modmee.ini vise_note=0: none)");
 }
+void say(const vise_host_api_v1* host, const char* missing) { say_words(words(host, missing)); }
 }  // namespace vise_note
 
 }  // namespace
+
+// 0.42.7: the only thing done here. `reserved` is set when the whole program ends, not when just this file is let go (last_start.inc).
+extern "C" BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID reserved)
+{
+    if (reason == DLL_PROCESS_DETACH && reserved)
+        last_start::goodbye();
+    return TRUE;
+}
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 {
@@ -453,7 +520,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         if (e.path().filename().wstring().rfind(L"live_", 0) == 0)
             std::filesystem::remove(e.path(), ec);
     g_api = host;
+    const std::string last = last_start::read((g_dir / (g_base + L".log")).wstring(), " last_start = %7[0-9a-z]");
     logf("---- loader 0.4.4 started; core at %ls%s", g_core_src.c_str(), g_hot ? " (VISE runs this .asi from its plugins\\.vise-hot copy: the files stay here)" : "");
+    last_start::say(last);
     if (!modmee::compat::models(host))
         logf("Editor available. Imported characters require a VISE host with ABI 1.6 and hooks.");
     logf("%s; this .asi: %ls", vise_text(host).c_str(), path);
@@ -464,6 +533,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         g_api=nullptr;
         return st;
     }
+    start_note::watch(" start_note = %7[0-9a-z]");
     api.log(VISE_LOG_INFO, "[modmee] loader started");
     return VISE_OK;
 }
@@ -472,6 +542,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
 {
     if (!host || host != g_api)
         return;
+    start_note::leave();
     vise::Host(host).unregister_tick(g_tick);
     unload_core();
     g_api = nullptr;
@@ -512,14 +583,31 @@ static vise_status_t VISE_CALL unsubscribe(void*,vise_handle_t){
 }
 extern "C" __declspec(dllexport) int shvi_plugin_load(const modmee::scripts::Host* api){
     using namespace modmee::scripts;
-    if(g_api || current || !supported(api))return -5;
+    if(g_api || current)return -5;  // it runs already, through VISE
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         reinterpret_cast<LPCWSTR>(&shvi_plugin_load),&module)) return -6;
+    if(!supported(api)){  // up to 0.42.6 without a word anywhere (0.42.7)
+        wchar_t path[MAX_PATH]={};
+        GetModuleFileNameW(module,path,MAX_PATH);
+        set_paths(std::filesystem::path(path));
+        const bool told=api && api->size>=8, off=told && api->size>=sizeof(Host) && api->major==1 && api->minor>=5 && api->blocked && api->blocked();
+        const std::string has=told?std::to_string(api->major)+"."+std::to_string(api->minor):"unknown";
+        logf("NOT STARTED: ScriptHook VI %s (interface %s, %u bytes; needed: 1.5 or a later 1.x, %u bytes). VISE 0.3.0 or newer runs Modmee too.",
+             off?"has scripts switched off just now":"lacks something that Modmee needs",has.c_str(),told?unsigned(api->size):0u,unsigned(sizeof(Host)));
+        last_start::g_refused_here=true;  // VISE may still start it in this same run of the game
+        vise_note::say_words(off?std::wstring(L"ScriptHook VI has scripts switched off just now, so Modmee stays off and its keys do nothing.\n\n"
+                                              L"Start the game again offline, in the story. Modmee also runs with VISE 0.3.0 or newer.\n\n"
+                                              L"This note goes away by itself and does not come again until the next start.")
+                                :L"This ScriptHook VI is not one that Modmee can use, so Modmee stays off and its keys do nothing.\n\nInstalled: plugin interface "+
+                                 std::wstring(has.begin(),has.end())+L"\nNeeded: plugin interface 1.5 or a later 1.x\n\nUpdate ScriptHook VI, or install VISE 0.3.0 or "
+                                 L"newer: Modmee runs with either of them.\n\nThis note goes away by itself and does not come again until the next start.");
+        return -5;
+    }
     bridge={};bridge.size=modmee::compat::editor_bytes;
     bridge.abi_major=1;bridge.abi_minor=1;bridge.ctx=const_cast<Host*>(api);
     bridge.log=report;bridge.query_capability=capability;
     bridge.register_tick=subscribe;bridge.unregister_tick=unsubscribe;bridge.invoke_native=invoke;
-    current=api;last={};
+    current=api;last={};start_note::g_script_hook=true;
     vise_plugin_info_v1 info{};
     if(vise_plugin_init(&bridge,&info)!=VISE_OK){current=nullptr;return -6;}
     logf("ScriptHook VI host ABI 1.%u, editor only",unsigned(api->minor));

@@ -1,4 +1,4 @@
-"""#51: what a person chosen from a group needs of the game (group_people).
+"""#51: what a person chosen from a group needs of the game (group_rows).
 
 The game takes a person's pieces only while the outfit they come from is in memory (#113). hold_outfit (creator.inc) keeps a
 model with its first outfit there; with somebody chosen from the group it has to keep theirs too and wait for it. And the
@@ -29,6 +29,8 @@ constexpr uint32_t INVALID_MODEL_ID = 0xFFFFFFFF;
 constexpr uint16_t MODEL_REQUEST_INDEX_MASK = 0x3FFF;
 double g_now = 100;
 bool g_wear_ok = true, g_wd_extra_done = true;
+struct { bool hold_again = true; } g_cfg;
+uint32_t g_load_over_gen = 0;
 void logf(const char*, ...) {}
 """ + (choice or r"""
 struct GroupRead { uint32_t read = 0; std::vector<uint32_t> kits; };

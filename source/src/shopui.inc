@@ -2954,7 +2954,8 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
             }
             nx += 30 * s;
         }
-        const std::string note = v.busy && v.note.empty() ? std::string("Working on the look...") : v.note;
+        const std::string note = w.held ? std::string("The game holds F5 up for a moment. Your clicks are kept.") :
+                                 v.busy && v.note.empty() ? std::string("Working on the look...") : v.note;
         // what the chosen row does, or its whole name (not when the note already says it: then the note has both lines)
         const std::string desc = !v.desc.empty() ? v.desc : note.find(cut) == std::string::npos ? cut : std::string();
         // the note in the wrapping font, in whole lines only (12-10 review: measured in one font and drawn in another, and a

@@ -35,6 +35,10 @@ Handoff g_saves;
 std::atomic<int> g_saving{0};  // calls under way
 std::atomic<uint32_t> g_save_faults{0};
 bool g_guard = false;
+// Another part of Modmee that goes through the same copy first, with a guard of its own, whether or not the game wardrobe is on
+// (own_eyes_save.inc). Once there is one, the hook stays in until the game ends, also when this core goes: what that part keeps
+// out of the save can still be worn then.
+std::atomic<void (*)(uintptr_t self)> g_first{nullptr};
 
 using SaveFn = uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 void save_patch(uintptr_t self, volatile bool& noting)
@@ -82,6 +86,8 @@ uintptr_t save_outfits(uintptr_t self, uintptr_t b, uintptr_t c, uintptr_t d)
 {
     g_saving.fetch_add(1);
     const uintptr_t r = reinterpret_cast<SaveFn>(g_base + RVA_SAVE_OUTFITS)(self, b, c, d);
+    if (const auto first = g_first.load(); first && self)
+        first(self);
     if (g_cover.load() && self)
         save_patch_guarded(self);
     g_saving.fetch_sub(1);
@@ -95,19 +101,29 @@ bool guard_in()
     const uintptr_t at = g_base + RVA_SAVE_OUTFITS_SLOT, was = g_base + RVA_SAVE_OUTFITS;
     return g_guard = site_ok(SAVE_OUTFITS) && rd(at, now) && now == was && entry_swap(at, was, reinterpret_cast<uintptr_t>(&save_outfits));
 }
+bool guard_holds()  // the game's own function is not back in that place (a mod that put its own there may still call ours)
+{
+    uintptr_t now = 0;
+    return g_guard && rd(g_base + RVA_SAVE_OUTFITS_SLOT, now) && now != g_base + RVA_SAVE_OUTFITS;
+}
+void stay_in_memory()
+{
+#ifdef _WIN32
+    HMODULE m = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(&save_outfits), &m);
+#endif
+}
 void guard_out()
 {
     if (!g_guard)
         return;
+    if (g_first.load())
+        return stay_in_memory();
     g_guard = false;
     if (!entry_swap(g_base + RVA_SAVE_OUTFITS_SLOT, reinterpret_cast<uintptr_t>(&save_outfits), g_base + RVA_SAVE_OUTFITS)) {
         logf("game wardrobe: another mod is in front of the save's outfits now - this core stays in memory for it");
         g_cover = nullptr;
-#ifdef _WIN32
-        HMODULE m = nullptr;
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(&save_outfits), &m);
-#endif
-        return;
+        return stay_in_memory();
     }
     for (int i = 0; i < 500 && g_saving.load(); ++i)
         Sleep(10);

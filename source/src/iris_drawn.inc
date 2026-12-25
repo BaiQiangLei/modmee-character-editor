@@ -180,7 +180,7 @@ void write_facts(const Eye& eye,const Colour& c,const Shown& v,const char* why) 
         }
     }
     // What the piece was built from: the item the game holds there, the picture that item names and the one in the game's own
-    // record of the piece. The material can hold another one by now: that is all a colour changes without eye_jason.
+    // record of the piece. The material can hold another one by now: that is all a colour changes without jason_eyes.
     {
         const auto entry=ptr(look+32)+272*eye.index, records=ptr(eye.dh+0x300), record=records?records+0x80*eye.index:0;
         logf("IRIS facts %d: built from item %08x with picture %016llx, in its record: %s; layers %llx, use %02x, buffer %u, flags %02x %02x, options %x, state %x; look %.2f, merged %u",

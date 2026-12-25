@@ -2,6 +2,7 @@
 the game does the same without any mod for some outfits, so the pieces of the look may be it. photonote.inc writes two lines
 after a pause: what photo mode found, and which of the game's own outfit rules are met by which pieces. This runs the
 production file over a small game: the lines come after a pause and only then, they name the look, the rules and the pieces,
+a third line answers the two rules the photo studio asks (NudeOutfit, LewdOutfit), also when the log has enough other pauses,
 a log cannot fill up with them, and nothing in the game is changed or asked while the game simply runs.
 Run python3 tests/photo_note.py.
 """
@@ -80,7 +81,7 @@ int asked=0,mark_reads=0,site_checks=0,rule_checks=0,rules_asked=0;
 bool same_code=true,loading=false,scene=false,ready=true,readable=true;
 std::vector<Item> look_jason,look_lucia,body;
 bool has_jason=false,has_lucia=false,own_model=true;
-std::vector<std::string> log_lines,rule_lines;
+std::vector<std::string> log_lines,rule_lines,two_lines;
 // its pieces and outfit rules, laid out in memory as the game has them
 struct Tags{uint32_t kind,a,b,n;const uint32_t* at;};
 struct Entry{uint32_t h,parent;uint8_t gap[0x28];const Tags* tags;uint16_t n;uint8_t rest[0x1e];};
@@ -147,7 +148,7 @@ size_t longest=0;
 void logf(const char* f,...){
     static char b[40000];va_list a;va_start(a,f);const int n=vsnprintf(b,sizeof b,f,a);va_end(a);
     longest=std::max(longest,size_t(n));
-    (strstr(b,"outfit rules")?rule_lines:log_lines).push_back(b);
+    (strstr(b,"outfit rules")?rule_lines:strstr(b,"asks two of them")?two_lines:log_lines).push_back(b);
 }
 """ + note + r"""
 int fails=0,done=0;
@@ -160,9 +161,13 @@ bool rules_say(const std::string& t){  // the second line belongs to the first, 
     if(!ok)printf("   %s\n",l.c_str());
     return ok;
 }
+bool two_say(const char* nude,const char* lewd){  // the third line belongs to the second
+    return two_lines.size()==rule_lines.size() && !two_lines.empty() &&
+           two_lines.back().ends_with(std::string("NudeOutfit (434fa23f) ")+nude+", LewdOutfit (9d84e0af) "+lewd);
+}
 void run(int n){for(int i=0;i<n;++i){now_ms+=16;pn_tick();}}
 void pause(uint64_t ms,bool photo){static uint32_t pic=5000;if(photo)photo_mark=pic+=300;now_ms+=ms;pn_tick();}
-void fresh(){g_pn=PhotoNote{};log_lines.clear();rule_lines.clear();asked=0;mark_reads=0;}
+void fresh(){g_pn=PhotoNote{};log_lines.clear();rule_lines.clear();two_lines.clear();asked=0;mark_reads=0;}
 int main(int argc,char** argv){
     const std::string part=argc>1?argv[1]:"";
     if(part=="other code"){  // another version of the game: said once, the mark is never read
@@ -173,6 +178,7 @@ int main(int argc,char** argv){
         expect("a pause is still written, without a claim about photo mode",log_lines.size()==2 && says("photo mode not readable"));
         expect("the mark is not read there and the bytes are compared once",mark_reads==0 && site_checks==1);
         expect("the outfit rules are not read there either",rule_lines.size()==1 && rule_lines[0].ends_with(": not readable") && rules_asked==0);
+        expect("... and nothing is claimed about the two of photo mode",two_say("no answer","no answer"));
         pause(9000,true);
         expect("... and their bytes are compared once",rule_checks==1 && site_checks==1);
         return fails?1:(printf("%d checks\n",done),0);
@@ -190,7 +196,7 @@ int main(int argc,char** argv){
     pause(600,false);
     expect("a stutter is no pause",log_lines.empty() && asked==0);
     pause(4200,false);
-    expect("a pause without photo mode",log_lines.size()==1 && says("stood still for 4.2 s, photo mode was not on; Jason played"));
+    expect("a pause without photo mode",log_lines.size()==1 && says("stood still for 4.2 s, photo mode left no mark (the pause menu's photo studio leaves none); Jason played"));
     expect("... with no look on",says("(their own body), no look of another person;"));
     run(500);
     expect("one line for one pause",log_lines.size()==1);
@@ -251,7 +257,8 @@ int main(int argc,char** argv){
     for(uint16_t odd:{uint16_t(0),uint16_t(60000)}){
         rules_n=odd;
         pause(5000,true);
-        expect("a table that cannot be right is not used",rules_say(": not readable") && rules_asked==0);
+        expect("a table that cannot be right is not used",rules_say(": not readable") && rules_asked<=2);
+        rules_asked=0;
     }
     {   // the most a log line can meet: it stays below the 4 KB of logf and says that it is not complete
         const std::vector<Rule> had_rules=rules;const std::vector<Entry> had_pieces=pieces;
@@ -271,13 +278,31 @@ int main(int argc,char** argv){
     expect("photo mode: 40 more at most",log_lines.size()==55 && rule_lines.size()==55);
     asked=rules_asked=0;
     pause(3000,true);
-    expect("... and nothing is asked for a line that is not written",asked==0 && rules_asked==0);
+    expect("... and only the two rules are asked for a line that is not written",asked==1 && rules_asked==2 && log_lines.size()==55);
+
+    // The two rules the photo studio asks: said each time, and also when the log has enough other pauses.
+    rules={{0x434fa23f,{},undressed,3,{},3,{}},{0x9d84e0af,{},dressed,1,{},1,{}}};rules_n=2;
+    body={{0x10},{0x30}};
+    pause(3000,false);
+    expect("clothes that count as nude are said after any number of pauses",log_lines.size()==56 && two_say("MET","not met") && rules_say("434fa23f (3: 00000010 +2, 00000030 +1)"));
+    body={{0x20}};
+    pause(3000,false);
+    expect("... and so are lewd ones",log_lines.size()==57 && two_say("not met","MET"));
+    body={{0x40}};
+    pause(3000,false);
+    expect("... and clothes that meet neither are not",log_lines.size()==57);
+    body={{0x20}};
+    for(int i=0;i<200;++i){pause(3000,false);run(3);}
+    expect("... but these cannot fill the log either",log_lines.size()==95 && rule_lines.size()==95 && two_lines.size()==95);
+    fresh();run(5);body={{0x40}};
+    pause(3000,false);
+    expect("neither is met: said as well",two_say("not met","not met"));
 
     fresh();photo_mark=0xffffffffu;run(5);
     photo_mark=1234;now_ms+=2500;pn_tick();
     expect("the first photo mode of a start",says("photo mode was ON"));
     photo_mark=0xffffffffu;now_ms+=2500;pn_tick();
-    expect("the start value is none",says("photo mode was not on"));
+    expect("the start value is none",says("photo mode left no mark"));
     return fails?1:(printf("%d checks\n",done),0);
 }
 """

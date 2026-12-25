@@ -33,6 +33,7 @@ bool start(Look x)
     ui.find={};
     ui.differ=0;
     ui.why.clear();
+    refused.clear();
     ui.show(Browser::Preview);
     g_npc=CcNpc{};
     g_npc.variant=true;
@@ -128,8 +129,15 @@ void nearby()
     g_near_skip=skip;
     g_near_skip_model=skipModel;
     Look x;
-    if (!found || p==real_player_ptr() || g_editor_peds.count(p) || !read(h,p,m,x)) {
-        g_cc_note="No stable, eligible adult within 4 m. No other person substituted.";
+    if (!found) {
+        g_cc_note="Move within 4 m of a person first.";
+        return;
+    }
+    refused.clear();
+    if (p==real_player_ptr() || g_editor_peds.count(p) || !read(h,p,m,x)) {
+        if (!refused.empty()) logf("nearest person: model %016llx, %.1f m away, is refused - %s",static_cast<unsigned long long>(m),distance,refused.c_str());
+        g_cc_note=refused.empty()?"No stable, eligible adult within 4 m. No other person substituted.":
+            "This person could not be checked as an adult. Nothing changed.";
         return;
     }
     // The source never becomes an edit target. Keep even if preview fails.

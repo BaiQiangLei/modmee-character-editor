@@ -44,7 +44,7 @@ bool nk_has(const uint32_t* t,size_t n,uint32_t h){return std::binary_search(t,t
 constexpr uint64_t vicki=0x63073D1EE4A0783Aull;
 struct PersonRead { Outfit items; };
 struct OlState {enum {Hold,On} st=On; uint32_t who=PERSCHAR_JASON;
-    uint64_t model=0,cloth_model=0; bool exact=false,read_only=false;Outfit items,own,own_cloth,exact_clothes;} g_ol;
+    uint64_t model=0,cloth_model=0; bool exact=false,read_only=false;Outfit items,own,own_cloth,brought,exact_clothes;} g_ol;
 PersonRead fixture;
 bool person_load(uint64_t model,PersonRead& r){assert(model==vicki);r=fixture;return true;}
 """ + stand_in("group_read_of") + part('other_look.inc','const std::vector<Item>& person_cloth(uint64_t model)\n{',

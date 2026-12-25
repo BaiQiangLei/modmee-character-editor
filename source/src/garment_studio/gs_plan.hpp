@@ -22,6 +22,10 @@ struct Plan {
     std::array<int, 8> region_rgb{-1, -1, -1, -1, -1, -1, -1, -1};  // player's colour per region, -1: as read from the file
     std::string label;          // the name shown in F5
     fs::path reference;         // an extra folder of decoded reference files (optional)
+    int over = -1;              // -1: it goes on the skin. Else it goes over other clothes (gs_over.hpp), with so many mm of room for the game's
+    std::vector<std::string> layers;  // and over these saved garments of the same body (their ids)
+    static constexpr int MOST_ROOM = 30;
+    static constexpr size_t MOST_LAYERS = 8;
 
     std::string text() const
     {
@@ -53,6 +57,11 @@ struct Plan {
         if (!credit.empty()) s += "credit " + credit + "\n";
         if (!reference.empty())
             s += "reference " + u8(reference) + "\n";
+        if (over >= 0) {
+            s += "over " + std::to_string(over) + "\n";
+            for (const auto& id : layers)
+                s += "layer " + id + "\n";
+        }
         s += "end\n";
         return s;
     }
@@ -171,6 +180,17 @@ inline Plan parse_plan(const std::string& text)
             if (rest.empty() || rest.size() > 1024)
                 bad();
             p.reference = from_u8(rest);
+        } else if (key == "over") {
+            char* e = nullptr;
+            const long v = strtol(rest.c_str(), &e, 10);
+            if (rest.empty() || !e || *e || v < 0 || v > Plan::MOST_ROOM)
+                bad();
+            p.over = int(v);
+        } else if (key == "layer") {
+            if (p.over < 0 || p.layers.size() >= Plan::MOST_LAYERS || rest.size() < 3 || rest.size() > 48 || rest[0] == '-' ||
+                rest.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos)  // (lib::valid_id)
+                bad();
+            p.layers.push_back(rest);
         } else
             fail("the plan has an unknown line: " + label_text(key, 20));
     }

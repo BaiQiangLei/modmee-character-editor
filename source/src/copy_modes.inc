@@ -69,8 +69,10 @@ std::string cpy_donor(const CcRow& r, PersonRead& donor, std::string& name)
             return "Move within 4 m of a person first.";
         donor.items = capture(person);
         std::string why;
-        if (donor.items.size() < 3 || model_child(donor.model) || !src_adult(donor.items, p, donor.model, why))
+        if (donor.items.size() < 3 || model_child(donor.model) || !src_adult(donor.items, p, donor.model, why)) {
+            logf("nearest person: model %016llx, %.1f m away, is refused - %s", static_cast<unsigned long long>(donor.model), distance, why.empty() ? "a child's model, or too few pieces to read" : why.c_str());
             return "This person could not be checked as an adult. Nothing changed.";
+        }
         if (const std::string no = group_nearest(donor.model); !no.empty())
             return no;
         if (!person_known(donor.model)) {

@@ -2309,6 +2309,18 @@ int tb_card_status(int body,int look,uint32_t key)
     if(body==3 || look==3)return 2;
     return tb_in_flight_ticket(key) ? 1 : 0;
 }
+// The Character page's cards: which picture each one shows. A click carries the key of the row it was made on (core/menu.hpp row_key).
+// Up to 0.42.6 only the rows on the screen had one: a click on Lucia, on Jason or on a saved look fitted no row the game's thread had
+// built, and was dropped without a word. place_loads: the rows have it from the moment they are built (cc_build).
+void tb_card_keys(CcView& v)
+{
+    const bool jason = g_cc_who == PERSCHAR_JASON;
+    for (CcRow& r : v.rows)
+        if (r.kind == 8 && r.act == A_WHO_CARD)
+            r.key = r.arg == 1 ? TB_PK_LUCIA : r.arg == 2 ? TB_PK_JASON : r.arg == 3 && r.on && g_pe.on ? g_pe.who : 0;
+        else if (r.kind == 8 && r.act == A_SLOT)
+            r.key = tb_slot_key(jason, r.arg);
+}
 // the view's picture fields: keys of the Character page's cards, the portraits, each card's state, the curtain
 void tb_fill(CcView& v)
 {
@@ -2318,16 +2330,11 @@ void tb_fill(CcView& v)
     v.tgen = g_tb_gen;
     v.who_key = tb_who_key();
     v.load_key = g_sul.on ? (g_sul.slot == 2 ? TB_PK_JASON : g_sul.slot == 1 ? TB_PK_LUCIA : g_pe.who) : 0;
-    const bool jason = g_cc_who == PERSCHAR_JASON;
     bool missing=false;
+    tb_card_keys(v);
     for (CcRow& r : v.rows) {
-        if (r.kind == 8) {  // the Character page
-            if (r.act == A_WHO_CARD)
-                r.key = r.arg == 1 ? TB_PK_LUCIA : r.arg == 2 ? TB_PK_JASON : r.arg == 3 && r.on && g_pe.on ? g_pe.who : 0;
-            else if (r.act == A_SLOT)
-                r.key = tb_slot_key(jason, r.arg);
+        if (r.kind == 8)  // the Character page
             continue;
-        }
         if (r.act != A_WD_PIECE || !r.key)
             continue;
         if (tb_capture_blocked()) {

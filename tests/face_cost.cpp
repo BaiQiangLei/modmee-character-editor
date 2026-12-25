@@ -156,7 +156,7 @@ constexpr uint32_t PERSCHAR_LUCIA = 0xd058819f, PERSCHAR_JASON = 0x072b3ff4;
 uint32_t g_who_played = PERSCHAR_LUCIA, g_load_over_gen = 1;
 bool g_load_now = false, switching = false, editor = false;
 struct { bool on = false, cross = false; uintptr_t ptr = 0; uint32_t who = 0, real_who = 0; double since = 0; } g_subj;
-struct { bool f5_face_hold = true, face_any_runner = false; int f5_slider_ms = 0; } g_cfg;
+struct { bool f5_face_hold = true, face_any_runner = false, face_shared = true; int f5_slider_ms = 0; } g_cfg;
 uintptr_t body = 0;
 uintptr_t player_ptr() { return g_subj.on ? g_subj.ptr : body; }
 bool bs_game_switching() { return switching; }
@@ -498,7 +498,8 @@ int main(int argc, char** argv)
         }
         printf("  four looks at the wheel: the face was handed to the renderer %ld times\n", sent - before);
         CHECK(sent == before);
-        // a look's head that a person in the world wears too is still theirs, and so is one of a body nobody knows
+        // face_shared=0: a look's head that a person in the world wears too is still theirs; one of a body nobody knows always is
+        g_cfg.face_shared = false;
         look = 0, peds[0].second = WOMAN;
         person(pieces, WOMAN), run(2);
         CHECK(words(w.head) == w.orig);
@@ -506,6 +507,52 @@ int main(int argc, char** argv)
         CHECK(words(w.head) == on);
         look = -1, peds[0].second = 0;
         run(2);
+        CHECK(words(w.head) == w.orig);
+    } else if (what == "their mission") {  // #55: Lucia in Andy's look, and Andy's own mission brings Andy, with the same head
+        auto w = world(WOMAN);
+        look = 0;
+        start(w);
+        const auto on = words(w.head);
+        const long before = sent;
+        auto pieces = clothes();
+        pieces.push_back(w.head_model);
+        const auto comes = [&] { return person(pieces, WOMAN).ped; };
+        const auto goes = [&] { peds.pop_back(); };
+        for (int i = 0; i < 3; ++i) {
+            comes(), run(20);
+            CHECK(words(w.head) == on && shown == on);
+            goes(), run(5);
+            CHECK(words(w.head) == on && shown == on);
+        }
+        printf("  three visits of the person whose look is worn: the face was handed to the renderer %ld times\n", sent - before);
+        CHECK(sent == before);
+        comes(), run(2);
+        for (int c = 0; c < FS_N; ++c)  // a slider moved while that person is there
+            if (FS_CTLS[c].mesh >= 0) { g_fs_v[c] *= -.5f; break; }
+        run(2);
+        const auto moved = words(w.head);
+        CHECK(moved != on && moved != w.orig && shown == moved);
+        ++g_load_over_gen, g_load_now = true, run(1), g_load_now = false, run(15);  // a load with that person already there
+        CHECK(words(w.head) == moved && shown == moved);
+        auto own = clothes();
+        const auto lucias = blob_head();
+        const auto lucias_orig = words(lucias);
+        own.push_back(model(lucias));
+        look = -1, body = person(own, LUCIA).ped;  // the look is taken off: that person has their own face again at once
+        run(3);
+        CHECK(words(w.head) == w.orig && words(lucias) != lucias_orig);
+        body = w.me.ped, look = 0, run(3);
+        CHECK(words(w.head) == moved);
+        g_cfg.face_shared = false;  // as 0.42.6: the sliders rest until that person is gone
+        run(2);
+        CHECK(words(w.head) == w.orig);
+        g_cfg.face_shared = true, run(2);
+        CHECK(words(w.head) == moved);
+        g_pe.on = true, run(2);  // a person of the world is edited in F5: their head is never reshaped by these sliders
+        CHECK(words(w.head) == w.orig);
+        g_pe.on = false, look = -1, g_wear.face.model = WOMAN, peds[0].second = LUCIA, run(2);  // a copied face, the same
+        CHECK(words(w.head) == moved);
+        g_cfg.face_shared = false, run(2);
         CHECK(words(w.head) == w.orig);
     } else if (what == "many heads") {  // the search stops at 64 heads, but the memory they lie in is known whole
         auto w = world();

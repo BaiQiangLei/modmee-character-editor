@@ -470,6 +470,7 @@ void story_repair_tick()
         f.follow_up=0; // this repair has its own verification and retry policy
         auto want = story_restore(who, cur, app);
         if (g_bp_own_back) g_bp_own_back(who, want, "the body repair");  // bodyback: never a person's body in "own body"
+        if (g_repair_keeps) g_repair_keeps(who, cur, want);  // the beard and the tattoos stay
         std::string why;
         logf("body repair: %s %s, head=%08x upper=%08x lower=%08x face=%08x. Restoring own body (%zu -> %zu pieces)",
              manual ? "manual" : "automatic", orig_name(who), body.h.h, body.u.h, body.l.h, body.f.h, cur.size(), want.size());

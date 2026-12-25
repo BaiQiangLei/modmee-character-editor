@@ -674,6 +674,8 @@ public:
         const std::string conv = ref::ini_value(ini, "import_conv");
         return conv.empty() ? std::vector<fs::path>{} : ref::converter_hints(from_u8(conv), plugins_);
     }
+    bool over = true;  // modmee.ini garment_over
+    bool over_clothes() override { return over; }
     int mode = 1;  // Clothing fit: 1 Layered, 0 Classic, 2 Solo
     int layered_asks = 0;
     int clothing_mode() override { return mode; }
@@ -973,6 +975,97 @@ static int replay(const char* helper, const char* plugins, const char* fixtures,
         s.expanded = -1;
     }
     puts("PASS Save after Edit the fit with only a colour changed, the original file there or moved");
+    // 0.42.7: a garment that goes over other clothes. The shirt is worn; a vest is made from the same file
+    {
+        const std::string shirt = s.saved[0].id;
+        CHECK(h.equips.size() == 1 && h.equips[0] == shirt);
+        s.page = ui::Page::Home;
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::Browse));
+        s.press(ui::Place, 0);
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::Item, "shirt-rigged.glb"));
+        settle(s, h);
+        CHECK(s.page == ui::Page::Meshes);
+        s.press(ui::KindChip, 1, 3);
+        CHECK(s.plan.kind == Kind::Vest);
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::Fit));
+        settle(s, h);
+        CHECK(s.page == ui::Page::Adjust && s.exact && s.plan.over < 0 && s.plan.layers.empty());
+        const auto alone = s.fit.pos;
+        const auto exact_again = [&] {
+            CHECK(!s.exact);
+            h.t += 2;
+            s.tick();
+            CHECK(s.run == ui::Run::Fit);
+            settle(s, h);
+            CHECK(s.exact);
+            r = rows_of(s);
+        };
+        // modmee.ini garment_over=0: the page does not ask
+        h.over = false;
+        r = rows_of(s);
+        CHECK(find_row(r, ui::OverChip) < 0);
+        h.over = true;
+        r = rows_of(s);
+        const int goes = find_row(r, ui::OverChip);
+        CHECK(goes >= 0 && r[size_t(goes)].value == "10" && find_row(r, ui::OverLayer) < 0);
+        // Other clothes: over the shirt that is worn, without more room
+        press(s, r, goes, 1);
+        CHECK(s.plan.over == 0 && s.plan.layers == std::vector<std::string>{shirt});
+        r = rows_of(s);
+        CHECK(r[size_t(find_row(r, ui::OverChip))].value == "01" && find_row(r, ui::OverLayer, "[x] ") >= 0);
+        exact_again();
+        CHECK(s.fit.pos != alone && s.fit_notes.find("fitted over ") != std::string::npos);
+        // its tick off: on the skin again, with so much room as the slider says; the tick on again
+        press(s, r, find_row(r, ui::OverLayer, "[x] "));
+        CHECK(s.plan.over == 0 && s.plan.layers.empty());
+        s.slide(12, true, 12.f / float(Plan::MOST_ROOM), 0, false);
+        CHECK(s.plan.over == 12);
+        exact_again();
+        CHECK(s.fit_notes.find("fitted over ") == std::string::npos && s.fit_notes.find("12 mm") != std::string::npos);
+        press(s, r, find_row(r, ui::OverLayer, "[ ] "));
+        CHECK(s.plan.over == 12 && s.plan.layers == std::vector<std::string>{shirt});
+        exact_again();
+        // it is saved with the garment
+        press(s, r, find_row(r, ui::Save));
+        settle(s, h);
+        r = rows_of(s);
+        CHECK(s.page == ui::Page::Home && s.saved.size() == 2 && s.saved[0].ok && s.saved[1].ok);
+        const size_t vest = s.saved[0].id == shirt ? 1 : 0;
+        const Plan kept = parse_plan(read_text(s.saved[vest].dir / "plan.txt", 1 << 16));
+        CHECK(kept.kind == Kind::Vest && kept.over == 12 && kept.layers == std::vector<std::string>{shirt});
+        // the other way round: the vest is worn and offered to the shirt, but a shirt does not go over it by itself
+        h.equips.push_back(s.saved[vest].id);
+        s.expanded = int(1 - vest);
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::Edit));
+        r = rows_of(s);
+        CHECK(s.page == ui::Page::Adjust && s.plan.over < 0);
+        press(s, r, find_row(r, ui::OverChip), 1);
+        CHECK(s.plan.over == worn_over::ROOM && s.plan.layers.empty());
+        r = rows_of(s);
+        CHECK(find_row(r, ui::OverLayer, "[ ] ") >= 0 && find_row(r, ui::OverLayer, "[x] ") < 0);
+        press(s, r, find_row(r, ui::OverChip), 0);
+        CHECK(s.plan.over < 0 && s.plan.layers.empty());
+        // a garment of the plan that is not saved any more: said, and its tick can be taken off
+        s.plan.over = 0, s.plan.layers = {"gone-12345678"};
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::OverLayer, "not saved any more"));
+        CHECK(s.plan.over == 0 && s.plan.layers.empty());
+        // the vest goes again: the steps below know one garment, the shirt, and it is worn
+        h.equips = {shirt};
+        s.page = ui::Page::Home;
+        s.expanded = int(vest);
+        r = rows_of(s);
+        press(s, r, find_row(r, ui::Delete));
+        settle(s, h);
+        r = rows_of(s);
+        CHECK(s.saved.size() == 1 && s.saved[0].id == shirt && h.offs.empty());
+        s.expanded = -1;
+    }
+    puts("PASS Goes over: the imports worn under it, room for the game's clothes, saved with the garment, none with garment_over=0");
     // Jason in the editor: Lucia's garment is not offered to him, a running job of Lucia's is dropped
     h.lead_ = 1;
     s.tick();

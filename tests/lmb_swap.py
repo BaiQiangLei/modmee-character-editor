@@ -256,6 +256,10 @@ int gt_out_of_look(const uint8_t*) { return 1; }
 redress::Echo g_gt_echo;  // the game's second call for what was just put on (0.42.0; tests/dress_echo.py)
 std::atomic<uint32_t> g_gt_echoes{0};
 std::atomic<uint32_t> g_gt_tops{0}, g_gt_other_tops{0};  // single pieces on top, counted for the log
+std::atomic<uint32_t> g_gt_copy_tops{0};
+void gt_top_note(uintptr_t,const uint8_t*,bool){}  // piece_on_top.inc has a test of its own (piece_on_top.py)
+void gt_top_whole(uintptr_t,const uint8_t*,bool){}
+std::atomic<uint64_t> g_gt_top_last{0};
 bool gt_lock_wait() { return false; }
 int answered = 0, missed = 0, bodies = 0;
 void gt_miss_note(uintptr_t, const uint8_t*, uint32_t) { ++missed; }

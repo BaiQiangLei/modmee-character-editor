@@ -129,6 +129,7 @@ const char* const WD_ONE[] = {"top", "shirt", "sweatshirt", "hoodie", "jacket", 
                               "grills", "chest hair", "piece"};
 static_assert(std::size(WD_ONE) == std::size(wd::CATS), "a name for one of every kind");
 #include "wardrobe_more.inc"
+#include "may_not_show.inc"
 #include "stock_rows.inc"
 // The wardrobe is read by the editor and story logic between ticks. Keep
 // new rows and every index into those rows private until all of them agree.
@@ -623,10 +624,19 @@ std::vector<Item> wd_head_guard(const std::vector<Item>& cur)
     // test25 live: the F5 copy kept Ali's head after "Lucia's own head" (the set compares kinds only, so it looked
     // satisfied). A head that is not the story head, with no face copied now (wd_merge calls this only then), no whole look
     // and no "head from" person, is what a copied face left: it gives way to the story head (and its face part).
+    uint32_t h = s.h.h;
+    // GUESS (0.42.7): not everybody's head is on the list of heads (Alicia's, Debora's), and the game's own places may not be read
+    // for it. A look like that, with skin or teeth of the lead's in it, read as "no head": the lead's own head and eyes went in
+    // behind the look's, and the game shows the later one. So the first piece picked in F5 over such a look took its head away, and
+    // the repair of a mixed body then the rest of it. With a look on, the places the mod brings count too.
+    if (!h && g_cfg.look_head_kept)
+        for (const auto& i : cur)
+            if (i.h != own_head && story_body::model_slot(i.h) == story_body::head)
+                h = i.h;
     const bool look_head = cc_look_now() != -1 || cc_head_now() >= 0 ||
-                           (lucia ? g_cfg.enabled && contains(g_src_items, s.h.h) : g_ol.st != OlState::Off && contains(g_ol.items, s.h.h));
+                           (lucia ? g_cfg.enabled && contains(g_src_items, h) : g_ol.st != OlState::Off && contains(g_ol.items, h));
     const bool leftover = s.h.h && s.h.h != own_head && !look_head;
-    if (s.h.h && !leftover)
+    if (s.h.h ? !leftover : h && look_head)
         return cur;
     std::vector<Item> out;
     for (const auto& i : cur) {
@@ -751,6 +761,7 @@ bool wd_main_set_piece(uint32_t h, uint32_t who)
             return true;
     return false;
 }
+#include "kit_parts.inc"
 
 // Any colour (haircol.inc): on the hair colour kind for the hair, on the beard colour and the eyebrow kind for beard,
 // eyebrows and chest hair. Lucia and Jason only (a person of the world keeps the game's colours).
@@ -967,6 +978,7 @@ void wd_clothes_filter_press(int chip)
     g_cc_note = any ? "All clothes. Other cuts may clip." : "Showing clothes for this body.";
 }
 bool wd_hidden_fit(uint32_t key);
+int wd_last_answer(uint32_t key);
 #ifdef MODMEE_LOCAL_GARMENTS
 constexpr int A_AI_MINE=930;
 void ai_rows(CcView&,int,const std::vector<int>&);
@@ -1174,6 +1186,7 @@ void wd_build(CcView& v, int page)
     }
     const int cut_body = wd_clothing_body();
     wd_own_first(rows, k, cut_body, decided ? w.kinds.at(k) : g_wd_seen);
+    wd_wrist_first(rows, k, cut_body);
     n = rows.size();
     if (static_cast<size_t>(k) < g_wd_extra_kind.size())
         for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)]) {
@@ -1255,6 +1268,14 @@ void wd_build(CcView& v, int page)
                     row.sub = "Matching fit";
                 }
                 row.garment_pick = fit >= 0 && row.key != 0;
+            }
+        }
+        if (g_cfg.may_not_show && !g_pe.on && wd_garment(k)) {  // (0.42.7) said before the click; nothing is hidden for it
+            const int body = wd_clothing_body();
+            for (size_t i = first; i < v.rows.size(); ++i) {
+                auto& row = v.rows[i];
+                if (row.act == A_WD_PIECE && !row.on && may_not_show::says(row.key, body, wd_last_answer(row.key)))
+                    row.sub = "May not show";
             }
         }
         if (g_wd_own_cut && wd_fitted(k))  // no cut of its own for this body: said before it hangs in the wrong place
@@ -1596,7 +1617,7 @@ void wd_press(int act, int arg, int chip)
             }
             v.assign(1, p);
         }
-        wd_kind_changed(k, plabel + ": on " + who);
+        wd_kind_changed(k, plabel + ": on " + who + wd_wrist_note(arg, wd_clothing_body()));
         return;
     }
     case A_WD_NONE:
@@ -2410,9 +2431,13 @@ struct WdFailedFits {
     uintptr_t actor=0;
     uint32_t who=0,load=0;
     std::vector<uint32_t> keys;
+    struct Answer { uint32_t who,id; bool left; };
+    std::vector<Answer> answers;  // (0.42.7, may_not_show) the last answer for a person and a piece: it outlives a load
     void observe(uint32_t id,bool rejected) {
+        std::erase_if(answers,[&](const Answer& a){return a.who==g_cc_who && a.id==id;});
+        answers.push_back({g_cc_who,id,rejected});
         if(actor!=g_subj.ptr || who!=g_cc_who || load!=g_load_over_gen)
-            *this={g_subj.ptr,g_cc_who,g_load_over_gen,{}};
+            *this={g_subj.ptr,g_cc_who,g_load_over_gen,{},std::move(answers)};
         std::erase(keys,id);
         if(rejected)keys.push_back(id);
     }
@@ -2421,6 +2446,10 @@ bool wd_hidden_fit(uint32_t key) {
     const auto& s=g_failed_fits;
     return s.actor && s.actor==g_subj.ptr && s.who==g_cc_who && s.load==g_load_over_gen &&
            std::find(s.keys.begin(),s.keys.end(),key)!=s.keys.end();
+}
+int wd_last_answer(uint32_t key) {  // of the last click on it: 1 it stayed on, -1 the game left it off, 0 there was none
+    for(const auto& a:g_failed_fits.answers) if(a.who==g_cc_who && a.id==key) return a.left ? -1 : 1;
+    return 0;
 }
 struct WdFitting {
     uintptr_t actor = 0;
@@ -2535,6 +2564,32 @@ const WearSet* wd_confirmed_for_save(const WearSet* preview)
         return &f.before.set;
     return preview;
 }
+// (0.42.7) For the log: a piece that is not on, and what the body wears where it belongs. Numbers and kinds only: a name can be
+// one the player gave.
+std::string wd_gone_words(uint32_t gone, const std::vector<Item>& live)
+{
+    const int kind = wd_kind_of(gone);
+    const auto at = wd_places(gone);
+    char b[96];
+    snprintf(b, sizeof b, "%08x (%s)", gone, kind >= 0 && kind < WD_N ? wd::CATS[kind].name : "no known kind");
+    std::string out = b, on;
+    int n = 0;
+    for (const auto& i : live)
+        if ((wd_share_place(at, wd_places(i.h)) || (kind >= 0 && !wd_stack(kind) && wd_kind_of(i.h) == kind)) && n++ < 3) {
+            snprintf(b, sizeof b, " %08x", i.h);
+            on += b;
+        }
+    return out + (on.empty() ? ", nothing worn in its place" : ", worn in its place:" + on);
+}
+std::string wd_lacks(const std::vector<Item>& want, const std::vector<Item>& live)  // "" = every piece is on
+{
+    std::string out;
+    size_t n = 0;
+    for (const auto& i : want)
+        if (!contains(live, i.h) && n++ < 6)
+            out += (out.empty() ? "" : "; ") + wd_gone_words(i.h, live);
+    return n > 6 ? out + "; and " + std::to_string(n - 6) + " more" : out;
+}
 // Share the existing cancel/restore path with try-ons. Never send a second
 // wardrobe request directly from an input handler or a save callback.
 bool wd_check_fitting(const std::vector<Item>& live, bool final)
@@ -2584,8 +2639,8 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
         g_cc_note = wd_kind_of(absent)==38 ?
             "The game dropped a tattoo. Previous selection restored. Try another placement." :
             "The game left a layer off. Previous outfit restored.";
-        logf("wardrobe: missing layer %08x on %08x, returning to the previous outfit (planned=%d expected=%zu live=%zu)",
-             absent,f.who,contains(g_wd_copy_last,absent),g_wd_copy_last.size(),live.size());
+        logf("wardrobe: missing layer %08x on %08x, returning to the previous outfit (planned=%d expected=%zu live=%zu); not on: %s",
+             absent,f.who,contains(g_wd_copy_last,absent),g_wd_copy_last.size(),live.size(),wd_gone_words(absent,live).c_str());
     }
     f = {};
     cc_touch();
@@ -2593,8 +2648,11 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
 }
 void wd_finish_fitting()
 {
-    if (g_wd_fitting.current())
-        wd_check_fitting(exists(g_subj.h) ? capture(g_subj.h) : std::vector<Item>{},true);
+    // (0.42.7, f5_close_kept) F5 closes and the piece picked last was not on yet: its place in F5's line is gone in a moment, so
+    // the next opening says it.
+    if (g_wd_fitting.current() &&
+        wd_check_fitting(exists(g_subj.h) ? capture(g_subj.h) : std::vector<Item>{},true) && g_cfg.f5_close_kept)
+        g_cc_later_note = "The piece you picked last was not on yet, so the outfit before it is back. Pick it again.";
     g_wd_fitting = {};
 }
 // A close gesture while a confirmed card is streaming must not silently
@@ -2614,9 +2672,21 @@ struct WdCloseWhenFitted {
             g_cc_later_note=g_cc_note;
             return true;
         }
+        double limit=0;
         if(actor && (!g_cc.open || !g_subj.on || g_subj.ptr!=actor || g_cc_who!=who ||
-                     g_load_over_gen!=load || g_wd_gen!=gen || g_pe.on || g_cc.cmp || su_tryon_on()))
+                     g_load_over_gen!=load || g_wd_gen!=gen || g_pe.on || g_cc.cmp || su_tryon_on())) {
+            // (0.42.7, f5_close_kept) The clothes it waited for are no longer the ones that go on: another piece was picked, the
+            // copy was made again, the other character came. The close was forgotten with that and F5 stayed open without a
+            // word. It stays asked: for the piece that goes on now F5 waits as long as the first press still allows, for
+            // anything else not at all. A second press skips this wait too.
+            const bool kept=g_cfg.f5_close_kept && g_cc.open, again=close;
+            if(kept) limit=until, close=true;
             *this={};
+            if(kept) {
+                logf("creator: the close asked before goes on - what it waited for has changed meanwhile (%.1f s left)",std::max(0.,limit-g_now));
+                if(again || g_now>=limit) return true;
+            }
+        }
         if(actor) {
             if(!close && f.current() && g_now<until) return false;
             *this={};
@@ -2627,8 +2697,13 @@ struct WdCloseWhenFitted {
             if(row.empty() || (kind!=38 && !wd_additive(kind)) ||
                (f.before.set.has(kind) && f.before.set.kinds.at(kind)==row))continue;
             if(!exists(g_subj.h) || !f.missing(capture(g_subj.h)))break;
-            *this={f.actor,f.who,f.gen,f.load,std::max(g_now+3.0,g_wd_outer.until)};
-            logf("creator: close asked - waits at most %.1f s for the clothes just picked (close again to skip the wait)",until-g_now);
+            const bool first=!limit;
+            if(first) {
+                limit=std::max(g_now+3.0,g_wd_outer.until);
+                if(g_cfg.f5_close_kept) limit=std::min(limit,g_now+5.0);  // (many extra layers: up to 15 s, too long for a window)
+            }
+            *this={f.actor,f.who,f.gen,f.load,limit};
+            if(first) logf("creator: close asked - waits at most %.1f s for the clothes just picked (close again to skip the wait)",until-g_now);
             g_cc_note="Checking layers before applying. Close again to skip the wait.";
             return false;
         }
@@ -3825,8 +3900,11 @@ void wd_copy_tick(CcDoll& d)
     }
     if (++g_wd_copy_tries > 3 && !(retry_wrist && wd_exact_same(want, g_wd_copy_last))) {
         if (wd_played_copy(d) && wd_check_fitting(cur,true)) return;
-        if (g_wd_copy_tries == 4)
-            logf("wardrobe: the copy of %s does not take all of the set after three tries - left as it is until the next change", wd_who().c_str());
+        if (g_wd_copy_tries == 4) {
+            const std::string gone = wd_lacks(want, cur);
+            logf("wardrobe: the copy of %s does not take all of the set after three tries - left as it is until the next change; not on: %s", wd_who().c_str(),
+                 gone.empty() ? "none, it wears something more than asked for" : gone.c_str());
+        }
         return;
     }
     // Snapshot before ask: a refusal leaves the previous request in place.
@@ -4196,6 +4274,7 @@ bool wd_exact_again(uint32_t who)
 WdPut g_wd_keep;
 bool bs_body_ours_now();  // bodyswap.inc: the played one is on the other body, and this tick runs in the script that made it
 void owed_pick_done(uint32_t who);  // dressgate.inc
+void outfit_checked(uint32_t who, size_t missing);  // dressgate.inc: the body was read after F5's clothes went on
 // The wardrobe is at work on the body his look machine looks at (the editor's copy, or the played one): a put-on is
 // asked for, or the set changed a moment ago and the put-on for it comes next. Until that is through, a piece of
 // clothing his look does not have is the wardrobe's to take off (wd_cross_left) - no reason to put the whole look on
@@ -4515,6 +4594,7 @@ void wd_keep_tick()
             logf("layers: player confirmed=%d individual=%zu expected=%zu actual=%zu",
                  wd_exact_same(cur,e.items),e.repair.sent.size(),e.items.size(),cur.size());
             e.verify_at=0;
+            outfit_checked(g_who_played,std::count_if(e.items.begin(),e.items.end(),[&](const Item& i){return !contains(cur,i.h);}));
         }
         const bool due = e.puts == 0 || (e.again && e.puts == 1);
         if (!due) {
@@ -4708,8 +4788,11 @@ void wd_keep_tick()
     if (fails >= 3) {  // the game keeps answering with something new: left until it dresses the body anew, or the set, the look, the character or a load changes
         g_wd_keep_done_at = g_now;
         held("three tries did not show it in full: put on again at the game's next re-dress or a change of the set, the look or the character");
-        if (fails == 3)
-            ++fails, logf("wardrobe: %s's set does not show in full after three tries - left until the game dresses the body anew or the set, the look or the character changes", wd_who().c_str());
+        if (fails == 3) {
+            const std::string gone = wd_lacks(want, cur);
+            ++fails, logf("wardrobe: %s's set does not show in full after three tries - left until the game dresses the body anew or the set, the look or the character changes; not on: %s",
+                          wd_who().c_str(), gone.empty() ? "none, the body wears something more than asked for" : gone.c_str());
+        }
         return;
     }
     std::string why;

@@ -162,6 +162,13 @@ def aliases_for(names,raw):
     return aliases,long_spine
 
 
+def no_joint(name,raw):
+    """Why --joint cannot take this name, and the names it can take."""
+    if raw.count(name)>1:return f'This model has {raw.count(name)} joints named {name}, so --joint cannot tell them apart'
+    known=[s for s in raw if s]
+    return f'This model has no joint named {name}. Its joints: '+', '.join(known[:60])+(f' and {len(known)-60} more' if len(known)>60 else '')
+
+
 def declared(j,nodes,raw,names,manual,aliases):
     """What the file itself says about its joints: the humanoid table of a VRM, and the player's own choice."""
     # VRM 0.x stores a list. VRM 1.0 stores a dictionary. A source joint name
@@ -182,7 +189,7 @@ def declared(j,nodes,raw,names,manual,aliases):
         require(nodes.index(node) not in specified,'multiple humanoid joints on one node')
         specified[nodes.index(node)]=aliases[k]
     for k,v in manual.items():
-        require(raw.count(k)==1 and k and v in names,'invalid or ambiguous joint override')
+        require(raw.count(k)==1 and k and v in names,no_joint(k,raw))
         specified[raw.index(k)]=names.index(v)
     return specified
 

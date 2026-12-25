@@ -562,6 +562,18 @@ int main(int argc, char** argv)
         WANT(figure::mage::pool::mount() == !with && figure::mage::pool::ready() == !with && loads == (with ? 1 : 2) && !holds);
         WANT(said("POOL: refused - other code in the game's search for models at +257fe90 (e9 ") == with && said(ASI) == with);
         WANT(said("Imported characters are off: shops.asi has changed this part of the game") == with && said(TELL) == with);
+        // ... and F5's own line for it, whether the first hook is there or not; the place of an earlier refusal stays noted
+        const uintptr_t noted = iris_live::pool::probe_site;
+        const std::string f5 = iris_live::import_advice();
+        WANT(f5 == "shops.asi blocks imported characters. Start the game without it to play one.", "%s", f5.c_str());
+        WANT(iris_live::pool::probe_site == noted);
+    }
+    // nobody there, the runner there, code of no file there: no mod the player could leave out, so F5 keeps its general words
+    for (const int who : {0, 1, 2}) {
+        fresh(who == 0 ? "nobody at the search for models" : who == 1 ? "the runner at the search for models" : "code of no file at the search for models");
+        if (who == 1) put(block() + 0x80, far_to(kExe + 0x1234)), jump(image + 0x257fe90, uintptr_t(block()) + 0x80);
+        if (who == 2) jump(image + 0x257fe90, uintptr_t(runner) + 0x80);
+        WANT(iris_live::import_advice().empty(), "%s", iris_live::import_advice().c_str());
     }
     // ---- the switch
     fresh("lookup_front=0");

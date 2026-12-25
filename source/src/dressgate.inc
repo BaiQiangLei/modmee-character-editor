@@ -428,7 +428,8 @@ std::atomic<uint32_t> g_gt_busy{0};    // the game dressed the player while the 
 bool g_gt_on = false;                  // the hook is in and the callback attached
 bool g_gt_test = false;                // test only: the put-on now under way counts as the game's own
 std::atomic<uint32_t> g_gt_own_seen{0}, g_gt_faults{0}, g_gt_calls{0};
-uint32_t g_gt_done = 0, g_gt_left = 0, g_gt_failed = 0, g_gt_said = 0;
+uint32_t g_gt_done = 0, g_gt_left = 0, g_gt_failed = 0;
+modmee::SayBudget g_gt_lines;           // how many lines of its own the gate may write (core/say_budget.hpp)
 // The game's last outfit for a character (its own idea of what they wear): from the dress routine, or read off the
 // body when nothing of the game's was seen (a start, a load the gate did not see)
 #include "story_style.inc"
@@ -520,6 +521,8 @@ uint32_t g_gt_miss_old = 0;                 // ... whose note of the game's outf
 redress::Echo g_gt_echo;                   // what was handed over or put on in the last moments, per person (0.42.0)
 std::atomic<uint32_t> g_gt_echoes{0};      // the game's second calls for those, left alone
 std::atomic<uint32_t> g_gt_tops{0}, g_gt_other_tops{0};  // single pieces the game added on top: played one, other lead
+std::atomic<uint32_t> g_gt_copy_tops{0};                 // ... and copies of the played one (a shop's stand-in)
+std::atomic<uint64_t> g_gt_top_last{0};    // the last of them on the played one (outfit_watch.inc)
 redress::Steps g_gt_steps;                 // the first step of a dress the game does in two (GUESS, 0.42.1, start_dress)
 uint32_t g_gt_steps_left = 0;              // second steps during a load that kept the game's outfit
 alignas(16) uint8_t g_gt_slots[8][16];
@@ -893,6 +896,18 @@ void finish_outfit(uint32_t who)
     if (wd_main_sex(who) == (who == PERSCHAR_JASON ? 2 : 1))
         g_game_layers.accepted(who,real_player_ptr(),g_load_over_gen);
 }
+// F5's clothes went on, the body was read and every missing piece asked for once more. What is still not on it now is a
+// piece the game leaves off, and waiting for it has no end: until F5 was opened again no other outfit counted (#99's log,
+// 0.41.0: 37 of 38 pieces, nine minutes). The change is done, and the next outfit is the game's again.
+void outfit_checked(uint32_t who, size_t missing)
+{
+    if (!g_cfg.game_outfit_wins || !g_game_layers.edited || !g_game_layers.same(who,real_player_ptr(),g_load_over_gen))
+        return;
+    finish_outfit(who);
+    if (!g_game_layers.edited)
+        logf("layers: the clothes chosen in F5 count as worn now%s - the next outfit is the game's again (#103)",
+             missing ? ", the game leaves a piece of them off" : "");
+}
 // Removing a look is not a new clothing selection. Start a new editor
 // baseline so explicitly picking clothes after the reset still works.
 void reset_layers(uint32_t who)
@@ -995,12 +1010,15 @@ bool wheel_current(uint32_t who)
 // A wheel pick belongs to this body only. Never write it to a character file.
 bool g_wheel_picked=false;
 std::vector<Item> g_wheel_picks;
+// Who got them, when, and under which head: for wheel_gear.inc.
+struct WheelPut { uint32_t who=0, load=0, head=0; double at=0; } g_wheel_put;
 // Keep the last applied accessories while a replacement streams. A refused
 // or superseded request must never become the next outfit's selection.
 void wheel_applied(const std::vector<Item>& worn)
 {
     g_wheel_picks=wheel::select(worn,true);
     g_wheel_picked=true;
+    g_wheel_put={g_who_played,g_load_over_gen,story_body::inspect(worn).h.h,g_now};
 }
 // The played one's set as it goes on now: without the kinds that give way to the game's own choices.
 WearSet g_gt_eff;
@@ -1115,6 +1133,24 @@ void gt_base_fill(uint32_t who, const std::vector<Item>& game)
 }
 bool shower_active(uint32_t who);
 std::vector<Item> orig_game_baseline(uint32_t who);
+bool gt_brings_clothes(const std::vector<Item>& now, const std::vector<Item>& before);
+void gt_say(const char* fmt, ...);
+// The clothes chosen in F5 still wait to be seen on the body (GameLayers::edited), and the game asks for an outfit that is
+// not whole or carries the head of an earlier look, as one saved in its wardrobe with a look on does (#103, #99;
+// game_outfit_wins). Such a list alone says nothing about clothes: the game's record of the character is like that when it
+// is damaged, and it is sent with the old ones then. With a garment that the game's last outfit did not have it is a new one.
+bool gt_newer_clothes(uint32_t who, const std::vector<Item>& pieces)
+{
+    if (!g_cfg.game_outfit_wins || !g_game_layers.edited || !g_game_layers.same(who,real_player_ptr(),g_load_over_gen))
+        return false;
+    const auto it = g_gt_game.find(who);
+    if (it == g_gt_game.end() || it->second.pieces.empty() || it->second.actor != real_player_ptr() ||
+        it->second.load != g_load_over_gen || !gt_brings_clothes(pieces, it->second.pieces))
+        return false;
+    gt_say("the game asks for other clothes for %s while those chosen in F5 still waited to be seen on the body - the game's go on (#103)",
+           who == PERSCHAR_JASON ? "Jason" : "Lucia");
+    return true;
+}
 void gt_note_game(uint32_t who, std::vector<Item> pieces, bool from_game)
 {
     // A missed callback or a load can sample the activity too. Keep the prior street outfit.
@@ -1122,7 +1158,8 @@ void gt_note_game(uint32_t who, std::vector<Item> pieces, bool from_game)
     if (story_body::inspect(pieces).mixed(who)) return;
     if (from_game && !g_gt_test && !g_cc.open && !g_subj.on && !g_bs_on && !g_pe.on &&
         who==g_who_played && gt_who_of(real_player_ptr())==who && !un_manual_on() &&
-        !story_body::bodyless(who,pieces,story_look(who)) && (story_body::own(who,story_body::inspect(pieces)) || story_ok(who,pieces))) {
+        ((!story_body::bodyless(who,pieces,story_look(who)) && (story_body::own(who,story_body::inspect(pieces)) || story_ok(who,pieces))) ||
+         gt_newer_clothes(who,pieces))) {
         g_game_layers.observe(who,real_player_ptr(),g_load_over_gen,true);
         g_cancel_old_layers=true;
     }
@@ -1212,6 +1249,8 @@ struct ShowerOutfit {
         }
     }
 };
+// Set by wheel_gear.inc when the core loads: the look's list with what the item wheel put on him beside it.
+std::vector<Item> (*g_wheel_gear)(uint32_t who, std::vector<Item> look, const std::vector<Item>& worn) = nullptr;
 ShowerOutfit g_shower;
 unsigned activity_layers(const std::vector<Item>& items)
 {
@@ -1352,15 +1391,17 @@ std::string gt_diff(const std::vector<Item>& from, const std::vector<Item>& to)
         }
     return s;
 }
-void gt_say(const char* fmt, ...)  // the gate's own lines: at most 400 a run, then one in 50
+void gt_say(const char* fmt, ...)  // the gate's own lines: not too many at once, and copies never at the played one's cost
 {
-    if (++g_gt_said > 400 && g_gt_said % 50 != 0)
-        return;
     char buf[1024];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
+    if (!g_gt_lines.take(g_now, strstr(buf, "a copy of") || !strncmp(buf, "preview ", 8)))
+        return;
+    if (const uint32_t n = g_gt_lines.left_out())
+        logf("dress gate: %u lines left out before this one", n);
     logf("dress gate: %s", buf);
 }
 int gt_out_find(const std::vector<Item>& want)
@@ -1693,6 +1734,8 @@ struct ActivityPlan {
     double put_at = -1e9, hand_at = -1e9;
     int turns = 0, handed = 0;  // ours taken off again at once, times in a row; ours given in the game's own call
     bool leave = false;
+    bed_look::Have have;  // bed_look.inc: what the outfit was put together with
+    bool again = false;
 };
 ActivityPlan g_activity;
 // The native wardrobe sends a complete outfit. It can omit a layer, reuse
@@ -1716,19 +1759,28 @@ bool gt_copy_activity(uint32_t who)
         ShowerOutfit::same_request(who,real_player_ptr(),g_load_over_gen,g_wd_gen,
                                     a.who,a.actor,a.load,a.set) && story_ok(who,a.outfit);
 }
-std::vector<Item> gt_copy_want(uint32_t who, const std::vector<Item>& game)
+// why (0.42.7, for the log alone): which of the questions below left nothing of ours for the copy.
+std::vector<Item> gt_copy_want(uint32_t who, const std::vector<Item>& game, const char** why = nullptr)
 {
-    if (game.empty() || game.size() > GT_MAX) return {};
+    const auto none = [&](const char* reason) {
+        if (why) *why = reason;
+        return std::vector<Item>{};
+    };
+    if (game.empty() || game.size() > GT_MAX) return none("the game's own list is empty or too long");
     // Some NPCs share a story accessory. Keep the exact-source check in
     // story_ok, rejecting foreign anatomy even under a later valid body.
     for (const auto& i : game)
         if (story_body::essential(story_body::place(i.h)) &&
             (who == PERSCHAR_JASON ? story_body::identity_piece(story_body::lucia,i.h)
-                                  : story_body::identity_piece(story_body::jason,i.h))) return {};
+                                  : story_body::identity_piece(story_body::jason,i.h)))
+            return none("a body part of the other lead is in the game's own list");
     const bool held = shower_active(who);
-    if (held ? !gt_copy_activity(who) : !gt_active(who)) return {};
+    if (held ? !gt_copy_activity(who) : !gt_active(who))
+        return none(held ? "a bed or shower scene is on, and no outfit of ours is ready for it" :
+                    "the game has not dressed this character itself since the last load");
     auto selected = held ? g_activity.outfit : gt_want(who,game);
-    if (selected.empty() || !story_ok(who,selected)) return {};
+    if (selected.empty()) return none("our outfit cannot be put together over the game's own list");
+    if (!story_ok(who,selected)) return none("our outfit lacks a head and body that belong together");
     // An opposite-body look still needs its compatible set.
     if (wd_main_sex(who) != (who == PERSCHAR_JASON ? 2 : 1)) return selected;
     // A partial body repair without any clothes is not a preview.
@@ -1736,8 +1788,9 @@ std::vector<Item> gt_copy_want(uint32_t who, const std::vector<Item>& game)
         return selected;
     auto result = !held && gt_keep_native_jason(who, game, selected)
         ? std::move(selected) : ShowerOutfit::combine(selected,game,gt_preview_piece);
-    if (result.empty() || result.size() > GT_MAX || !story_ok(who,result)) return {};
-    for (const auto& i : result) if (!i.h || in(zt::CHILD_ITEMS,i.h)) return {};
+    if (result.empty() || result.size() > GT_MAX) return none("our outfit with the game's clothes in it is empty or too long");
+    if (!story_ok(who,result)) return none("our outfit with the game's clothes in it lacks a head and body that belong together");
+    for (const auto& i : result) if (!i.h || in(zt::CHILD_ITEMS,i.h)) return none("a piece is in it that no adult wears, or one without a number");
     return result;
 }
 bool activity_answer(GtRegs* r, uint32_t who, uint64_t token, bool copy, const std::vector<Item>& incoming)
@@ -1918,6 +1971,14 @@ std::vector<Item> companion_clothes(const std::vector<Item>& row) {
     std::sort(clothes.begin(),clothes.end(),[](Item a,Item b){return a.h==b.h?a.v<b.v:a.h<b.h;});
     return clothes;
 }
+// A garment (or another colour of one) in `now` that is not in `before`. A piece less is no other outfit.
+bool gt_brings_clothes(const std::vector<Item>& now, const std::vector<Item>& before)
+{
+    const auto was = companion_clothes(before);
+    const auto is = companion_clothes(now);
+    return !g_wd_kind_slots.empty() &&
+           std::any_of(is.begin(), is.end(), [&](const Item& i) { return std::find(was.begin(), was.end(), i) == was.end(); });
+}
 // A temporary body may stand in for a damaged outfit. A healthy
 // request must never wait behind an unrelated set of clothes.
 bool gt_same_clothes(const std::vector<Item>& a,const std::vector<Item>& b)
@@ -1939,7 +2000,7 @@ std::vector<Item> retain_layers(uint32_t who, std::vector<Item> look, const std:
         receipt.owner == real_player_ptr() && preset.retains(who,look,game)) return game;
     if (!g_gt_on && !pending && !preset.id.body && keep_whole_layers(who,look,game)) return game;
     if (!game_layers(who) || game.empty() || wd_main_sex(who)!=(who==PERSCHAR_JASON?2:1) ||
-        story_body::stripped(who,game)) return look;
+        story_body::stripped(who,game)) return g_wheel_gear ? g_wheel_gear(who,std::move(look),game) : look;
     if (g_wd_kind_slots.empty()) return pending ? std::vector<Item>{} : game;
     auto merged=ShowerOutfit::combine(look,game,gt_preview_piece);
     // Hold builds the request before Apply. The selected body is not active
@@ -2061,6 +2122,8 @@ bool wheel_answer(GtRegs* r, uint32_t who, const std::vector<Item>& game, uint64
     return true;
 }
 #include "salon.inc"
+#include "piece_on_top.inc"
+#include "change_cover.inc"
 // One request of the game's to dress the played character (the mod's tick not running: its lock is held).
 void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
 {
@@ -2107,6 +2170,8 @@ void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
         }
         ++g_gt_left;
         g_gt_seen_seq.fetch_add(1);
+        gt_say("the game dresses %s (%u pieces, asked from game+%llx) - left as it is: it brings pieces of the other lead (%s)",
+               who == PERSCHAR_JASON ? "Jason" : "Lucia", n, static_cast<unsigned long long>(caller), story_body::foreign(who, game).c_str());
         return;  // wait for the incoming player's own outfit before using any preview
     }
     // Jason's first shower dress preceded the slot by 69 ms. A second
@@ -2205,6 +2270,8 @@ void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
     // Give the game its native clothes now, and finish identity only for this request.
     gt_queue_story(hit, r->rcx, who, !stripped && !exact && game_layers(who) && story_ok(who, game));
     if (!stripped && story_ok(who,game)) {
+        if (!exact && !keep_step && gt_cover(r, look, who, {g_gt_cur}, hit, token) >= 0)
+            return;  // change_cover.inc: the look stays on meanwhile
         g_gt_cur=-1;
         ++g_gt_left;
         if (keep_step)
@@ -2326,6 +2393,7 @@ void gt_copy_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t tok
         prior->await_catalog = false;
         prior->repair_row.clear();
         prior->pend = -1;
+        gt_cover_drop(ped);
     }
     Item raw[GT_MAX];
     uint32_t n = 0;
@@ -2382,8 +2450,15 @@ void gt_copy_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t tok
     if (want.empty() || want.size() > GT_MAX || want == game || !story_ok(who, want)) {
         ++g_gt_left;
         c->cur = gt_out_find(want);
-        gt_say("the game dresses a copy of %s (ped %p, %u pieces, asked from game+%llx) - %s",name,reinterpret_cast<void*>(ped),n,
-               static_cast<unsigned long long>(caller),want.empty()?"no verified replacement":want==game?"already matches":"replacement failed identity checks");
+        // (0.42.7) What the game puts on is often one of our own outfits, as with the wheel's copy: no fault, so no line.
+        if (want.empty() && std::any_of(g_gt_outs.begin(), g_gt_outs.end(), [&](const GtOut& o) {
+                return o.want.size() == game.size() && std::is_permutation(game.begin(), game.end(), o.want.begin());
+            }))
+            return;
+        const char* why = "";
+        if (want.empty() && !gt_copy_want(who, game, &why).empty()) why = "dress_v2=1 let no piece of ours through";
+        gt_say("the game dresses a copy of %s (ped %p, %u pieces, asked from game+%llx) - %s%s",name,reinterpret_cast<void*>(ped),n,
+               static_cast<unsigned long long>(caller),want.empty()?"no verified replacement: ":want==game?"already matches":"replacement failed identity checks",why);
         return;
     }
     int hit = gt_out_find(want);
@@ -2449,6 +2524,12 @@ void gt_copy_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t tok
                static_cast<unsigned long long>(caller), own ? "the outfit on it now" : "what the played one wears", want.size(), gt_diff(game, want).c_str());
         return;
     }
+    if (!recovering)
+        if (const int on = gt_cover(r, look, who, {c->cur, g_gt_cur}, hit, token); on >= 0) {  // change_cover.inc
+            c->cur = on;
+            ++c->done;
+            return;
+        }
     c->cur = -1;
     ++g_gt_left;
     gt_say("the game dresses a copy of %s (ped %p) in its outfit %08x:%08x (%u pieces, asked from game+%llx) - nothing of ours ready: left as it is, ours (%zu pieces) follows when its files are in",
@@ -2994,13 +3075,20 @@ void gt_cb(GtRegs* r)
             if (person) g_person_dresses.note(ped);
             return;
         }
+        const bool ours = g_gt_own.load() != 0 && (!g_gt_own_target || g_gt_own_peds.covers(ped));
         if ((look[8] & 0xF) == 1) {
-            if (ped == me || person)
+            if (!ours && (ped == me || person))
                 g_gt_echo.clear(ped);
-            if (ped == me || other)
-                (ped == me ? g_gt_tops : g_gt_other_tops).fetch_add(1, std::memory_order_relaxed);
+            if (!ours && !person)
+                (ped == me ? g_gt_tops : copy ? g_gt_copy_tops : g_gt_other_tops).fetch_add(1, std::memory_order_relaxed);
+            if (ped == me || copy)
+                gt_top_note(ped, look, ours);  // piece_on_top.inc
+            if (ped == me && !ours)  // not the piece Modmee puts on again
+                g_gt_top_last.store(*reinterpret_cast<const uint32_t*>(look), std::memory_order_relaxed);
             return;  // one piece the game adds on top (a bag, armour, a parachute): left to it
         }
+        if (ped == me || copy)
+            gt_top_whole(ped, look, ours);
         if ((ped == me || person) && !g_gt_test && (g_gt_own.load() == 0 || (g_gt_own_target && !g_gt_own_peds.covers(ped)))) {
             // The game's second call for the outfit it was just given is no new wish (0.42.0, core/redress.hpp Echo; #107,
             // #99, #103): it is not counted, and an outfit on its way stays on its way.
@@ -3147,7 +3235,12 @@ void gt_missed_me()
     if (!original_check(who).same(note.ped,g_load_over_gen,g_wd_gen) &&
         wheel_answer(nullptr,who,game,0,&note)) return;
     g_wheel_picked=false;
-    if (shower_active(who) || story_body::inspect(game).mixed(who)) return;
+    if (shower_active(who)) return;
+    if (story_body::inspect(game).mixed(who)) {
+        gt_say("the game dressed %s while the mod's tick ran - left as it is: it brings pieces of the other lead (%s)",
+               who == PERSCHAR_JASON ? "Jason" : "Lucia", story_body::foreign(who, game).c_str());
+        return;
+    }
     g_gt_cur = -1;
     g_gt_own_at = g_now;
     const bool test = g_gt_test || g_gt_test_last == game;
@@ -3233,6 +3326,7 @@ void activity_tick(uint32_t who, uintptr_t actor, uint32_t id)
         plan.set = g_wd_gen;
         plan.seq = g_story_dresses.load();
         plan.deadline = g_now + 2.0;
+        plan.have = bed_look::have(who);
         logf("wardrobe: confirmed %s for %08x slot %08x",id==ShowerOutfit::key?"shower":"sleep",who,id);
     }
     // The named sleep slot stays selected across multiple scripted dresses,
@@ -3242,13 +3336,23 @@ void activity_tick(uint32_t who, uintptr_t actor, uint32_t id)
         plan.deadline = g_now + 2.0;
         plan.seq = g_story_dresses.load();
     }
+    // GUESS bed_look (bed_look.inc): something this outfit had to do without is there now. Once more, not on a timer either.
+    if (const auto have = bed_look::have(who); !(have == plan.have)) {
+        if (const char* news = have.news(plan.have); *news) {
+            plan.done = false;
+            plan.again = true;
+            plan.deadline = g_now + 5.0;
+            logf("wardrobe: %s - the outfit of slot %08x is put together once more for %08x (bed_look, 0.42.7, not tried in the game yet)",news,id,who);
+        }
+        plan.have = have;
+    }
     if (plan.done || g_now > plan.deadline || *gt_why_not(who,true)) return;
     if (g_now >= plan.hand_at && g_now - plan.hand_at < 0.5) return;  // ours went on in the game's call: looked at when it is settled
     const auto me = real_player_ped();
     if (!me.valid() || !exists(me) || !who_fresh()) return;
     if (!plan.outfit.empty() && !story_ok(who,plan.outfit)) plan = {};
     if (!plan.actor) return;
-    if (plan.outfit.empty()) {
+    if (plan.outfit.empty() || plan.again) {
         const auto native = orig_stored(who,id);
         if (native.empty() || native.size()>GT_MAX) return;
         const auto it = g_gt_game.find(who);
@@ -3277,6 +3381,7 @@ void activity_tick(uint32_t who, uintptr_t actor, uint32_t id)
             }
         if (id != ShowerOutfit::key && !std::any_of(native.begin(),native.end(),clothing)) return;
         plan.outfit = std::move(want);
+        plan.again = false;
         logf("wardrobe: activity slot %08x has %zu items, selected body with game clothing %zu",id,native.size(),plan.outfit.size());
     }
     int k = gt_out_find(plan.outfit);
@@ -3319,6 +3424,7 @@ void activity_tick(uint32_t who, uintptr_t actor, uint32_t id)
             g_shape_base = &g_ol.dofs;
             g_shape_hold = actor;
         }
+        bed_look::shape(who,actor);
     }
     logf("wardrobe: activity %08x game clothing with selected body, head %08x -> %08x already=%d applied=%d",id,shown.h.h,target.h.h,already,ok);
 }
@@ -3485,6 +3591,9 @@ void shower_tick()
     if (held) logf("wardrobe: activity hold for %08x, slot %08x", held,id);
 }
 #include "copied_head.inc"
+#include "load_picks.inc"
+#include "outfit_watch.inc"  // #103, #99: a line after each outfit of the game's - is it on?
+#include "wheel_gear.inc"    // a hat or glasses from the item wheel stay on with a look of the other sex
 void gt_tick()
 {
     if (!g_subj.on) {
@@ -3592,8 +3701,11 @@ void gt_tick()
         gt_missed_me();
     salon_keep();
     wheel_sample();
+    g_outfit_watch.tick();
     if (g_gt_pend>=0 && g_story_pending.wheel && (!wheel_current(g_who_played) ||
         !wheel_allowed(g_who_played))) {
+        gt_say("wheel: %08x the pick was dropped before its files were in: %s", g_who_played,
+               wheel_current(g_who_played) ? "not possible just now" : "what the body wears was read anew");
         g_gt_pend=-1;
         g_wheel_picked=false;
     }
@@ -3611,6 +3723,8 @@ void gt_tick()
     if (g_gt_pend >= 0 && (!g_story_pending.current(real_player_ptr(), g_who_played, g_load_over_gen,
         g_wd_gen, g_story_dresses.load(), g_load_had_screen) ||
         !story_ok(g_who_played, g_gt_outs[static_cast<size_t>(g_gt_pend)].want))) {
+        gt_say("the outfit on its way (%zu pieces%s) was dropped: %s", g_gt_outs[size_t(g_gt_pend)].want.size(), g_story_pending.wheel ? ", from the item wheel" : "",
+               g_story_pending.dresses != g_story_dresses.load() ? "the game asked for another one" : "it no longer fits who is played now");
         discard_pending();
     }
     // the outfit waiting for its files: on as soon as they are in (the mod's own put-on, as its machines do it)
@@ -3636,6 +3750,8 @@ void gt_tick()
         // A busy callback can advance the dress serial while we check
         // readiness. Never apply over that request or lose its undo.
         if (superseded || g_story_pending.dresses != g_story_dresses.load()) {
+            gt_say("the outfit on its way (%zu pieces%s) was dropped just before it went on: %s", o.want.size(), g_story_pending.wheel ? ", from the item wheel" : "",
+                   superseded ? "the body wears something else by now" : "the game asked for another one");
             discard_pending();
         } else if (f == 1 && !may) {
             if (g_now - g_gt_pend_at > 5.0) {
@@ -3651,6 +3767,7 @@ void gt_tick()
             const int pend = g_gt_pend;
             const double waited = g_now - g_gt_pend_at;
             g_gt_pend = -1;
+            gt_top_over(me, real_player_ptr(), o.look);  // piece_on_top.inc: what the game put on top comes back after it
             const bool ok = apply_request(me, req);
             if (ok) {
                 g_gt_cur = pend, ++g_gt_pend_gen;
@@ -3733,6 +3850,7 @@ void gt_tick()
                 cp.pend = -1;
                 cp.repair_row.clear();
                 cp.await_catalog = true;
+                gt_cover_drop(cp.ptr);
             }
             if (cp.await_catalog && !g_wd_kind_slots.empty() && !*why_not && !gt_copy_skip(cp.ptr)) {
                 const auto shown = capture(cp.h);
@@ -3792,6 +3910,7 @@ void gt_tick()
                             continue;
                         }
                     }
+                    gt_top_over(h, cp.ptr, o.look);  // piece_on_top.inc
                     const bool ok = apply_request(h, req);  // the gate sees it as the mod's own (nothing is added to the copies)
                     if (ok) {
                         g_gt_copies[i].cur = pend;
@@ -3808,6 +3927,8 @@ void gt_tick()
             ++i;
         }
     }
+    gt_cover_tick();  // change_cover.inc: what the game asked for goes on if ours took too long
+    gt_top_tick();    // piece_on_top.inc: what the game had put on top comes back after an outfit of ours
     // changed people of the world: gone ones forgotten, ours put on them once its files are in
     for (size_t i = 0; i < g_gt_people.size();) {
         GtPerson& gp = g_gt_people[i];
@@ -3931,6 +4052,7 @@ void gt_tick()
         }
     }
     copied_head::tick();
+    load_picks::tick();
     static double next_say = 0;
     if (g_now >= next_say) {
         next_say = g_now + 60.0;
@@ -3938,9 +4060,9 @@ void gt_tick()
         const uint32_t now[5] = {g_gt_done, g_gt_left, g_gt_failed, g_gt_busy.load(), g_gt_faults.load()};
         if (memcmp(now, last, sizeof now)) {
             memcpy(last, now, sizeof now);
-            logf("dress gate: so far %u outfits of the game's given the look, %u left as they were, %u could not be made, %u while the mod's tick ran (%u more waited for it, %u put right from the tick, %u of their notes not the newest), %u faults; %u of the mod's own seen; %u second calls for what was just put on; %u calls in all; %u second steps during a load left to the game; single pieces on top: %u on the played one, %u on the other",
+            logf("dress gate: so far %u outfits of the game's given the look, %u left as they were, %u could not be made, %u while the mod's tick ran (%u more waited for it, %u put right from the tick, %u of their notes not the newest), %u faults; %u of the mod's own seen; %u second calls for what was just put on; %u calls in all; %u second steps during a load left to the game; single pieces on top: %u on the played one, %u on the other, %u on copies",
                  now[0], now[1], now[2], now[3], g_gt_waited, g_gt_me_put, g_gt_miss_old, now[4], g_gt_own_seen.load(), g_gt_echoes.load(), g_gt_calls.load(),
-                 g_gt_steps_left, g_gt_tops.load(), g_gt_other_tops.load());
+                 g_gt_steps_left, g_gt_tops.load(), g_gt_other_tops.load(), g_gt_copy_tops.load());
         }
     }
 }
@@ -3958,6 +4080,7 @@ void gt_shutdown()
     g_gt_cur = g_gt_pend = -1;
     g_story_ready = {};
     g_gt_copies.clear();
+    g_gt_covers.clear();
     g_gt_people.clear();
     g_pg_n.store(0);  // the gate's quick test finds nobody from here on
 }

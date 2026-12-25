@@ -24,6 +24,12 @@ constexpr uint32_t HH_RET = 0x04EE3A05;  // the hair loop's call: only there is 
 const Site S_HAIR_SPH{0x04EE49C0, {0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0x88, 0x00, 0x00, 0x00, 0xc5, 0xf8, 0x29, 0x7c, 0x24, 0x70}};
 constexpr size_t HH_PATCH_LEN2 = 17;  // 4 pushes, sub rsp,88h, vmovaps [rsp+70h],xmm7
 constexpr uint32_t HH_RET2 = 0x04EE3A96;
+// While a person's pieces are laid out, the game asks for each one whether this person has a copy of their own. Two routines do
+// that, both with the person's object in rbx and the shift of the joint, just read, at [rsp+40h]; hairshape.inc answers there.
+const Site S_HAIR_OWN{0x000761A0, {0x4c, 0x8b, 0x41, 0x10, 0xb0, 0x01, 0x41, 0x83, 0x78, 0x6c, 0x00, 0x74, 0x01, 0xc3}};
+constexpr size_t HH_PATCH_LEN3 = 14;  // mov r8,[rcx+10h]; mov al,1; cmp dword [r8+6Ch],0; je over the ret; ret: whole instructions, and
+                                      // the je lands on the first byte behind them, in the stub's copy on the jump back
+constexpr uint32_t HH_RET3A = 0x04EE3989, HH_RET3B = 0x0007691D;
 constexpr uint64_t HH_HOOK_MAGIC = 0x314848454D444F4DULL;  // "MODMEHH1"
 
 // what the stub keeps: the argument registers, rbx and the return address (the caller's)
@@ -45,6 +51,7 @@ struct HhHook {
 };
 HhHook* g_hh_hook = nullptr;   // the capsule test's
 HhHook* g_hh_hook2 = nullptr;  // the round pieces' test's
+HhHook* g_hh_hook3 = nullptr;  // the people's own copies' (written only with hair_other_body=1, and when it is first needed)
 void hh_hook_build(HhHook* h, uintptr_t target, size_t len)
 {
     memset(h, 0, sizeof *h);
@@ -163,11 +170,40 @@ void hh_cb(HhRegs* r)
     if (worn == hairbound::hats) g_hh_hats.fetch_add(1, std::memory_order_relaxed);
     if (worn == hairbound::helmets) g_hh_helmets.fetch_add(1, std::memory_order_relaxed);
 }
+#include "hairshape.inc"
+hairshape::Target g_hs_player, g_hs_copy;
+hairshape::Keep g_hs_keep[2];  // the played person's, F5's copy's (hairshape_game.inc)
+std::atomic<uint32_t> g_hs_asked{0}, g_hs_moved{0};
+void hs_cb(HhRegs* r)
+{
+    if (r->ret != g_base + HH_RET3A && r->ret != g_base + HH_RET3B) return;  // somebody else asks: nothing of theirs is at [rsp+40h]
+    uintptr_t ped = 0, h = 0;
+    if (r->rbx < 0x10000 || !rd(r->rbx + 0x48, ped) || !ped) return;
+    const bool player = ped == g_hs_player.ped();
+    if ((!player && ped != g_hs_copy.ped()) || !rd(ped + 0x28, h)) return;
+    if (player && ped != real_player_ptr()) return;
+    g_hs_asked.fetch_add(1, std::memory_order_relaxed);
+    int bone = -1;
+    float turn[4], way[3], by[3];
+    if (!hairshape::shape(r->rcx, static_cast<uint16_t>(r->rdx), bone, turn) ||
+        !(player ? g_hs_player : g_hs_copy).way(ped, h, bone, way) || !hairshape::turned(turn, way, by)) return;
+    auto* const shift = reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(&r->ret) + 8 + 0x40);
+    for (int k = 0; k < 3; ++k) shift[k] += by[k];
+    g_hs_moved.fetch_add(1, std::memory_order_relaxed);
+}
+void hs_clear()
+{
+    g_hs_keep[0] = g_hs_keep[1] = {};
+    g_hs_player.set({});
+    g_hs_copy.set({});
+}
 void hh_hook_attach()
 {
     for (HhHook* h : {g_hh_hook, g_hh_hook2})
         if (h && h->installed)
             InterlockedExchangePointer(&h->cb, reinterpret_cast<void*>(&hh_cb));
+    if (g_hh_hook3 && g_hh_hook3->installed)
+        InterlockedExchangePointer(&g_hh_hook3->cb, reinterpret_cast<void*>(&hs_cb));
 }
 void hh_hook_detach()
 {
@@ -175,10 +211,12 @@ void hh_hook_detach()
         g_hh_hook = hh_hook_find("MODMEE_HAIR_HOOK", S_HAIR_CAP);
     if (!g_hh_hook2 && g_base)
         g_hh_hook2 = hh_hook_find("MODMEE_HAIR_HOOK2", S_HAIR_SPH);
-    for (HhHook* h : {g_hh_hook, g_hh_hook2})
+    if (!g_hh_hook3 && g_base)
+        g_hh_hook3 = hh_hook_find("MODMEE_HAIR_HOOK3", S_HAIR_OWN);
+    for (HhHook* h : {g_hh_hook, g_hh_hook2, g_hh_hook3})
         if (h)
             InterlockedExchangePointer(&h->cb, nullptr);
-    for (HhHook* h : {g_hh_hook, g_hh_hook2})
+    for (HhHook* h : {g_hh_hook, g_hh_hook2, g_hh_hook3})
         for (int i = 0; h && i < 2000 && h->busy > 0; ++i)
             Sleep(1);
 }
@@ -262,6 +300,7 @@ void hh_clear_targets()
 {
     g_hh_player.set(0, 0);
     g_hh_copy.set(0, 0);
+    hs_clear();
 }
 void hh_shutdown()
 {
@@ -290,6 +329,7 @@ void hooks_watch()
     look(g_skh, [] { return sk_hook_install(); });
     look(g_hh_hook, [] { return hh_hook_install(g_hh_hook, S_HAIR_CAP, HH_PATCH_LEN, "MODMEE_HAIR_HOOK"); });
     look(g_hh_hook2, [] { return hh_hook_install(g_hh_hook2, S_HAIR_SPH, HH_PATCH_LEN2, "MODMEE_HAIR_HOOK2"); });
+    look(g_hh_hook3, [] { return hh_hook_install(g_hh_hook3, S_HAIR_OWN, HH_PATCH_LEN3, "MODMEE_HAIR_HOOK3"); });
     static std::string said;
     if (bad != said && !bad.empty())
         logf("hooks: a part of Modmee does nothing any more: %s", bad.c_str());

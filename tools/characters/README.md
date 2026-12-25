@@ -2,7 +2,7 @@
 
 These are the tools for importing a whole character. They are a download of their own since 0.42.5. **Import as character** in F5 needs the optional Python setup and this second download, everything else in F5 works without it. A character that you already imported keeps working: it has a module of its own.
 
-**Why a download of its own.** Microsoft Defender can delete `character.bin`, the module that runs an imported character in the game. It did so on 1 of 24 fresh Windows machines, where we handed the file over alone, and called it `Trojan:Win32/Wacatac.B!ml`. We do not know why. The file is built from `source/src/plugin.cpp`, as the target `character` in [CMakeLists.txt](https://github.com/Modmee/modmee-character-editor/blob/v0.42.6/source/CMakeLists.txt). The import puts a copy of it into `plugins` for each character, named `modmee_character_N.asi`, so a scanner can name that copy as well.
+**Why a download of its own.** Microsoft Defender can delete `character.bin`, the module that runs an imported character in the game. It did so on 1 of 24 fresh Windows machines, where we handed the file over alone, and called it `Trojan:Win32/Wacatac.B!ml`. We do not know why. The file is built from `source/src/plugin.cpp`, as the target `character` in [CMakeLists.txt](https://github.com/Modmee/modmee-character-editor/blob/v0.42.7/source/CMakeLists.txt). The import puts a copy of it into `plugins` for each character, named `modmee_character_N.asi`, so a scanner can name that copy as well.
 
 **If your scanner names it,** leave the scanner on and do not force the file. You cannot import whole characters then, and a character whose copy is gone does not load. Please write us the path and the name that the scanner shows: [#116](https://github.com/Modmee/modmee-character-editor/issues/116).
 
@@ -10,17 +10,19 @@ This experimental importer fits a whole model to the FR1 skeleton and builds a s
 
 ## Set up
 
-1. Install Modmee 0.42.6 with its own setup.
+1. Install Modmee 0.42.7 with its own setup.
 2. Unpack the whole download of the character tools into a new folder of its own, for example `D:\ModmeeCharacterTools`. Nothing has to be copied into the game or the VISE folder: the tools take the `character.bin` of their own folder. Only when there is none do they take the one that an older Modmee left in `plugins\modmee_core`.
-3. Install 64-bit Python 3.12 with NumPy, SciPy and Pillow. Run these commands in the folder of the character tools. Use the actual paths to your plugins and reference files.
+3. Install 64-bit Python 3.12. Then give the tools a Python environment of their own with NumPy, SciPy and Pillow. Packages in your user folder do not count, and that is where `pip` puts them when it may not write into Python's own folder. Run these commands in PowerShell, in the folder of the character tools, with your own paths. In a new PowerShell window set the three names again.
 
 ```powershell
-py -3.12 -m pip install "numpy>=2" "scipy>=1.13" "Pillow>=12"
+py -3.12 -m venv D:\ModmeePython
+$python = "D:\ModmeePython\Scripts\python.exe"
+& $python -m pip install "numpy>=2" "scipy>=1.13" "Pillow>=12"
 $plugins = "D:\Games\VISE\plugins"
-$rig = "D:\Models\FR1"
+$rig = "$plugins\modmee_garments\reference"
 ```
 
-4. Put these six decoded 1.0.2.1 resources from your local installation into the rig folder. Use raw system and graphics blocks concatenated without an RSC8 header. The importer checks the SHA-256 values in [autofit.py](gta6imp/autofit.py) before using them. No game files, reference meshes, models or extraction tools are distributed here.
+4. The tools need six files of your own game, version 1.0.2.1. Modmee reads them out of the game for you, once: in F5 open **Clothes → Custom clothing → Game files** and choose **Read them with my vicerpf.exe**. It needs vicerpf 0.2.1 or newer from [github.com/0x000NULL/vicerpf](https://github.com/0x000NULL/vicerpf). The six files are then in `plugins\modmee_garments\reference`, the folder that `$rig` names above. A folder of your own works too: raw system and graphics blocks concatenated without an RSC8 header, under these names. The importer checks the SHA-256 values in [autofit.py](gta6imp/autofit.py) before using them. No game files, reference meshes, models or extraction tools are distributed here.
 
 ```text
 feet_fr1_000_nude_cull+hi.zdd
@@ -31,13 +33,18 @@ giletlifevest_mr1_000_regular_c_full_ws20+hi.zdd
 giletlifevest_mr1_000_regular_c_full_ws20+lo.zdd
 ```
 
-5. For **Import as character** in F5, set these three user environment variables to full paths and start the launcher again. The commands below need none of them.
+5. For **Import as character** in F5, set these user environment variables to full paths and start the launcher again. The commands below need none of them. When one of them is wrong, F5 says which.
+
+```powershell
+[Environment]::SetEnvironmentVariable("MODMEE_MODEL_PYTHON", $python, "User")
+[Environment]::SetEnvironmentVariable("MODMEE_CHARACTER_PACK", "$pwd\tools\characters\pack.py", "User")
+```
 
 | Variable | Value |
 | --- | --- |
-| `MODMEE_MODEL_PYTHON` | the `python.exe` with NumPy, SciPy and Pillow |
+| `MODMEE_MODEL_PYTHON` | the `python.exe` with NumPy, SciPy and Pillow, for example `D:\ModmeePython\Scripts\python.exe` |
 | `MODMEE_CHARACTER_PACK` | `tools\characters\pack.py` in the folder of the character tools, for example `D:\ModmeeCharacterTools\tools\characters\pack.py` |
-| `MODMEE_FR1_RIG` | the folder with the six decoded files |
+| `MODMEE_FR1_RIG` | only for a folder of your own with the six files. Without it F5 takes `plugins\modmee_garments\reference`. An older Modmee needs it: enter that folder |
 
 If `MODMEE_CHARACTER_PACK` still names the `pack.py` of an older Modmee, that one goes on working with the `character.bin` which setup leaves in your game. The **Playable characters** section of `GARMENT-STUDIO.md` in the main download describes the page in F5.
 
@@ -49,8 +56,8 @@ If your model uses a different name for a joint, add an explicit mapping such as
 Use a rigged humanoid GLB, glTF with local resources, or compatible VRM. Keep the mesh under 65,536 usable triangles and within the vertex budget. Use opaque base colours and textures. Transparent hair, unsupported shaders, unusual joint names, poses or texture layouts can fail or need changes in the source model. For a neutral, unskinned mesh try `--static`. All playable imports use the same FR1 profile.
 
 ```powershell
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --check
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins
+& $python -IB tools/characters/pack.py hero.glb --rig $rig --check
+& $python -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins
 ```
 
 The first command verifies the fit, mesh readback and texture pack in a temporary folder. The second installs a fresh numbered slot. In free roam as Lucia or Jason, open **F5 → Character → Imported characters**, pick an entry, then choose **Play as [name]**. Stay still and keep the game in focus during both camera views. Use **Cancel** or Esc to cancel. After loading the regular F5 controls open on **Body**.
@@ -60,19 +67,19 @@ The first command verifies the fit, mesh readback and texture pack in a temporar
 - **Clothes → Game wardrobe** previews game items on the visual copy. Clear them with **Remove game layers**. These items are temporary and can clip through the imported outfit. The [multi-material experiment](MATERIALS.md) runs offline only.
 - Drag or use the arrows to adjust a slider. Right-click or press Delete to reset it. On first use the editor reads the active lead’s body values. **Use Lucia body** or **Use Jason body** copies height, fat, muscle and proportions again, keeping your face, weight, depth and rig settings. Mesh edits use the original positions with displacement limited by the packed bounds.
 - **Character → Save fit** stores `body-lucia-v2.txt` or `body-jason-v2.txt` in the slot with a manifest fingerprint. Each model and lead has a separate fit. Press F5 or Esc to play with the model active, then F5 to resume editing. **Character → Return to Lucia** or **Return to Jason** ends the session. A replacement model needs its own fit.
-- Refresh existing numbered modules for 0.38.0 retries and Jason support. Close the game and run `py -3.12 -IB tools/characters/pack.py --plugins $plugins --refresh-slot 0` for slot 0, substituting the installed slot number. This backs up the module and keeps the existing mesh and texture files.
+- Refresh existing numbered modules for 0.38.0 retries and Jason support. Close the game and run `& $python -IB tools/characters/pack.py --plugins $plugins --refresh-slot 0` for slot 0, substituting the installed slot number. This backs up the module and keeps the existing mesh and texture files.
 
 If a save or a nearby outfit change interrupts a preview, wait for the checks to finish. After the preview is safely removed, the editor can retry the same character once. **Retry [name]** keeps that selection for a manual retry. **Unavailable** means the editor could not confirm that it is safe to continue with that character. You can still choose another ready character. Check `modmee.log` in the plugin folder and the slot folder. The module declines unsupported game versions and waits through saves and transitions.
 
-Each installation writes a numbered folder under `plugins/modmee_characters` and a matching `plugins/modmee_character_N.asi`. Choose a name in **Imported characters** to select an installed character, or select one with `py -3.12 -IB tools/characters/pack.py --plugins $plugins --select 0`. Up to eight slots can coexist. To free one, open **F5 → Models → Your imported characters**, pick it and press **Remove** twice (the Character page list has the same Remove). Both files move to `plugins/modmee_characters/removed/<stamp>-slotN`; a slot the game has loaded frees at the next game start. By hand: close the game and move both the numbered folder and its matching module to a backup outside the plugins folder. Keep each slot intact while the game is running. The model and textures can stay resident for the session.
+Each installation writes a numbered folder under `plugins/modmee_characters` and a matching `plugins/modmee_character_N.asi`. Choose a name in **Imported characters** to select an installed character, or select one with `& $python -IB tools/characters/pack.py --plugins $plugins --select 0`. Up to eight slots can coexist. To free one, open **F5 → Models → Your imported characters**, pick it and press **Remove** twice (the Character page list has the same Remove). Both files move to `plugins/modmee_characters/removed/<stamp>-slotN`; a slot the game has loaded frees at the next game start. By hand: close the game and move both the numbered folder and its matching module to a backup outside the plugins folder. Keep each slot intact while the game is running. The model and textures can stay resident for the session.
 
 ## Fit clothing and accessories
 
 Begin with `--check`. These examples use local files and leave the installation unchanged.
 
 ```powershell
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --check --fit-clothing jacket.glb --accessory Head=cap.glb --overlay 0=patch.png
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --check --fit-native 3056,0=vest.zdd --native-texture 0=vest.png
+& $python -IB tools/characters/pack.py hero.glb --rig $rig --check --fit-clothing jacket.glb --accessory Head=cap.glb --overlay 0=patch.png
+& $python -IB tools/characters/pack.py hero.glb --rig $rig --check --fit-native 3056,0=vest.zdd --native-texture 0=vest.png
 ```
 
 - Use `--clothing` for a piece already aligned with the model in its rest pose. A rigged piece must share the skeleton. Static clothing inherits weights from nearby triangles. Use `--fit-clothing` for an aligned static piece or to map another compatible humanoid rig onto this one. Large differences in pose and proportions need manual preparation.
@@ -86,8 +93,8 @@ py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --check --fit-native 3
 After checking the fit, close the game. Replace `--check` with `--plugins $plugins` for a fresh installation. To reuse an existing number, first upgrade the module if needed, then specify `--replace-slot N`. The original directory stays in a separate backup under `modmee_characters`. Replacements are selected only after verification. Do not launch the game during these operations.
 
 ```powershell
-py -3.12 -IB tools/characters/pack.py --plugins $plugins --refresh-slot 2
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --fit-clothing jacket.glb --plugins $plugins --replace-slot 2
+& $python -IB tools/characters/pack.py --plugins $plugins --refresh-slot 2
+& $python -IB tools/characters/pack.py hero.glb --rig $rig --fit-clothing jacket.glb --plugins $plugins --replace-slot 2
 ```
 
 F5 fit edits reuse the active model. Changing meshes, attachments or the baked atlas requires conversion and a new game session.
@@ -97,10 +104,10 @@ F5 fit edits reuse the active model. Changing meshes, attachments or the baked a
 To edit an existing model, use its source file again. Imports use a new slot by default. The following commands illustrate different ways to edit it. Replace the indices with the ones in your model.
 
 ```powershell
-py -3.12 tools/material_colours.py hero.glb
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --set 1=4C73ED --set 4=0B1220
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --texture 2=shirt.png
-py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --edit hero-edited.glb --region 2:Shirt=shirt-mask.png --region 3:Iris=iris-mask.png
+& $python tools/material_colours.py hero.glb
+& $python -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --set 1=4C73ED --set 4=0B1220
+& $python -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --texture 2=shirt.png
+& $python -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --edit hero-edited.glb --region 2:Shirt=shirt-mask.png --region 3:Iris=iris-mask.png
 ```
 
 The last command waits for **F5 → Character → Imported materials**. Use the wheel or RGB sliders and choose **Export colours**. A region or material named **Iris** or **Irises** is also accessible under **Face**. The command writes a new GLB and fits it automatically. The original file stays intact. Use **Play as [name]** to see the result after conversion. This works on imported textures only.

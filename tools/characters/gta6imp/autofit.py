@@ -12,6 +12,20 @@ REFERENCES = {
 }
 
 
+# What a player reads about one of the six files: which one, and that Modmee makes all six itself. F5 looks for them before
+# it starts Python, unless MODMEE_FR1_RIG names a folder. It shows no more than 180 characters and no path.
+def absent(name, in_f5=False):
+    if in_f5:
+        return (f'{name}.zdd is not in the folder that MODMEE_FR1_RIG names. Remove that setting: Modmee then takes its own '
+                '(Custom clothing, Game files)')
+    return (f'{name}.zdd is not in the --rig folder. Modmee reads all six files out of your game with your vicerpf.exe: in F5 '
+            'open Clothes, Custom clothing, Game files. They are then in the plugins folder, in modmee_garments, in reference')
+
+
+def other_version(name):
+    return f'{name}.zdd is not the one of game version 1.0.2.1. The character tools work with the files of that version only'
+
+
 def load_rig(src, sex):
     if sex != 'fr1':
         raise ValueError('This character profile requires the FR1 rig')
@@ -26,8 +40,8 @@ def load_rig(src, sex):
                 data = path.read_bytes()
                 if hashlib.sha256(data).hexdigest().upper() == expected:
                     return writer.Drawable(data, virtual, name)
-            raise ValueError(f'Wrong reference version or format for {path.name}')
-        raise ValueError(f'Missing decoded reference {name}.zdd')
+            raise ValueError(other_version(name))
+        raise ValueError(absent(name))
 
     names = ['hand_fr1_000_nude_cull+hi', 'feet_fr1_000_nude_cull+hi',
              'player_story000_00_head_fr1_lat_000_m+hi']

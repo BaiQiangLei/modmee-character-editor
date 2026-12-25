@@ -1101,6 +1101,30 @@ void wd_own_first(std::vector<uint16_t>& rows, int k, int body, const std::vecto
         a = b;
     }
 }
+// Watches and bracelets (modmee.ini wrist_cut, 0.42.7; #128, #42): most are made for a man's arm or for a woman's, very few for
+// both. One of the other body's stays in the list and can be worn, but the ones for this body come first, and F5 says it when
+// one that has no cut for this body goes on.
+bool g_wd_wrist_cut = true;
+void wd_wrist_first(std::vector<uint16_t>& rows, int k, int body)
+{
+    if (!g_wd_wrist_cut || !g_wd_own_cut || !body || (k != 23 && k != 24)) return;
+    std::vector<uint16_t> own, other;
+    for (auto a = rows.begin(); a != rows.end();) {  // the colours of one card stay together, this body's cut is the first of them
+        const auto b = std::find_if(a, rows.end(), [&](uint16_t i) { return wd::PIECES[i].name != wd::PIECES[*a].name; });
+        auto& to = wd_fits(wd::PIECES[*a], body) ? own : other;
+        to.insert(to.end(), a, b);
+        a = b;
+    }
+    own.insert(own.end(), other.begin(), other.end());
+    rows = std::move(own);
+}
+std::string wd_wrist_note(int arg, int body)
+{
+    if (!g_wd_wrist_cut || !g_wd_own_cut || !body || !wd_arg_ok(arg) || wd_arg_extra(arg) || (wd_arg_kind(arg) != 23 && wd_arg_kind(arg) != 24) ||
+        wd_fits(wd::PIECES[arg], body))
+        return {};
+    return body == 2 ? " - made for a woman's arm, it may not show" : " - made for a man's arm, it may not show";
+}
 // Only fill unoccupied, compatible clothing slots. Never replace a new
 // choice, restore a deliberate None or infer fit for unknown body parts.
 bool wd_fill_garments(std::vector<Item>& out, const std::vector<Item>& source, const WearSet& edits, int body)

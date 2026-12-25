@@ -34,7 +34,7 @@ struct {bool on=false,open=false;} g_subj,g_cc,g_pe;
 struct {bool dress_v2=false,salon_picks=true,custom_looks=true,enabled=true,body_meshes=true,glasses=true,skip_noise=false;
     uint64_t src_model;std::unordered_set<unsigned> skip,remove;} g_cfg;
 enum class Stage {Ready}; Stage g_stage=Stage::Ready;
-struct OlState {enum State {Hold,On} st=On;unsigned who=PERSCHAR_JASON;uint64_t model,cloth_model;Row items,own,own_cloth;} g_ol;
+struct OlState {enum State {Hold,On} st=On;unsigned who=PERSCHAR_JASON;uint64_t model,cloth_model;Row items,own,own_cloth,brought;} g_ol;
 bool ol_on(){return g_who_played==PERSCHAR_JASON;}
 Row g_src_items,g_ol_dress;
 WearSet g_wear;

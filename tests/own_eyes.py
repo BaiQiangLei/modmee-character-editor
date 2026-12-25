@@ -1,5 +1,5 @@
-"""Jason's own eyes with a chosen colour (eye_jason=1 or 2, a GUESS, never seen in the game), offline. No game data: every
-record in here is made here.
+"""Jason's own eyes with a chosen colour (jason_eyes=1 or 2; it was eye_jason in 0.42.6), offline. No game data: every record in
+here is made here.
 
 1. core/own_eyes.hpp: the private ids (no two alike, none of them taken for another), a worn list never shows one of them,
    the copied item names our picture in the state that is worn and nothing else of it changes, a state it does not have comes
@@ -19,6 +19,10 @@ root = Path(__file__).resolve().parents[1]
 src = root / 'source/src'
 FLAGS = ['clang++', '-std=c++20', '-O1', '-g', '-I', str(src), '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
          '-Wall', '-Wextra', '-Wshadow', '-Werror']
+
+GAME_FLAGS = ['clang++', '-std=c++20', '-O1', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-unused-but-set-variable',
+              '-Wno-missing-field-initializers', '-Wno-ignored-attributes', '-Wno-return-type', '-Wno-dangling-else', '-I', str(src),
+              '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined']
 
 first = r'''
 #include "core/own_eyes.hpp"
@@ -359,7 +363,9 @@ def swap(a, b):
 
 
 swap('constexpr uint32_t face = 0x77;', 'constexpr uint32_t face = 0xea24b45eu;')
-swap('eye_facts = false; } g_cfg;', 'eye_facts = false, eye_jason = false; int eye_jason_way = 0; } g_cfg;')
+swap('eye_facts = false; } g_cfg;', 'eye_facts = false, jason_eyes = false, eyes_in_save = true; int jason_eyes_way = 0; } g_cfg;')
+swap('uint32_t place(uint32_t h) { return known.count(h) ? face : 0x10; }', 'std::set<uint32_t> placeless;            // pieces whose place nobody knows\n'
+     'uint32_t place(uint32_t h) { return placeless.count(h) ? 0 : known.count(h) ? face : 0x10; }')
 swap('const bool eye = pieces[i] == LUCIA_EYE || pieces[i] == JASON_EYE;', 'const bool eye = pieces[i] == LUCIA_EYE || own_eyes::plain(pieces[i]) == JASON_EYE;')
 swap('if (eye) eye_of[p] = pieces[i];', 'if (eye) eye_of[p] = own_eyes::plain(pieces[i]);')
 swap('if (at<uint32_t>(list + 272 * i + 16) == eye_of[p])', 'if (own_eyes::plain(at<uint32_t>(list + 272 * i + 16)) == eye_of[p])')
@@ -488,18 +494,59 @@ uint32_t next_outfit = 1;
 bool coll_valid(uint32_t c) { return c != 0xffffffffu; }
 uint32_t coll_new() { outfits[next_outfit]; return next_outfit++; }
 void coll_release(uint32_t c) { outfits.erase(c); }
-bool coll_insert(uint32_t c, uint32_t h, uint32_t v) { if (refuse_outfit || !ai::rows.count(h)) return false; outfits.at(c).push_back({h, v}); return true; }
-List coll_items(uint32_t c) { auto v = outfits.at(c); v.resize(rules::hide(v.data(), uint32_t(v.size()))); return v; }
+bool coll_insert(uint32_t c, uint32_t h, uint32_t v) { if (refuse_outfit || (rules::plain(h) == JASON_EYE && !ai::rows.count(h))) return false; outfits.at(c).push_back({h, v}); return true; }
+
+// ---- what the game keeps of the two leads: a look and clothes each, never worn from here by itself in this small game
+constexpr uint32_t ORIG_APPEARANCE = 0x3db5f65a, CLOTHES = 0x9d26590d;
+std::map<uint32_t, std::map<uint32_t, List>> stored;                  // who, key: the pieces, as the game holds them
+uint32_t active_key = CLOTHES;
+int look_stores, backups;                                             // how often Modmee wrote one, and its backup files
+bool no_backup, orig_due, story_dirty;
+std::function<bool(uint32_t, List&)> on_store;                        // what goes wrong when the game copies an outfit into them
+bool g_pool_ok = true, g_wd_slots_done = true;
+std::atomic<uint32_t> g_story_dresses{0};
+List coll_items_raw(uint32_t c, bool* whole = nullptr) {
+    if (whole) *whole = true;
+    return c >> 28 == 7 ? stored[c >> 1 & 7][c & 1 ? ORIG_APPEARANCE : CLOTHES] : outfits.at(c);
+}
+List coll_items(uint32_t c) { auto v = coll_items_raw(c); v.resize(rules::hide(v.data(), uint32_t(v.size()))); return v; }
+List orig_sorted(List v) { std::sort(v.begin(), v.end(), [](const Item& a, const Item& b) { return std::pair{a.h, a.v} < std::pair{b.h, b.v}; }); return v; }
+bool orig_busy() { return g_cc.open || g_load_screen || g_bs_sv > 0 || g_bs_sq > 0; }
+bool orig_due_for(uint32_t) { return orig_due; }
+uint32_t orig_active_key(uint32_t) { return active_key; }
+List orig_stored(uint32_t who, uint32_t key) { auto v = stored[who][key]; v.resize(rules::hide(v.data(), uint32_t(v.size()))); return v; }
+bool orig_store_copy(uint32_t who, uint32_t c) {
+    assert(!orig_busy() && !g_load_now && outfits.count(c));
+    List v = outfits.at(c); ++look_stores;
+    if (on_store && !on_store(who, v)) return false;
+    stored[who][ORIG_APPEARANCE] = v;
+    return true;
+}
+bool orig_backup_slot(uint32_t who, uint32_t key, const List& old, const List& clothes) { assert(who == 2 && key == active_key && !old.empty() && clothes == stored[who][CLOTHES]); return !no_backup && ++backups; }
+bool orig_store_repair(uint32_t who, const List& old, const List& want, uintptr_t actor, uint32_t load, uint32_t, uint32_t key, const List& clothes, bool unplayed) {
+    assert(who == 2 && actor == me && load == g_load_over_gen && key == CLOTHES && !clothes.empty() && unplayed == (g_who_played != who) && old == orig_stored(who, ORIG_APPEARANCE));
+    if (orig_busy() || !orig_backup_slot(who, key, old, clothes)) return false;
+    const auto c = coll_new(); outfits.at(c) = want;
+    const bool done = orig_store_copy(who, c); coll_release(c);
+    return done && orig_sorted(stored[who][ORIG_APPEARANCE]) == orig_sorted(want);
+}
 
 namespace nat { constexpr uint64_t APPLY_INVENTORY_ITEM_TO_PED = 1; }
 namespace vise {
 struct NativeCall {
-    NativeHandle h{}; std::vector<uint64_t> a; bool yes = false, r = false;
-    void push_handle(NativeHandle x) { h = x; } void push_u64(uint64_t x) { a.push_back(x); } void push_bool(bool x) { yes = x; }
-    bool return_bool() const { return r; }
+    NativeHandle h{}; std::vector<uint64_t> a; bool yes = false, r = false; uint64_t u = 0;
+    void push_handle(NativeHandle x) { h = x; } void push_u64(uint64_t x) { a.push_back(x); } void push_u32(uint32_t x) { a.push_back(x); } void push_bool(bool x) { yes = x; }
+    bool return_bool() const { return r; } uint64_t return_u64() const { return u; }
 };
 }
-bool call(uint64_t id, vise::NativeCall& n) {  // one piece goes on over what is worn there, a moment later, unless he is dressed before that
+bool call(uint64_t id, vise::NativeCall& n) {
+    if (id == 0x0E21C2761D0FB0EBull) {  // what the game keeps under a key: a list of its own, only to read
+        assert(n.a.size() == 2 && (n.a[1] == ORIG_APPEARANCE || n.a[1] == CLOTHES));
+        const auto who = uint32_t(n.a[0]);
+        n.u = stored.count(who) ? 7u << 28 | who << 1 | (n.a[1] == ORIG_APPEARANCE) : 0xffffffffu;
+        return true;
+    }
+    // one piece goes on over what is worn there, a moment later, unless he is dressed before that
     assert(id == nat::APPLY_INVENTORY_ITEM_TO_PED && n.a.size() == 2 && n.yes && n.a[0] >> 32 == rules::BASE);
     ++pieces_put;
     const auto h = uint32_t(n.a[0]); const auto p = ped_ptr_by_handle(n.h);
@@ -529,7 +576,49 @@ struct Mem { bool read(uint64_t at, void* out, size_t n) { if (at < uintptr_t(me
 bool abi(std::string&) { return true; }
 bool name_in(uint64_t k, uint64_t like, std::string& why) { assert(like == rules::OWN_MAP); if (no_row) { why = "no row for the picture"; return false; } named.insert(k); return true; }
 }
+// ---- the game's save: a function of the game fills a private copy of everybody's outfits, and that copy is written down
+struct SaveCopy { alignas(8) uint8_t self[0x40]{}, rec[2 * 0x130]{}, of[4 * 0x30]{}; Item pairs[4][256]; } save_copy;
+bool odd_copy;                           // the game lays it out in another way
+uintptr_t save_writer(uintptr_t self, uintptr_t b, uintptr_t c, uintptr_t d) {
+    assert(b == 2 && c == 3 && d == 4 && self == uintptr_t(&save_copy));
+    auto& k = save_copy; k = {};
+    const auto w = [](uint8_t* p, size_t at, auto v) { memcpy(p + at, &v, sizeof v); };
+    w(k.self, 0x10, uintptr_t(k.rec)); w(k.self, 0x18, uint16_t(2));
+    for (uint32_t who = 1, n = 0; who <= 2; ++who) {
+        const auto r = k.rec + (who - 1) * 0x130;
+        w(r, 0, who == 1 ? 0xd058819fu : 0x072b3ff4u); w(r, 0x10, uintptr_t(k.of + n * 0x30)); w(r, 0x18, uint16_t(2));
+        for (const auto key : {ORIG_APPEARANCE, CLOTHES}) {
+            const auto& v = stored[who][key]; const auto o = k.of + n * 0x30;
+            assert(v.size() < 256); std::copy(v.begin(), v.end(), k.pairs[n]);
+            w(o, 0, key); w(o, 8, 256u); w(o, 0x0c, uint32_t(v.size())); w(o, 0x10, uintptr_t(k.pairs[n]) + (odd_copy ? 2 : 0)); ++n;
+        }
+    }
+    return 0x1234;
+}
+#include "vise_wardrobe.hpp"
+void Sleep(unsigned) {}
+namespace vw {
+const uintptr_t RVA_SAVE_OUTFITS = uintptr_t(&save_writer) - g_base, RVA_SAVE_OUTFITS_SLOT = room(8) - g_base;
+const Site SAVE_OUTFITS;
+void save_patch(uintptr_t self, volatile bool& noting);
+void save_patch_guarded(uintptr_t self) { volatile bool noting = false; save_patch(self, noting); }
+bool entry_swap(uintptr_t at, uintptr_t was, uintptr_t now) { if (ptr(at) != was) return false; put(at, now); return true; }
+@HOOK@}
+const uintptr_t SAVE_ENTRY = g_base + vw::RVA_SAVE_OUTFITS_SLOT;
+std::map<uint32_t, std::map<uint32_t, List>> written;                 // the last saved game
+int saves;
+void game_saves() {
+    const auto r = reinterpret_cast<uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t)>(ptr(SAVE_ENTRY))(uintptr_t(&save_copy), 2, 3, 4);
+    assert(r == 0x1234); written.clear(); ++saves;
+    for (uint32_t n = 0; n < 4; ++n) {
+        const auto o = save_copy.of + n * 0x30; uint32_t count = 0, key = 0; memcpy(&key, o, 4); memcpy(&count, o + 0x0c, 4); assert(count <= 256);
+        written[1 + n / 2][key] = List(save_copy.pairs[n], save_copy.pairs[n] + count);
+    }
+}
 // The real file
+#if __has_include("core/own_eyes_save.hpp")
+#include "core/own_eyes_save.hpp"
+#endif
 #include "own_eyes.inc"
 
 double bare[2];                          // for how long the played one and the copy had no eyes at all
@@ -545,20 +634,28 @@ void watch() {
 }
 '''
 
+hook = (src / 'vise_wardrobe.inc').read_text()
+i = hook.index('// ---- the outfits in the save ---')
+world = world.replace('@HOOK@', hook[i:hook.index('// what a saved outfit cannot be without', i)])  # the real way into the game's save
+
 last = r'''
 void choose(int rgb, int act) { material_rgb::irisColour.rgb = rgb; press(act); }
 int way_on(uintptr_t p) { return rules::way_of(eyes_on(p)); }
 bool same_clothes(uintptr_t p, std::vector<uint32_t> want) { std::vector<uint32_t> v; for (const auto& i : worn(p)) v.push_back(rules::plain(i.h)); std::sort(v.begin(), v.end()); std::sort(want.begin(), want.end()); return v == want; }
+bool list_has(const List& v, const std::function<bool(uint32_t)>& what) { return std::any_of(v.begin(), v.end(), [&](const Item& i) { return what(i.h); }); }
 void begin(int way, uint32_t who = 2, bool donor = true, const std::function<void()>& list = {}) {  // list: what else stands in the game's list before he is there
     ai::rows.clear(); ai::count.clear();
+    if (!ptr(SAVE_ENTRY)) put(SAVE_ENTRY, uintptr_t(&save_writer));
+    if (stored.empty()) for (const uint32_t l : {1u, 2u}) for (const auto h : clothes(l, false)) stored[l][h == 0x101 || h == 0x103 ? CLOTHES : ORIG_APPEARANCE].push_back({h, rules::BASE});
     item(rules::OWN, PARENT, 0x82d3, JASON_MAP); item(PARENT, GRAND, 1, 2); item(GRAND, 0, 3, 4);
-    g_cfg.eye_jason = way != 0; g_cfg.eye_jason_way = way;
+    g_cfg.jason_eyes = way != 0; g_cfg.jason_eyes_way = way;
     if (way == 2 && donor) item(OTHER_EYES, 0, 0xe764, 0x794f);
     if (list) list();
     game_starts(who);
 }
 void end() {
     want(outfits.empty(), "no outfit of the game's is left behind");
+    want(!list_has(stored[2][ORIG_APPEARANCE], [](uint32_t h) { return rules::ours(h); }), "what the game keeps of him holds none of ours");
     eye_piece::shutdown();
     want(tex::stock_held == 0 && !pool::g_fault, "his stock picture is given back at the end");
 }
@@ -604,11 +701,11 @@ void nothing(int) {
 void switched(int) {
     begin(1); seconds(3);
     want(way_on(me) == 1, "1: his own eyes");
-    item(OTHER_EYES, 0, 0xe764, 0x794f); g_cfg.eye_jason_way = 2; seconds(5);
+    item(OTHER_EYES, 0, 0xe764, 0x794f); g_cfg.jason_eyes_way = 2; seconds(5);
     want(way_on(me) == 2 && shows(me, COLOUR[2]), "2: the other eyes, with the same colour");
-    g_cfg.eye_jason = false; g_cfg.eye_jason_way = 0; seconds(5);
+    g_cfg.jason_eyes = false; g_cfg.jason_eyes_way = 0; seconds(5);
     want(eyes_on(me) == JASON_EYE && shows(me, COLOUR[2]), "0: his own piece again, the colour on its materials");
-    want(said("OWN EYES: eye_jason=1") == 1 && said("OWN EYES: eye_jason=2") == 1 && said("OWN EYES: eye_jason=0") == 1, "the log says each change once");
+    want(said("OWN EYES: jason_eyes=1") == 1 && said("OWN EYES: jason_eyes=2") == 1 && said("OWN EYES: jason_eyes=0") == 1, "the log says each change once");
     want(bare[0] == 0, "he had eyes the whole time");
     end();
 }
@@ -697,7 +794,7 @@ void odd_donors(int) {
 }
 void no_good_donor(int) {
     begin(2, 2, false, [] { for (const auto id : {FIRST_EYES, OTHER_EYES, LAST_EYES}) item(id, 0, 0xb43c, 0x47a0), rename_worn(id); }); seconds(25);
-    want(eyes_on(me) == JASON_EYE && !pieces_put && said("eye_jason=2 stays off") == 1 && said("7e8e71e1: ") == 1, "none of the three can be copied: that way is off, his own eyes stay");
+    want(eyes_on(me) == JASON_EYE && !pieces_put && said("jason_eyes=2 stays off") == 1 && said("7e8e71e1: ") == 1, "none of the three can be copied: that way is off, his own eyes stay");
     end();
 }
 // The game dresses him: his own eyes are in every outfit it knows.
@@ -774,6 +871,30 @@ void comes_back_bare(int way) {
     dress(me, {{0x51481f61, rules::BASE}, {0x101, rules::BASE}}); const int n = pieces_put; seconds(20);
     want(pieces_put == n, "another head without eyes is nobody's business here");
     end();
+}
+// Coloured, taken back, coloured, taken back: his own ones come back as fast the eleventh time as the first (they took 26 s from
+// the fourth time on, and after nine times they did not come back at all).
+double own_back(uintptr_t p, double most) { const double t = g_now; while (eyes_on(p) != JASON_EYE && g_now - t < most) one(); return g_now - t; }
+void many_resets(int way) {
+    begin(way); seconds(3); build(doll, clothes(2, false), JASONS); f5(true); seconds(4);
+    double worst = 0;
+    for (int i = 1; i <= 11; ++i) {
+        choose(0x202020 + 0x10101 * i, A_PREVIEW_RGB); seconds(4); choose(0, A_RESET);
+        worst = std::max(worst, own_back(doll, 60));
+    }
+    printf("    (his own eyes are back after %.1f s at most)\n", worst);
+    want(worst < 2, "after every Reset the preview has his own eyes at once"); f5(false); seconds(3); end();
+}
+void bare_every_time(int way) {  // the game dresses him from something without eyes again and again
+    begin(way); eye_piece::shutdown(); saved.erase(2); double worst = 0;
+    for (int i = 1; i <= 12; ++i) { dress(me, {{0x1ffa54dc, rules::BASE}, {0x101, rules::BASE}}); worst = std::max(worst, own_back(me, 60)); seconds(20); }
+    printf("    (his own eyes are back after %.1f s at most)\n", worst);
+    want(worst < 5, "he gets his own ones back each time"); end();
+}
+void bare_for_good(int way) {  // something takes them off again at once: there is an end to it
+    begin(way); eye_piece::shutdown(); saved.erase(2); pieces_put = wholes_put = 0; const double t = g_now;
+    while (g_now - t < 600) { if (eyes_on(me)) dress(me, {{0x1ffa54dc, rules::BASE}, {0x101, rules::BASE}}); one(); }
+    printf("    (%d times in ten minutes)\n", pieces_put); want(pieces_put && pieces_put <= rules::Puts::TRIES * rules::Puts::ROUNDS, "no circle");
 }
 void others(int way) {
     begin(way, 1); seconds(20);
@@ -860,14 +981,14 @@ int main(int, char** v) {
     const std::string c = v[1]; const int way = atoi(v[2]);
     const std::map<std::string, void (*)(int)> all{{"colour", colour}, {"nothing", nothing}, {"switched", switched}, {"refused_piece", refused_piece}, {"whole_outfit", whole_outfit},
         {"takes_off", takes_off}, {"no_files", no_files_come}, {"left_out", left_out_by_the_game}, {"no_name", no_name}, {"not_in_an_outfit", not_in_an_outfit}, {"refused_all", refused_all},
-        {"no_donor", no_donor}, {"from_the_parent", from_the_parent}, {"no_parent", no_parent}, {"odd_donors", odd_donors}, {"no_good_donor", no_good_donor}, {"dressed_again", dressed_again}, {"own_outfits", own_outfits}, {"load", load}, {"before_its_turn", before_its_turn}, {"comes_back_bare", comes_back_bare}, {"others", others}, {"other_look", other_look}, {"taken_off", taken_off}, {"taken_off_late", taken_off_late}, {"busy", busy}};
+        {"no_donor", no_donor}, {"from_the_parent", from_the_parent}, {"no_parent", no_parent}, {"odd_donors", odd_donors}, {"no_good_donor", no_good_donor}, {"dressed_again", dressed_again}, {"own_outfits", own_outfits}, {"load", load}, {"before_its_turn", before_its_turn}, {"comes_back_bare", comes_back_bare}, {"many_resets", many_resets}, {"bare_every_time", bare_every_time}, {"bare_for_good", bare_for_good}, {"others", others}, {"other_look", other_look}, {"taken_off", taken_off}, {"taken_off_late", taken_off_late}, {"busy", busy}};
     all.at(c)(way);
     if (bad || (v[3] && !strcmp(v[3], "log"))) for (const auto& l : lines) printf("      %s\n", l.c_str());
     return bad != 0;
 }
 '''
 CASES = [(c, w) for c in ('colour', 'refused_piece', 'whole_outfit', 'takes_off', 'no_files', 'left_out', 'no_name', 'not_in_an_outfit', 'refused_all', 'dressed_again', 'own_outfits', 'load', 'before_its_turn',
-                          'comes_back_bare', 'others', 'other_look', 'taken_off', 'taken_off_late', 'busy', 'from_the_parent', 'no_parent') for w in (1, 2)] + [
+                          'comes_back_bare', 'many_resets', 'bare_every_time', 'bare_for_good', 'others', 'other_look', 'taken_off', 'taken_off_late', 'busy', 'from_the_parent', 'no_parent') for w in (1, 2)] + [
              ('nothing', 0), ('switched', 1), ('no_donor', 2), ('odd_donors', 2), ('no_good_donor', 2)]
 
 
@@ -877,9 +998,7 @@ def main():
     with TemporaryDirectory(prefix='mm-own-eyes-') as d:
         cpp, exe = Path(d) / 'game.cpp', Path(d) / 'game'
         cpp.write_text(game.replace('@REAL@', world) + last)
-        subprocess.run(['clang++', '-std=c++20', '-O1', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-unused-but-set-variable',
-                        '-Wno-missing-field-initializers', '-Wno-ignored-attributes', '-Wno-return-type', '-Wno-dangling-else', '-I', str(src),
-                        '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', str(cpp), '-o', str(exe), '-lpthread'], check=True)
+        subprocess.run([*GAME_FLAGS, str(cpp), '-o', str(exe), '-lpthread'], check=True)
 
         def one(case):
             return case, subprocess.run([str(exe), case[0], str(case[1]), *(['log'] if wanted else [])], capture_output=True, text=True, timeout=100)

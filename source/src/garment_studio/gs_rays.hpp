@@ -12,6 +12,7 @@ namespace mgs {
 class Rays {
 public:
     using Tri = std::array<uint32_t, 3>;
+    static constexpr uint64_t MOST_ENTRIES = 50'000'000;  // (200 MB; a garment as people make them needs a few millions)
     // both lists have to live as long as this
     void build(const std::vector<V3>& pos, const std::vector<Tri>& tri, float cell = 0.02f)
     {
@@ -30,7 +31,22 @@ public:
                 dim_[k] = std::max(1, int(std::min(4000.f, std::ceil((b.hi[k] - lo_[k]) / cell_ + 0.5f))));
                 cells *= size_t(dim_[k]);
             }
-            if (cells <= 1'500'000)
+            if (cells > 1'500'000)
+                continue;
+            // A triangle stands in the list of every cell its box touches. A few thousand as large as the whole garment were
+            // billions of entries: gigabytes, and past 2^32 the count began again at zero, so that the list was too short and
+            // was written behind its end. Larger cells need fewer entries for the same triangles.
+            uint64_t entries = 0;
+            for (size_t t = 0; t < tri.size() && entries <= MOST_ENTRIES; ++t) {
+                Box q;
+                for (uint32_t i : tri[t])
+                    q.add(pos[i]);
+                uint64_t touched = 1;
+                for (size_t k = 0; k < 3; ++k)
+                    touched *= uint64_t(coord(q.hi[k] + 1e-5f, k) - coord(q.lo[k] - 1e-5f, k)) + 1;
+                entries += touched;
+            }
+            if (entries <= MOST_ENTRIES || cells <= 8)
                 break;
         }
         first_.assign(cells + 1, 0);

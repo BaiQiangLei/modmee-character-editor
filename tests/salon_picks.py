@@ -23,6 +23,15 @@ if 'start_dress' not in code:
     code = code.replace('#include <cstring>\n', '#include <cstring>\n#include "core/redress.hpp"\n', 1)
 if 'salon_picks' not in code:
     code = code.replace('bool dress_v2=false,', 'bool dress_v2=false,salon_picks=true,', 1)
+no_cover = '' if 'gt_cover(' not in gate else '''// change_cover.inc has a test of its own (change_cover.py): here as with calm_change=0
+int gt_cover(GtRegs*,const uint8_t*,uint32_t,std::initializer_list<int>,int,uint64_t){return -1;}
+void gt_cover_drop(uintptr_t){}
+'''
+if 'gt_top_note(' in gate:  # piece_on_top.inc has a test of its own too (piece_on_top.py): here as with piece_on_top=0
+    no_cover += '''void gt_top_note(uintptr_t,const uint8_t*,bool){}
+void gt_top_whole(uintptr_t,const uint8_t*,bool){}
+template<class H> void gt_top_over(H,uintptr_t,const uint8_t*){}
+'''
 code = code.replace('#include <cstring>\n', '#include <cstring>\n#include <array>\n#include <atomic>\n#include <memory>\n#include <set>\n', 1)
 code = code.replace('enum State {Hold,On}', 'enum State {Off,Hold,On}', 1)
 code += r"""
@@ -107,7 +116,7 @@ void gt_note_game(uint32_t who,Row pieces,bool from_game){
         g_native_style.observe(real_player_ptr(),g_load_over_gen,pieces,who);
     auto& g=g_gt_game[who];g.actor=real_player_ptr();g.load=g_load_over_gen;g.pieces=std::move(pieces);g.from_game=from_game;g.at=g_now;
 }
-""" + (rule.read_text() if rule.exists() else 'void salon_keep(){}\n') + section(
+""" + (rule.read_text() if rule.exists() else 'void salon_keep(){}\n') + no_cover + section(
     'dressgate.inc', 'void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)\n{', 'void gt_body_safe(') + section(
     'dressgate.inc', 'void gt_copy_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token, uintptr_t ped)\n{', 'void gt_copy_body_safe(') + r"""
 // A request that comes while the mod's tick runs is not answered; the tick puts it right.

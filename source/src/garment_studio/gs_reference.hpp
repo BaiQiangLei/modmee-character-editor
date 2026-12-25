@@ -10,6 +10,7 @@
 // stored size and when they decode as skinned body meshes.
 #pragma once
 #include "gs_fitfile.hpp"
+#include "../core/settings_text.hpp"
 
 namespace mgs::ref {
 
@@ -208,8 +209,9 @@ inline std::vector<fs::path> folders(const fs::path& plugins, const fs::path& ex
 // ---------------------------------------------------------------- an existing AutoFit converter's data (read only)
 // The value of `key=` in an ini text (the last such line wins, as Modmee's own reader does); quotes taken off.
 // Comments (# ;) and [sections] are skipped. Empty: not there.
-inline std::string ini_value(const std::string& text, const std::string& key)
+inline std::string ini_value(std::string text, const std::string& key)
 {
+    modmee::settings_text(text);
     std::string out;
     for (const auto& raw : split(text, '\n')) {
         const std::string l = trim(raw);

@@ -118,6 +118,7 @@ namespace story_body{struct LookProof{static LookProof from(const Items&){return
 std::string g_last_want_dump;std::vector<std::pair<std::string,double>> g_want_recent;
 int g_fail_streak=0,g_dress_waited=0;uint32_t g_src_head=HEAD,g_old_word=0,g_old_hold=0;double g_next=0;bool g_applied_once=false;
 void old_release(){}
+namespace one_place{bool covered(const Items&,const Items&,const Items&,const Items&){return false;}}   // tests/one_place.py
 bool dress(int,const Items& w,const char*){++dressings;body=w;return true;}
 void machine(){
     static int head_rounds=0;

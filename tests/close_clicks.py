@@ -4,6 +4,9 @@ Up to 0.42.5 the tick closed F5 first and took the waiting clicks afterwards: a 
 one tick, and the click was gone. Here the tick's own lines run with the real close gate (wear_ui.inc) and the real lock of the
 menu's thread. The rest of the tick is a stand-in: closed - the clicks are dropped, open - they are done.
 
+And a close that waits for clothes is never forgotten (f5_close_kept=1, 0.42.7): up to 0.42.6 F5 stayed open without a word when
+something changed in those seconds.
+
     python3 tests/close_clicks.py [another tree]
 """
 from pathlib import Path
@@ -42,8 +45,9 @@ code = r"""
 #include <vector>
 #include "core/menu.hpp"
 using CcEv = editor_input::Event;
-struct Config { bool close_clicks = true, panel_handover = true, f5_close_sure = true, pad = true, pad_lock = true; } g_cfg;
+struct Config { bool close_clicks = true, panel_handover = true, f5_close_sure = true, f5_close_kept = true, pad = true, pad_lock = true; } g_cfg;
 void tk_lap(const char*) {}
+namespace script_moves { bool between() { return false; } }  // F5's copy is made again from another script: script_moves.py
 void logf(const char*, ...) {}
 uint64_t g_ms = 1000;
 uint64_t GetTickCount64() { return g_ms; }
@@ -66,7 +70,11 @@ struct {
     uint32_t who = 1, gen = 5, load = 0;
     Set selected;
     struct { Set set; } before;
-    bool current() const { return on; }
+    // (as WdFitting::owner and current: it belongs to this copy, this character, this load and this outfit)
+    bool current() const
+    {
+        return on && g_cc.open && !g_pe.on && g_subj.on && g_subj.ptr == actor && who == g_cc_who && load == g_load_over_gen && gen == g_wd_gen;
+    }
     bool missing(const Outfit&) const { return on; }
 } g_wd_fitting;
 struct { double until = 0; } g_wd_outer;
@@ -102,6 +110,7 @@ void press(const std::vector<CcEv>& evs) {
 """ + the_x + r"""
         done.push_back(e.a);
         if (e.a == 77) g_wd_fitting.on = true, g_wd_fitting.selected.kinds[3] = {77};  // a card: that piece goes on from here
+        if (e.a == 88 || e.a == 89) g_wd_fitting.on = true, g_wd_fitting.gen = ++g_wd_gen, g_wd_fitting.selected.kinds[3] = {e.a};  // another one
     }
     if (at_the_end) g_ccui.ev.push_back(CcEv{4, at_the_end}), at_the_end = 0;
     if (key_esc || ph.b) {
@@ -126,8 +135,11 @@ void step(bool key = false, bool pad = false, bool esc = false, bool b = false) 
 void click(int what, int type = 4) { g_ccui.ev.push_back(CcEv{type, what}); }
 int failed = 0;
 void want(bool right, const char* what) { if (!right) ++failed; printf("%s %s\n", right ? "PASS" : "FAIL", what); }
+bool close_kept = true;
 void fresh() {
     g_cc = {}, g_cc.open = true, g_wd_fitting = {}, g_wd_close_fit = {}, g_cpad = {}, g_cfg = {};
+    g_cfg.f5_close_kept = close_kept;
+    g_wd_gen = 5, g_cc_who = 1, g_load_over_gen = 0, g_subj = {}, g_pe = {}, g_wd_outer = {};
     g_ccui.ev.clear(), done.clear(), toggles = refusals = 0, kept = 0, at_the_end = 0;
     step();  // (what the round before left over)
     toggles = 0;
@@ -143,7 +155,58 @@ template <class F> void busy(F&& f) {
     menu.join();
 }
 int until_closed(int most) { for (int i = 1; i <= most; ++i) { step(); if (!g_cc.open) return i; } return -1; }
+// F5 waits for the piece just picked (card 77), and then something else happens
+int waits_then(void (*change)(), int most = 400) {
+    fresh(); click(77); step(true); step(); step();
+    if (!g_cc.open || !g_wd_close_fit.actor) return -2;
+    change();
+    return until_closed(most);
+}
+int kept_checks(bool kept) {
+    // (what the code of 0.42.6 does with f5_close_kept=0: it forgets the close)
+    auto all = [&](int ticks, int from, int to, const char* what) {
+        want((kept ? ticks >= from && ticks <= to : ticks == -1) && toggles == (kept ? 1 : 0), what);
+    };
+    all(waits_then([] { g_subj.ptr = 8; }), 1, 1, "the copy of the character is made again while F5 waits for a piece: it closes");
+    all(waits_then([] { g_cc_who = 2; }), 1, 1, "... the other character came: it closes");
+    all(waits_then([] { ++g_load_over_gen; }), 1, 1, "... a saved game was loaded: it closes");
+    all(waits_then([] { ++g_wd_gen, g_wd_fitting.on = false; }), 1, 1, "... the outfit changed by itself: it closes");
+    all(waits_then([] { g_cc.cmp = true; }), 1, 1, "... before and after are compared: it closes");
+    all(waits_then([] { g_subj.on = false; }), 1, 1, "... the copy is away: it closes");
+    all(waits_then([] { g_pe.on = true; }), 1, 1, "... a person of the world is being edited: it closes, or asks its question");
+    // another piece is picked: F5 waits for that one, and the whole wait gets no longer
+    int ticks = waits_then([] { click(88); step(); step(); }, 30);
+    want(g_cc.open && ticks == -1, "another piece is picked while F5 waits: it waits for that one");
+    if (kept) want(g_wd_close_fit.actor != 0, "... and the close is still asked");
+    g_wd_fitting.on = false; step();
+    want(kept ? !g_cc.open && toggles == 1 && did({77, 88}) : g_cc.open, kept ? "... and closes when it is on" : "... and has forgotten the close");
+    all(waits_then([] { click(88); step(); }), 150, 180, "... or three seconds after F5 was pressed, when it does not go on");
+    // somebody picks one piece after the other
+    fresh(); click(77); step(true);
+    for (ticks = 1; g_cc.open && ticks < 900; ++ticks) { if (ticks % 20 == 0) click(88 + ticks / 20 % 2); step(); }
+    want(kept ? ticks <= 186 && toggles == 1 : ticks == 900, "one piece after the other: F5 closes three seconds after it was pressed");
+    // many extra layers
+    fresh(); g_wd_outer.until = g_now + 14; click(77); step(true);
+    ticks = until_closed(1200);
+    want(kept ? ticks > 270 && ticks <= 302 : ticks > 800, "extra layers that take 14 seconds: F5 closes after five");
+    // a second press skips the wait, also in the tick in which something changes
+    fresh(); click(77); step(true); step(); click(88); step(); step(); step(true); step();
+    want(kept ? !g_cc.open && toggles == 1 : true, "pressed again after another piece was picked: it closes at once");
+    fresh(); click(77); step(true); step(); ++g_wd_gen, g_wd_fitting.gen = g_wd_gen; step(true);
+    want(kept ? !g_cc.open && toggles == 1 : true, "... also in the very tick");
+    // what F5 asks stays a question: it does not close over it
+    fresh(); refusals = 1; click(77); step(true); step(); g_pe.on = true;
+    for (int i = 0; i < 30; ++i) step();
+    want(g_cc.open && toggles == (kept ? 1 : 0), "changes of a person that are not saved: F5 asks once and stays open");
+    // closed by something else while it waited: nothing is left over that would close the next one
+    fresh(); click(77); step(true); step(); g_cc.open = false; step(); step(); g_cc.open = true; g_wd_fitting.on = false;
+    for (int i = 0; i < 30; ++i) step();
+    want(g_cc.open && toggles == 0, "F5 was closed by something else meanwhile: the next one stays open");
+    return failed != 0;
+}
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "kept") return kept_checks(true);
+    if (argc > 1 && std::string(argv[1]) == "forgotten") { close_kept = false; return kept_checks(false); }
     const bool old = argc > 1;  // close_clicks=0
     fresh(); g_cfg.close_clicks = !old;
     click(11); click(12); step(true);
@@ -247,6 +310,10 @@ with tempfile.TemporaryDirectory(prefix="modmee-close-clicks-") as tmp:
                     "-I", str(src), str(file), "-o", tmp + "/test"], check=True)
     now = subprocess.run([tmp + "/test"], timeout=60).returncode
     old = subprocess.run([tmp + "/test", "old"], timeout=60).returncode
+    kept = subprocess.run([tmp + "/test", "kept"], timeout=60).returncode
+    forgotten = subprocess.run([tmp + "/test", "forgotten"], timeout=60).returncode
 assert now == 0, "with close_clicks=1"
 assert old == 0, "with close_clicks=0"
-print("PASS a click made together with F5 counts, and F5 always closes")
+assert kept == 0, "with f5_close_kept=1"
+assert forgotten == 0, "with f5_close_kept=0"
+print("PASS a click made together with F5 counts, F5 always closes, and a close that waits for clothes is not forgotten")

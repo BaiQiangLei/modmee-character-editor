@@ -85,9 +85,16 @@ void cc_start_step(const char* what)
     full_snapshot(step);
     step.what=what;
 }
+// Saved characters are put on from their own page and (place_loads) from their places on the Character page. Up to 0.42.6 Enter on
+// a place there was always told to wait, whatever went on: the line below knew their own page only. A click did not even get as far as
+// this (thumbs.inc tb_card_keys).
+bool cc_saved_page()
+{
+    return g_cc.page==P_SAVED || (g_cfg.place_loads && g_cc.page==P_WHO && cc_ui3_on());
+}
 bool cc_saved_ready()
 {
-    if (g_pe.on || g_cc.cmp || g_cc.page!=P_SAVED || (g_cc_who!=PERSCHAR_LUCIA && g_cc_who!=PERSCHAR_JASON) || g_load_screen ||
+    if (g_pe.on || g_cc.cmp || !cc_saved_page() || (g_cc_who!=PERSCHAR_LUCIA && g_cc_who!=PERSCHAR_JASON) || g_load_screen ||
         g_load_now || su_look_busy(false) || g_su_surp.on || lc_unconfirmed() || fc_pending() ||
         (g_doll.want && (g_doll.model || (g_doll.want_who && g_doll.want_who!=g_cc_who)))) {
         g_cc_note="Wait for the current character change to finish.";
@@ -148,7 +155,7 @@ bool cc_prepare_items(const modmee::Document& doc,int part,WearSet& selected)
 }
 void cc_load_part(int n)
 {
-    if (!cc_saved_ready()) return;
+    if (!cc_saved_ready() || slotsave::wait_for(n)) return;
     const int part=cc_options().part;
     if (part==saved_part::All) { cc_slot_load(n); return; }
     if (part<1 || part>=saved_part::Count || g_wear_cross || g_bs_on || g_subj.cross) {

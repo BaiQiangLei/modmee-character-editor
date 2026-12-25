@@ -56,7 +56,8 @@ struct Dresses{uint64_t n=0;uint64_t note(uintptr_t){return ++n;}} g_other_dress
 SRWLOCK g_gt_mx;
 std::atomic<DWORD> g_gt_mx_owner{0},g_gt_inside_tid{0};
 std::atomic<uint32_t> g_gt_busy{0},g_gt_own_seen{0},g_gt_faults{0},g_gt_calls{0},g_gt_other_amid{0},g_gt_tick_no{0},g_gt_me_missed{0};
-std::atomic<uint32_t> g_gt_tops{0},g_gt_other_tops{0};
+std::atomic<uint32_t> g_gt_tops{0},g_gt_other_tops{0},g_gt_copy_tops{0};
+std::atomic<uint64_t> g_gt_top_last{0};
 std::atomic<bool> g_gt_own_far{false};
 std::atomic<uintptr_t> g_gt_copy_missed{0},g_pg_missed{0};
 uint32_t g_gt_waited=0;

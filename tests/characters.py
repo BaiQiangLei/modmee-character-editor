@@ -169,7 +169,7 @@ with TemporaryDirectory() as tmp:
     print('PASS the same model again: refused while installed or kept, accepted after Remove waits for the next game start')
     for name in REFERENCES:(d/(name+'.zdd')).write_bytes(b'wrong resource')
     try:load_rig(d,'fr1')
-    except ValueError as e:assert 'Wrong reference' in str(e)
+    except ValueError as e:assert 'not the one of game version 1.0.2.1' in str(e)
     else:raise AssertionError('Wrong game resources accepted')
 print('PASS eight import slots, 32 incomplete catalogues, 64 distinct keys, rollback, occupied slots, 48 changed assets, 40 invalid mesh fields, selection and rig guards')
 

@@ -169,7 +169,7 @@ struct Handle {int lo=1,hi=2;bool valid() const{return lo!=0;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
 const WearSet* wd_confirmed_for_save(const WearSet*);
-struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false,refused_outfit=true,f5_close_sure=true,look_stays=true,game_jewels=true,pages_beside=false,saved_cut=true;}g_cfg;
+struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false,refused_outfit=true,f5_close_sure=true,f5_close_kept=true,look_stays=true,game_jewels=true,pages_beside=false,game_outfit_wins=true,saved_cut=true;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;Handle h;}g_subj;
@@ -4688,7 +4688,7 @@ void refused_close(){
     layer1021::enabled=true;
     forcedOverlap=true;
     for(int mode=0;mode<2;++mode) for(int sure=1;sure>=0;--sure){
-        g_cfg.f5_close_sure=sure;
+        g_cfg.f5_close_sure=g_cfg.f5_close_kept=sure;    // (f5_close_kept, 0.42.7, alone closes F5 here too)
         wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
         gate=keep=g_wear_cross=g_pe.on=g_subj.cross=g_cc.cmp=false;g_gt_game.clear();
         CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=PERSCHAR_LUCIA;sex=1;
@@ -4738,7 +4738,7 @@ void refused_close(){
         assert(wd_exact_same(worn,base) && !wd_exact_same(worn,street));
         g_wd_exact={};g_wd_keep_kick=0;
     }
-    g_cfg.f5_close_sure=true;
+    g_cfg.f5_close_sure=g_cfg.f5_close_kept=true;
     // the player picks something else before the refusal is known: the waiting close is about clothes that are gone
     wd_copy_reset();layer1021::enabled=forcedOverlap=false;
     g_wear={};g_wd_seen.clear();g_subj={};g_cc={};worn.clear();playerList.clear();g_gt_game.clear();

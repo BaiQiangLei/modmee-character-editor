@@ -137,6 +137,7 @@ bool apply_request(Handle,std::pair<uint64_t,uint64_t> id){
     body=w; return true;
 }
 """ + (fix if fix else "namespace copied_head { void tick(){} }") + r"""
+template<class H> void gt_top_over(H,uintptr_t,const uint8_t*){}  // piece_on_top.inc has a test of its own (piece_on_top.py)
 void gate_queue(){
     const auto discard_pending=[&]{ g_gt_pend=-1; };
 """ + section(gate, "    // An outfit requested during a cinematic fade", "    // copies of the played character: gone") + r"""

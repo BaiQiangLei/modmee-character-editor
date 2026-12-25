@@ -22,10 +22,10 @@ struct Ask{
     enum What { Session, Search, Listing, File, Paste, Address, SignOut } what=Session;
     string query,cursor;
     int sort=0;
-    fs::path plugins;     // Search: the imported characters lie there, the page says how many
+    fs::path plugins;     // Search: the imported characters lie there, the page says how many. Listing, File: the downloaded models
     fs::path window;      // Session: the program of Modmee's sign-in window. A package may come without it
     fs::path profile;     // SignOut, without that program: the window's own folder (marker.hpp)
-    string id,check;      // Listing: which model, and the fingerprint of what the player read. Address: which model
+    string id,check;      // Listing: which model, and the fingerprint of what the player read. Address, File: which model
     Token token;          // Address: the player's own
     Delivery file;        // File: where it lies (delivery.hpp: locate)
     string listing;       // File: the site's own answer about the model, kept beside the file for the converter
@@ -166,6 +166,7 @@ inline void download(Public& net,const Ask& ask,const Job& job){
     const long long size=ask.file.size,whole=size>0?size:(long long)MaxModel;
     const auto half=[&]{fail(ask.file.gltf?"Incomplete glTF archive.":"Incomplete GLB.");};
     job.step(35,what);
+    if(!ask.plugins.empty())needRoom(ask.plugins,uint64_t(std::max(size,0ll)),ask.id);  // (0.42.7; an archive says its own size, not the model's)
     const auto jobs=ask.into.parent_path();
     if(!ask.into.is_absolute()||is_link(jobs)||is_link(jobs.parent_path()))fail(disk);
     std::error_code ec;
@@ -220,6 +221,7 @@ inline void work(Outside& out,Task& task,const Ask& ask){
             break;
         case Ask::Listing:
             if(!ident(ask.id,false))fail("Invalid model selection.");
+            if(!ask.plugins.empty())needRoom(ask.plugins,0,ask.id);  // 0.42.7: said now and not after the whole download
             job.step(5,"Rechecking author and conditions");
             page.listing=net.api(false,"/v3/models/"+ask.id,"GET",{});
             page.cards.push_back(recheck(json::parse(page.listing),sketchfab,ask.id,ask.check));

@@ -9,6 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 
+import _slots
+
 root = Path(__file__).resolve().parents[1]
 src = root / "source" / "src"
 read = lambda n: (src / n).read_text()
@@ -149,7 +151,7 @@ modmee::Asker& g_folders = *new modmee::Asker;
 CcView v;
 // ---- 1 and 2: the saved characters, of the character edited and of everybody (creator.inc)
 namespace saved {
-""" + street + slow(part(creator, "struct CcSlot {", "struct SlotEdit {") + part(creator, "std::vector<CcSlot> g_cc_slots;", "void cc_start_name(int n)") +
+""" + _slots.IDLE + street + slow(part(creator, "struct CcSlot {", "struct SlotEdit {") + part(creator, "std::vector<CcSlot> g_cc_slots;", "void cc_start_name(int n)") +
            part(creator, "struct PeSlot {", "void pe_look_pick(int i);")) + r"""
 void looks() {
 """ + slow(part(creator, "\n", 'cc_row(v, 2, who + "\'s saved characters");', 'v.keys = "Enter: load   Ctrl+F: copy face')) + r"""

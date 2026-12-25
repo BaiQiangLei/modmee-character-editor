@@ -114,8 +114,10 @@ std::string fc_person_donor(const CcRow& r, FcDonor& d)
             return "Move within 4 m of a person first.";
         donor.items = capture(person);
         std::string why;
-        if (donor.items.size() < 3 || model_child(donor.model) || !src_adult(donor.items, p, donor.model, why))
+        if (donor.items.size() < 3 || model_child(donor.model) || !src_adult(donor.items, p, donor.model, why)) {
+            logf("nearest person: model %016llx, %.1f m away, is refused - %s", static_cast<unsigned long long>(donor.model), distance, why.empty() ? "a child's model, or too few pieces to read" : why.c_str());
             return "This person could not be checked as an adult. Nothing changed.";
+        }
         if (const std::string no = group_nearest(donor.model); !no.empty())
             return no;
         if (!person_known(donor.model)) {  // their record: the face is checked through it from now on (and after a restart)
@@ -147,6 +149,8 @@ std::string fc_person_donor(const CcRow& r, FcDonor& d)
 // head) it wears, else its own face's shape (the face sliders alone, on the character's own face)
 std::string fc_slot_donor(int n, FcDonor& d)
 {
+    if (slotsave::busy(n))
+        return "That character is still being saved. Try again in a moment.";
     FILE* f = _wfopen(cc_slot_file(n).c_str(), L"rb");
     if (!f)
         return "That saved character is gone.";

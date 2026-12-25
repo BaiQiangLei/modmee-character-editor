@@ -22,6 +22,7 @@
 #include "gs_furrvi.hpp"
 #include "gs_export.hpp"
 #include "gs_gamefiles.hpp"
+#include "gs_tools.hpp"
 #include "../models/service.hpp"
 #include "../models/wire.hpp"
 #include <chrono>
@@ -431,13 +432,14 @@ bool ini_on(const fs::path& plugins, const char* key, bool otherwise)
 }
 // Fit a garment. modmee.ini garment_fit=0 places it the way 0.42.0 did; so does a fit that fails the new way, with a note.
 // garment_muscles=0 binds it as 0.42.1 did: to the four strongest joints of the skin, 72 a garment.
+// garment_over=0 fits on the bare skin what the plan wants over other clothes, as before 0.42.7.
 pipe::FitOut fit_it(const Plan& plan, const fs::path& plugins, const Job& job)
 {
     if (!ini_on(plugins, "garment_fit", true))
         return pipe::fit(plan, plugins, job, true);
     std::string why;
     try {
-        return pipe::fit(plan, plugins, job, false, ini_on(plugins, "garment_muscles", true));
+        return pipe::fit(plan, plugins, job, false, ini_on(plugins, "garment_muscles", true), ini_on(plugins, "garment_over", true));
     } catch (const Cancelled&) {
         throw;
     } catch (const std::exception& e) {  // (whatever it was: the old way is still there)
@@ -467,22 +469,14 @@ int run(const Args& a)
         if (const int rc = furrvi_first(a, plugins, jobdir, job); rc >= 0) return rc;
         if (a.cmd=="avatar") {
             // Only the explicit character confirmation can submit this job. Hub previews never have a file.
-            auto option=[](const char* key) {
-#ifdef _WIN32
-                wchar_t path[2048]{};
-                auto n=GetEnvironmentVariableW(from_u8(key).c_str(),path,2048);
-                return n&&n<2048?fs::path(path):fs::path{};
-#else
-                const char* p=std::getenv(key);
-                return p?fs::path(p):fs::path{};
-#endif
-            };
-            auto python=option("MODMEE_MODEL_PYTHON"),pack=option("MODMEE_CHARACTER_PACK"),rig=option("MODMEE_FR1_RIG");
-            if(!python.is_absolute()||!pack.is_absolute()||!rig.is_absolute()||pack.filename()!="pack.py"||
-               !fs::is_regular_file(python)||!fs::is_regular_file(pack)||!fs::is_directory(rig)||is_link(pack)||is_link(rig)) {
-                log_line("avatar: the character tools are not set up (GARMENT-STUDIO.md, Character import)");
-                fail("Character import needs its optional setup (Python with the character tools and six decoded rig files): see Playable characters in GARMENT-STUDIO.md. Garments work without it.");
+            // Each of the three settings is looked at by itself, so that the answer names the one to mend (gs_tools.hpp).
+            const tools::Found set=tools::find(plugins,tool_path("MODMEE_MODEL_PYTHON"),tool_path("MODMEE_CHARACTER_PACK"),tool_path("MODMEE_FR1_RIG"));
+            const auto &python=set.python,&pack=set.pack,&rig=set.rig;
+            if(!set.wrong.empty()) {
+                log_line("avatar: "+set.wrong);
+                fail(set.wrong);
             }
+            if(set.own_rig)log_line("avatar: the body files are the ones Modmee made itself (Custom clothing, Game files)");
             const auto src=from_u8(trim(read_text(jobdir/"source.txt",4096)));
             auto info=pipe::parse_inspect(read_text(jobdir/"inspect.txt",1<<20));
             uint64_t n=0;
@@ -503,8 +497,7 @@ int run(const Args& a)
             int rc=run_capture(python,args,output,600,&job);
             if(rc!=0){
                 if(rc==-2)fail("Conversion timed out. Check Imported characters first, then try a simpler mesh.");
-                if(output.find("ModuleNotFoundError")!=std::string::npos)
-                    fail("Check the tools folder and install NumPy, SciPy and Pillow in the configured Python environment. User-site packages are disabled.");
+                if(const std::string why=tools::missing_package(output);!why.empty())fail(why);
                 auto pos=output.rfind("Import failed - ");
                 if(pos!=std::string::npos){
                     auto msg=output.substr(pos+16,220);
@@ -512,7 +505,7 @@ int run(const Args& a)
                     // A reason without readable text (#95: "Import failed - " alone) showed as "Garment".
                     bool readable=false;
                     for(unsigned char c:msg)readable|=(c>='0'&&c<='9')||(c>='A'&&c<='Z')||(c>='a'&&c<='z');
-                    if(readable&&msg.find_first_of("/\\")==std::string::npos)fail(label_text(msg,180));
+                    if(readable&&msg.find_first_of("/\\")==std::string::npos)fail(tools::reason(msg));
                 }
                 fail("Character import stopped. Check Imported characters and run pack.py --check for details.");
             }
@@ -733,8 +726,11 @@ int run(const Args& a)
             if (a.cmd == "remove") {
                 lib::remove(plugins, sex, a.get("--id"));
                 say("OK", "remove " + a.get("--id"));
-            } else
-                say("OK", "restore " + lib::restore_last(plugins, sex));
+            } else {
+                bool changed = false;
+                const std::string id = lib::restore_last(plugins, sex, split(a.get("--worn"), ','), &changed);
+                say("OK", "restore " + id + (changed ? " in its place" : ""));
+            }
             return 0;
         }
         say("FAIL", "unknown command: the Modmee files are from different versions, install the complete package");
@@ -769,7 +765,7 @@ int main(int argc, char** argv)
     std::vector<std::string> v(argv + 1, argv + argc);
 #endif
     if (v.size() == 1 && v[0] == "--version") {
-        puts("Modmee Garment Studio 1 (0.42.6)");
+        puts("Modmee Garment Studio 1 (0.42.7)");
         return 0;
     }
 #ifdef MGS_TEST_PINS

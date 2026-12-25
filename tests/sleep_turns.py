@@ -80,6 +80,8 @@ bool story_ok(uint32_t who,const List& l){  // whole, and nothing of the other p
     const auto s=story_body::inspect(l);
     return !s.mixed(who) && s.f.h && s.h.h==body_head && s.u.h && s.l.h;
 }
+// Nothing of the look comes in late here (tests/bed_look.py).
+namespace bed_look{struct Have{bool operator==(const Have&)const=default;const char* news(const Have&)const{return "";}};Have have(uint32_t){return {};}void shape(uint32_t,uintptr_t){}}
 """ + section(gate, "struct ShowerOutfit {", "// May the gate change what the game puts on the played one now?") + section(
     gate, "struct ActivityPlan {", "bool gt_copy_activity(") + section(
     gate, "bool activity_answer(", "// game_layers() is also false") + r"""

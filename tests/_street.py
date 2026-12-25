@@ -6,6 +6,8 @@ tree that has them, group_pick.inc with group_pick_menu.inc. Made up: the game (
 threads) and what a press does in the end, which asks for the record of the model as the real code does."""
 from pathlib import Path
 
+import _slots
+
 root = Path(__file__).resolve().parents[1]
 src = root / "source" / "src"
 creator, plugin, pages = ((src / n).read_text() for n in ("creator.inc", "plugin.cpp", "pages_beside.inc"))
@@ -105,8 +107,8 @@ uint32_t g_cc_who = PERSCHAR_LUCIA;
 bool cc_other() { return g_cc_who != PERSCHAR_LUCIA; }
 std::string g_cc_note;
 uint64_t DEFAULT_SOURCE_MODEL = 0x77;  // (the built-in person: group_pick.py makes the group hers)
-struct { bool street_looks = true, enabled = false, picked = true, picked_seen = true, source_clothes = false; uint64_t src_model = 0, head_model = 0; uint32_t src_kit = 0;
-         bool group_people = true, head_copy_stays = true, copy_head_body = false; int copy_mode = 0; } g_cfg;
+struct { bool street_looks = true, save_keeps_look = true, enabled = false, picked = true, picked_seen = true, source_clothes = false; uint64_t src_model = 0, head_model = 0; uint32_t src_kit = 0;
+         bool group_rows = true, head_copy_stays = true, copy_head_body = false; int copy_mode = 0; } g_cfg;
 std::vector<std::pair<std::string, std::string>> g_people{{"known_a", "Known A"}, {"known_b", "Known B"}};
 namespace vise::game { uint64_t model_hash64(const char* s) { return std::string(s) == "known_a" ? 0xA1 : std::string(s) == "known_b" ? 0xB1 : 0; } }
 const std::vector<uint64_t>& cc_people_hashes() { static const std::vector<uint64_t> h{0xA1, 0xB1}; return h; }
@@ -130,8 +132,8 @@ bool model_child(uint64_t m) { return m == KID; }
     (fn(plugin, "void group_switch()") if group else "void group_switch() {}\nbool group_back() { return false; }\n") + r"""
 // ---- the look worn now
 List g_src_items;
-enum class OlState { Off, Find, On };
-struct { OlState st = OlState::Off; uint64_t model = 0; List items; std::string label, prev_label; } g_ol;
+enum class OlState { Off, Find, On, Hold, Apply, Back };
+struct { OlState st = OlState::Off; uint64_t model = 0; List items; std::string label, prev_label; bool read_only = false; } g_ol;
 bool ol_on() { return g_ol.st == OlState::On; }
 bool ol_busy();
 bool his_copy_stands = false;  // the copy his last look was read from is not deleted yet: ol_ask takes nothing meanwhile
@@ -140,7 +142,7 @@ enum class Stage { Ready, WaitModel, BuildSrc } g_stage = Stage::Ready;
 uint32_t g_who_played = PERSCHAR_LUCIA;
 struct Asked { int kind = -1; uint64_t model = 0; std::string label; } asked;
 bool busy_at_once = false;  // group_pick.py runs his look machine as well: the press itself makes it busy (ol_ask)
-bool ol_busy() { return g_ol.st == OlState::Find || (busy_at_once && asked.kind != -1); }
+bool ol_busy() { return (g_ol.st != OlState::Off && g_ol.st != OlState::On) || (busy_at_once && asked.kind != -1); }
 void ol_ask(int kind, uint64_t model, const std::string& label) {
     if (ol_pick_blocked()) { g_cc_note = "Still busy with the last choice: try in a moment."; return; }
     asked = {kind, model, label};
@@ -212,16 +214,19 @@ std::string cc_look_name();
 std::string cc_head_name();
 void street_write(FILE*);
 """ + part(creator, "enum class CcPlaced", "uint32_t g_character_revision[2]{};").replace("FILE* cc_save_text", "FILE* cc_save_text_unused") + \
-    fn(creator, "int cc_look_now()\n{") + fn(creator, "std::string cc_look_name()\n{") + r"""
+    fn(creator, "int cc_look_now()\n{") + maybe(creator, "uint64_t cc_look_coming()\n{", "std::string cc_look_name()\n{") + \
+    fn(creator, "std::string cc_look_name()\n{") + r"""
 std::string cc_head_name() { return ""; }
 """ + fn(creator, "void cc_pick_person(int k)\n{") + (street or "void street_write(FILE*) {}\n") + r"""
 """ + part(pages, "struct PageLines {", "#ifdef MODMEE_LOCAL_GARMENTS") + part(creator, "struct CcSlot {", "struct SlotEdit {") + r"""
 std::vector<CcSlot> g_cc_slots;
 fs::path cc_slot_file(int n) { return g_dir / "modmee_saved" / ("character_" + std::string(cc_other() ? "072b3ff4_" : "d058819f_") + std::to_string(n) + ".txt"); }
-struct CcSlotText { int n = 0; std::string text; };
+""" + (part(creator, "struct CcSlotFacts {", "std::vector<CcSlotText> cc_slots_read(") if "struct CcSlotFacts {" in creator else
+      "struct CcSlotText { int n = 0; std::string text; };\n") + r"""
 unsigned g_cc_slots_news = 0;
 std::string text(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
-""" + fn(creator, "void cc_slots_take(const std::vector<CcSlotText>& got)") + r"""
+""" + _slots.IDLE + (fn(creator, "CcSlot cc_slot_of(const CcSlotText& t)") if "CcSlot cc_slot_of(" in creator else "") + \
+    fn(creator, "void cc_slots_take(const std::vector<CcSlotText>& got)") + r"""
 void cc_slots_scan() {
     std::vector<CcSlotText> got;
     for (int n = 1; n <= 40; ++n) if (fs::exists(cc_slot_file(n))) got.push_back({n, text(cc_slot_file(n))});

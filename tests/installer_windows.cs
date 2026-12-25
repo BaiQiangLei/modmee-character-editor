@@ -359,7 +359,7 @@ class InstallerTests
             "payload count, no file of VISE, no download program and no character.bin");
         ours=ours.Select(f=>f.Substring(7)).ToArray();
         ShapeChecks();
-        ProgramChecks("modmee_garment.exe",11);
+        ProgramChecks("modmee_garment.exe",12);
         ProgramChecks("modmee_online.exe",1);
         LackChecks(data,"modmee_garment.exe",false,"modmee_garment.exe");
         LackChecks(data,"a blocked modmee_garment.exe",true,"modmee_garment.exe");

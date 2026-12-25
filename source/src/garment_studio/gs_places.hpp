@@ -27,6 +27,8 @@ public:
         std::function<PlaceList(const PlaceList&)> imports;    // Modmee's own import folder in them, when it is there
         std::function<uint32_t()> letters;                     // the drive letters in use (bit 0: A)
         std::function<bool(int)> drive;                        // a drive to show: fixed or removable
+        // 0.42.7: a question that still has no answer when it would be asked again, for the log (once in a game)
+        std::function<void(const std::string&)> silent = {};
     };
     using Give = std::function<bool(std::function<void()>)>;   // false: there is no thread, the caller asks here and now
     static constexpr double AGAIN = 3000;                      // ms: asked again
@@ -38,7 +40,7 @@ public:
     {
         const auto b = board_;
         const auto a = asks_;
-        if (due(folders_at_, now) && !b->folders_asked.exchange(true))
+        if (due(folders_at_, now) && !under_way(b->folders_asked, folders_named_, "Windows' answer for Downloads, Documents and Desktop"))
             ask(give, [a, b] {
                 Guard g{b->folders_asked};
                 PlaceList f = a->folders();
@@ -50,7 +52,7 @@ public:
                 std::lock_guard lk(b->mx);
                 b->imports = std::move(i);
             });
-        if (due(letters_at_, now) && !b->letters_asked.exchange(true))
+        if (due(letters_at_, now) && !under_way(b->letters_asked, letters_named_, "the question for the drive letters"))
             ask(give, [a, b] {
                 Guard g{b->letters_asked};
                 const uint32_t l = a->letters();
@@ -63,7 +65,8 @@ public:
             letters = b->letters;
         }
         for (int i = 0; i < 26; ++i)
-            if (letters >> i & 1 && due(drive_at_[size_t(i)], now) && !b->drive_asked[size_t(i)].exchange(true))
+            if (letters >> i & 1 && due(drive_at_[size_t(i)], now) &&
+                !under_way(b->drive_asked[size_t(i)], drive_named_[size_t(i)], std::string("drive ") + char('A' + i) + ":"))
                 ask(give, [a, b, i] {
                     Guard g{b->drive_asked[size_t(i)]};
                     const bool show = a->drive(i);
@@ -106,6 +109,15 @@ private:
         at = now;
         return true;
     }
+    // Its last question has no answer yet: it is not asked a second time, and the log says so once.
+    bool under_way(std::atomic<bool>& asked, bool& named, const std::string& what) const
+    {
+        if (!asked.exchange(true))
+            return false;
+        if (!std::exchange(named, true) && asks_->silent)
+            asks_->silent(what);
+        return true;
+    }
     template <class F> static void ask(const Give& give, F job)
     {
         const auto safe = [job] {
@@ -120,6 +132,8 @@ private:
     std::shared_ptr<const Asks> asks_;
     std::shared_ptr<Board> board_ = std::make_shared<Board>();
     double folders_at_ = -1, letters_at_ = -1;
+    bool folders_named_ = false, letters_named_ = false;
+    std::array<bool, 26> drive_named_{};
     std::array<double, 26> drive_at_ = [] {
         std::array<double, 26> a;
         a.fill(-1);

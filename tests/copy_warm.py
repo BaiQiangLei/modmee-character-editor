@@ -118,7 +118,7 @@ bool model_outfit_loaded(uint32_t mid, const IdOut&) { return memory.count(0xE00
 void ol_word_drop(uint16_t& w) { if (w) words.erase(w); w = 0; falls_out(); }
 
 // ---- the rest of the plugin, as far as these steps call it
-struct { bool copy_warm = true; } g_cfg;
+struct { bool copy_warm = true, hold_again = true; } g_cfg;
 struct { bool open = false; } g_cc;
 struct { bool on = false; uint32_t who = 0, real_who = 0; } g_subj;
 struct { bool on = false; } g_pe;
@@ -169,7 +169,7 @@ void doll_tick()
         g_subj = {true, d.who, g_who_played}, d.mir = 1;
         return;
     }
-    const bool gone = !exists(d.h), relook = false;
+    const bool gone = !exists(d.h), relook = false, moves = false;
     const uint64_t look_to = 0;
 ''' + dressing + r'''
     if (!d.want || !g_cc.open || gone) {

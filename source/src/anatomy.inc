@@ -272,7 +272,11 @@ void bn_dress(std::vector<Item>& w, const std::vector<Item>* cur, uint32_t who, 
             if (low)
                 put({low, zb::PLAIN_VARIANT});
         }
-        if (bn_lower_in(w) && !std::any_of(w.begin(), w.end(), [](const Item& i) { return bn_pubic(i.h); }))
+        // 0.42.7: with somebody's look on Jason never BN_HAIR. It is a piece of Lucia's own body: his body does not keep it, and
+        // the check behind a look in F5 took it for the other lead's body, so the first press on a woman's look was refused
+        // ("the composed outfit lost the selected body"). A second press worked. (A swapped body is really hers: as before.)
+        const bool his_look = who == PERSCHAR_JASON && !own && cur && !g_bs_on;
+        if (!his_look && bn_lower_in(w) && !std::any_of(w.begin(), w.end(), [](const Item& i) { return bn_pubic(i.h); }))
             put({BN_HAIR, zb::PLAIN_VARIANT});
     }
     // The man's piece: the nearest tone the game takes now. One

@@ -1,8 +1,8 @@
-# Modmee 0.42.6 editor guide
+# Modmee 0.42.7 editor guide
 
 **Thank you to [worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) and the WorldSmith contributors.** Their camera and distance targeting, tracking of displaced clothing, multilingual search, numeric entry and step controls, regional shape weighting and checks for module dependencies and exports inspired all six changes. Modmee implements these methods with its own editor, actor checks and packaging tools. No WorldSmith artwork or binaries are included.
 
-Open **F5 → Settings → Credits** to see the credit in the editor. The [full notice](https://github.com/Modmee/modmee-character-editor/blob/v0.42.6/NOTICE-worldsmith.md) is also in `Licenses/NOTICE-worldsmith.md` in the Universal ZIP. Modmee retains the research credits for **KLVS and Z-ROX**. The importers for characters and clothes build on **[VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots** (MIT, `Licenses/NOTICE-vicepeds.md`).
+Open **F5 → Settings → Credits** to see the credit in the editor. The [full notice](https://github.com/Modmee/modmee-character-editor/blob/v0.42.7/NOTICE-worldsmith.md) is also in `Licenses/NOTICE-worldsmith.md` in the Universal ZIP. Modmee retains the research credits for **KLVS and Z-ROX**. The importers for characters and clothes build on **[VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots** (MIT, `Licenses/NOTICE-vicepeds.md`).
 
 **LMB performance warning.** Installing or repairing on supported LMB setups disables the bundled lock, job queue and frame heap optimizations for **every launch from the selected folder** until reverted. Setup may also disable conflicting recomp sync. FPS may drop. This release has no FPS fix or live performance results.
 
@@ -37,11 +37,13 @@ Open **F5 → Clothes → Custom clothing**. See [the garment guide](GARMENT-STU
 
 ## Other people of a group
 
-Many entries of **F5 → Someone's look** stand for a whole group of people with one name, and an entry gives you one of them. **The rows to choose another one are switched off in 0.42.6.** Seen wrong in the game on 24 December 2026: the game made none of the other people of a group. F5 said so and stayed as it was.
+Many entries of **F5 → Someone's look** stand for a whole group of people with one name, and an entry gives you one of them. Since 0.42.7 you can choose another one. Seen right in the game on 24 December 2026.
 
-`group_people=1` in `modmee.ini` shows the rows all the same. This is how they are meant to work: press such an entry once, and **Next person of this group** and **Previous one** stand under it, with the number of the person ("3 of 40"). They show the others in F5, one after another. Nothing is put on yet. **Put this one on** puts on the person you see, or the part your **Copy** mode names. **Stop looking** or Esc brings F5's own copy back.
+Press such an entry once, and **Next person of this group** and **Previous one** stand under it, with the number of the person ("3 of 40"). They show the others in F5, one after another. Nothing is put on yet. **Put this one on** puts on the person you see, or the part your **Copy** mode names. **Stop looking** or Esc brings F5's own copy back.
 
 Each person is made for a moment and checked as an adult first. Somebody the check cannot confirm is left out and never shown, and the line under the rows says how many were. For the whole look, the body and the head, one person of a group can be used at a time. Clothes, hair, makeup and the walk are copied once, from anybody.
+
+`group_rows=0` in `modmee.ini` takes the rows away. 0.42.6 had them off and called the switch `group_people`; a line with that name does nothing any more.
 
 ## F5 menu scale
 
@@ -53,4 +55,4 @@ The Universal and LMB packagers check the x64 loader, core and converter before 
 
 ## Verification
 
-The offline suite uses simulated actors and disposable profiles. Live rendering, transitions, clipboard input and controller timing still need testing. Run `python tools/check_editor.py --all` for the regression suite. See [REBUILD.md](REBUILD.md) for the Windows build.
+The offline suite uses simulated actors and disposable profiles. Live rendering, transitions, clipboard input and controller timing still need testing. The suite is in the source, not in the package: there `python tools/check_editor.py --all` runs all of it. See [REBUILD.md](REBUILD.md) for the Windows build.

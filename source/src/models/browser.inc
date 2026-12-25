@@ -39,6 +39,7 @@ struct State {
     bool gltf=false;                   // the file on its way is a glTF archive, not one GLB
     string listing;                    // the site's answer about the model, for the converter
     std::filesystem::path folder;      // where its file lies until it is checked: modmee_garments/jobs/download-...
+    bool kept=false;                   // 0.42.7: all of it is there, only the last step was refused (StoreHeld): Retry does that one
 };
 State b;
 mgs::models::Token token;  // the player's API token (models/token.hpp): not in State, for it stays when the page is left, until the game ends
@@ -107,8 +108,9 @@ string importName(){
     if(b.fromLocal)return "your file";
     return b.selected>=0&&size_t(b.selected)<b.page.cards.size()?b.page.cards[b.selected].title:"the model";
 }
+void dropKept();
 void reset(){
-    b={};g_cc.search.clear();jump();
+    dropKept();b={};g_cc.search.clear();jump();
 }
 // marker.hpp: WebDays, written again after every download; signOut deletes the cookies of the window.
 constexpr const char* signInLasts="The sign-in lasts up to 30 days, counted again from each download. Sign out on this PC ends it at once.";
@@ -126,8 +128,17 @@ bool beginInside(mi::Ask ask){
     b.begun=nowMs();
     return true;
 }
+bool unpack();
+void endParts();
 void begin(string mode){
     if(b.busy)return;
+    if(b.kept&&mode=="load"){  // (no sign-in, no request and no download: the file is here)
+        b.kept=false;b.part=Part::Unpack;b.message.clear();b.step="Starting";b.pct=85;
+        b.busy=unpack();
+        if(!b.busy){b.mode.clear();endParts();}
+        jump();return;
+    }
+    dropKept();
     if(!b.configured && !(mode=="search"&&!b.hub))return;
     if(!signedIn()&&(mode=="load"||(b.hub&&mode=="search"))){
         b.mode.clear();b.message=b.window?"Sign in first.":"Add your API token first.";jump();return;
@@ -146,7 +157,7 @@ void begin(string mode){
         const auto& c=b.page.cards[b.selected];
         if(!c.block.empty()||(!b.hub&&b.asCharacter&&full()))return;
         args.insert(args.end(),{"--id",c.id,"--check",c.fingerprint(),"--plugins",mgs::u8(g_host.plugins())});
-        ask={.what=mi::Ask::Listing,.id=c.id,.check=c.fingerprint()};
+        ask={.what=mi::Ask::Listing,.plugins=g_host.plugins(),.id=c.id,.check=c.fingerprint()};
     }
     if(mode=="token")ask={.what=mi::Ask::Paste};
     if(mode=="session")ask={.what=mi::Ask::Session,.window=exe_path(true)};
@@ -172,18 +183,25 @@ bool nextPart(mgs::models::Page& page){
         b.gltf=page.file.gltf;
         b.folder=mgs::lib::jobs_dir(g_host.plugins())/("download-"+mgs::lib::stamp());
         b.part=Part::File;
-        return beginInside({.what=mi::Ask::File,.file=std::move(page.file),.listing=std::move(b.listing),.into=b.folder});
+        return beginInside({.what=mi::Ask::File,.plugins=g_host.plugins(),.id=c.id,.file=std::move(page.file),.listing=std::move(b.listing),.into=b.folder});
     default:
         b.part=Part::Unpack;
-        return start({"unpack","--job",mgs::u8(b.folder),"--plugins",mgs::u8(g_host.plugins()),"--id",c.id,"--check",c.fingerprint(),
-            "--gltf",b.gltf?"1":"0"},b.message);
+        return unpack();
     }
 }
-// However it ended: a model that passed every check is in the library by now, and the rest is not kept.
+// The last part: the converter looks into the file and puts the model into the store.
+bool unpack(){
+    const auto& c=b.page.cards[b.selected];
+    return start({"unpack","--job",mgs::u8(b.folder),"--plugins",mgs::u8(g_host.plugins()),"--id",c.id,"--check",c.fingerprint(),
+        "--gltf",b.gltf?"1":"0"},b.message);
+}
+// However it ended: a model that passed every check is in the library by now, and the rest is not kept, unless Retry can go on
+// with it.
 void endParts(){
     b.part=Part::None;b.listing.clear();
-    if(!b.folder.empty())models_forget(std::exchange(b.folder,{}));
+    if(!b.folder.empty()&&!b.kept)models_forget(std::exchange(b.folder,{}));
 }
+void dropKept(){if(std::exchange(b.kept,false))endParts();}
 // One line per job of the editor in modmee.log: what it was, how it ended, how long it took. Never what was searched for,
 // an address or anything a server said; the words of a failure are Modmee's own.
 void logJob(const string& how){
@@ -284,6 +302,7 @@ void tick(){
         if(nextPart(page))return;
         status=2;answer=b.message;
     }
+    b.kept=status!=1&&!left&&!b.cancelling&&b.part==Part::Unpack&&answer.starts_with(mgs::models::StoreHeld);
     endParts();
     b.busy=false;jump();
     if(left){reset();return;}
@@ -298,7 +317,7 @@ void tick(){
         // Offer a repeat only for an explicitly transient network failure.
         if(!(answer.starts_with("Provider connection failed")||answer.starts_with("Could not reach Sketchfab")||answer.starts_with("Incomplete response")||
            answer.starts_with("Network unavailable")||answer.starts_with("Could not connect")||
-           answer.starts_with("Rate limit reached")||answer.starts_with("Provider returned HTTP 5")))b.mode.clear();
+           answer.starts_with("Rate limit reached")||answer.starts_with("Provider returned HTTP 5")||b.kept))b.mode.clear();
         return;
     }
     if(b.mode=="search"){
@@ -554,7 +573,7 @@ bool press(const CcRow& r,int chip){
     if(r.transaction!=rev||g_host.identity()!=b.actor||!g_host.lead())return true;
     if(b.busy){if(r.act==Stop)stopJob();return true;}
     if(r.act==Retry&&!b.mode.empty()){begin(b.mode);return true;}
-    b.message.clear();b.mode.clear();b.listNote=false;
+    b.message.clear();b.mode.clear();b.listNote=false;dropKept();
     auto fresh=[](){b.history.clear();b.cursor.clear();b.searched=false;b.page={};};
     auto focus=[](int action){
         CcView view;rows(view);

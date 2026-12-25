@@ -1,6 +1,8 @@
-# Rebuilding Modmee 0.42.6
+# Rebuilding Modmee 0.42.7
 
 **Build in an empty folder.** An old `build/` keeps the programs of the version it was made for, for example the converter of 0.42.0, which still had network code (#131). Since 0.42.5 CMake stops when the build folder belongs to another version.
+
+**Everything on this page needs the source.** The package has this page, but neither the source nor the tests. START HERE.txt says under "Source" where they are.
 
 ## GTAFits
 
@@ -155,12 +157,12 @@ Run these PowerShell commands from the project folder with a new staging directo
 python -B tools/package_universal.py stage out/Release out/Universal
 installer\build.cmd out\Universal test
 python -B tools/package_universal.py finish out/Release out/Universal Modmee-Universal.zip
-python -B tools/package_characters.py out/Release Modmee-character-tools.zip
+python -B tools/package_characters.py out/Release Optional-Modmee-character-tools.zip
 ```
 
-The last command makes the second download: `character.bin` with the tools for importing a whole character. The package has neither since 0.42.5. The tools take the `character.bin` of their own folder, so they run from any folder.
+The packager embeds the allowed paths and content hashes in the installer. The package has no file of VISE: up to 0.42.4 it brought VISE 0.8.0 as an optional update. It takes the editor files from the Release directory and the shipped catalogue from the source tree. Beside setup it lays [Install Modmee.exe.config](installer/Install%20Modmee.exe.config), which names the .NET Framework that starts setup. It never packages installed models, personal profiles or user settings. `finish` writes two files: the package, and `Modmee-source.zip` with the source and the tests beside it (`--source-inside` puts that ZIP into the package too, as it was up to 0.42.4). Neither has the test executable. To check an extracted release without installing, run `(Start-Process '.\Install Modmee.exe' -ArgumentList '--verify' -Wait -PassThru).ExitCode`. Zero means every payload file matched. Check the distribution ZIP's published SHA-256 separately.
+The last command makes the second download: `character.bin` with the tools for importing a whole character. A release page lists its files by name, so this one starts with "Optional": the mod itself has to stand first. The package has neither since 0.42.5. The tools take the `character.bin` of their own folder, so they run from any folder.
 
-The packager embeds the allowed paths and content hashes in the installer. The package has no file of VISE: up to 0.42.4 it brought VISE 0.8.0 as an optional update. It takes the editor files from the Release directory and the shipped catalogue from the source tree. It never packages installed models, personal profiles or user settings. `finish` writes two files: the package, and `Modmee-source.zip` with the source and the tests beside it (`--source-inside` puts that ZIP into the package too, as it was up to 0.42.4). Neither has the test executable. To check an extracted release without installing, run `(Start-Process '.\Install Modmee.exe' -ArgumentList '--verify' -Wait -PassThru).ExitCode`. Zero means every payload file matched. Check the distribution ZIP's published SHA-256 separately.
 
 The `test` argument also compiles [InstallerTests.exe](tests/installer_windows.cs). From a new disposable directory run the test executable with a fixture directory argument. Provide its four subfolders `stock031` and `stock052` (the unpacked VISE runtime roots), `lmb051` and `lmb053` (LMB roots with the 0.5.1 and 0.5.3 experimental VISE layouts). Only the VISE files, launcher and loader markers are needed. The harness uses disposable copies, creates a Vodka layout with a placeholder, renders the window offscreen and leaves the fixtures intact. No game or runner is executed.
 

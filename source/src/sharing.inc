@@ -47,6 +47,7 @@ struct Card {
     uint64_t key=0;
     uint32_t who=0;
     bool external=false;
+    std::shared_ptr<const variants::Look> base;  // a person's: read once, their adult check is made anew with every list
 };
 std::vector<Card> cards;
 Card editing;
@@ -66,8 +67,10 @@ bool dataFor(const Card& c,std::string& data)
     }
     return true;
 }
-// The files of the page's folders (pages_beside: read beside the game, nothing of the mod is touched). What is in them is
-// judged on the script thread (take): that needs the mod's own tables of people.
+// The files of the page's folders (pages_beside: read beside the game, nothing of the mod is touched). A story character's
+// copy is judged there as well (0.42.7): every load, Replace, Rename and Remove leaves one and none is ever removed, so there
+// can be a thousand. Judging those took the game's own thread 100 ms, every five seconds. A person's copy is judged on the
+// script thread (take): that needs the mod's own tables of people.
 struct Folder { Path dir; bool external=false; };
 struct Seen {
     struct File {
@@ -75,10 +78,30 @@ struct Seen {
         std::string bytes;
         uint32_t who=0;
         bool external=false,read=false;
+        uint64_t key=0;
+        bool judged=false,good=false;
+        std::string label;
     };
     std::vector<File> files;
     int invalid=0;
 };
+void judge(Seen::File& c)
+{
+    c.key=digest(c.bytes);
+    if (c.who) {
+        modmee::Document doc;
+        c.good=doc.parse(c.bytes,WD_N) && c.path.filename()==target(c.who)+"-"+hex(c.key)+".slot";
+        c.label=target(c.who);
+        for (auto& row:doc.lines) if (row.starts_with("skin ")) c.label+=" / "+row;
+        for (auto& note:doc.comments) if (auto n=ix::saved_name(note);!n.empty()) c.label+=" "+n;
+    } else if (c.ext==L".txt") {
+        ix::File f;
+        c.good=ix::parse(c.bytes,f,[](uint32_t){return true;}) && f.h.kind=="person";
+        c.label="Legacy NPC / "+f.h.name;
+    } else return;
+    c.judged=true;
+    c.bytes={};
+}
 Seen look(const std::vector<Folder>& folders,uint32_t who,bool world)
 {
     Seen seen;
@@ -104,6 +127,7 @@ Seen look(const std::vector<Folder>& folders,uint32_t who,bool world)
             std::string why;
             c.read=external?ix_read(c.path.filename().wstring(),c.bytes,why,dir):
                 read(c.path,c.bytes,c.who?modmee::Document::max_bytes:ix::MAX_BYTES);
+            if (c.read) try { judge(c); } catch (...) { c.judged=true; c.good=false; c.bytes={}; }
             seen.files.push_back(std::move(c));
         }
         if (ec) ++seen.invalid;
@@ -113,6 +137,8 @@ Seen look(const std::vector<Folder>& folders,uint32_t who,bool world)
 modmee::LastAnswer<Seen> seen;
 void take(const Seen& got)
 {
+    std::map<std::pair<Path,uint64_t>,Card> before;  // the people of the last list: the same file is not read again
+    for (auto& c:cards) if (c.base) before.emplace(std::pair{c.path,c.key},std::move(c));
     cards.clear();
     invalid=got.invalid;
     for (const auto& file:got.files) {
@@ -121,24 +147,21 @@ void take(const Seen& got)
             c.path=file.path;
             c.external=file.external;
             c.who=file.who;
-            const auto& bytes=file.bytes;
-            const auto& ext=file.ext;
-            c.key=digest(bytes);
-            if (c.who) {
-                modmee::Document doc;
-                if (!doc.parse(bytes,WD_N) || c.path.filename()!=target(c.who)+"-"+hex(c.key)+".slot") { ++invalid; continue; }
-                c.label=target(c.who);
-                for (auto& row:doc.lines) if (row.starts_with("skin ")) c.label+=" / "+row;
-                for (auto& note:doc.comments) if (auto n=ix::saved_name(note);!n.empty()) c.label+=" "+n;
-            } else if (ext==L".txt") {
-                ix::File f;
-                if (!ix::parse(bytes,f,[](uint32_t){return true;}) || f.h.kind!="person") { ++invalid; continue; }
-                c.label="Legacy NPC / "+f.h.name;
+            c.key=file.key;
+            if (file.judged) {
+                if (!file.good) { ++invalid; continue; }
+                c.label=file.label;
+            } else if (auto known=before.find({c.path,c.key});known!=before.end()) {
+                if (!variants::acceptable(*known->second.base)) { ++invalid; continue; }
+                cards.push_back(std::move(known->second));
+                before.erase(known);
+                continue;
             } else {
                 Draft d;
-                if (!Draft::decode(bytes,d)) { ++invalid; continue; }
-                c.label=(ext==L".mmnpc"?"Original / ":"NPC / ")+d.name;
+                if (!Draft::decode(file.bytes,d)) { ++invalid; continue; }
+                c.label=(file.ext==L".mmnpc"?"Original / ":"NPC / ")+d.name;
                 if (history) c.label+=" / tint "+std::to_string(d.skin);
+                c.base=std::make_shared<const variants::Look>(std::move(d.base));
             }
             c.label+="  ["+hex(c.key).substr(0,6)+"]";
             cards.push_back(std::move(c));

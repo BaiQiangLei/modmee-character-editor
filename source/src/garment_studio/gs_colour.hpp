@@ -326,24 +326,31 @@ inline Result paint(Work& w, size_t want, const Job& job)
                 it = spot.emplace(k, uint32_t(spot.size())).first;
             at[v] = it->second;
         }
-        std::map<std::pair<uint32_t, uint32_t>, std::vector<size_t>> sides;
+        std::map<std::pair<uint32_t, uint32_t>, uint32_t> sides;
+        std::vector<uint32_t> side(nt * 3);
         for (size_t t = 0; t < nt; ++t)
-            for (int e = 0; e < 3; ++e) {
-                uint32_t a = at[w.idx[t * 3 + size_t(e)]], c = at[w.idx[t * 3 + size_t((e + 1) % 3)]];
-                sides[{std::min(a, c), std::max(a, c)}].push_back(t);
+            for (size_t e = 0; e < 3; ++e) {
+                const uint32_t a = at[w.idx[t * 3 + e]], c = at[w.idx[t * 3 + (e + 1) % 3]];
+                side[t * 3 + e] = sides.emplace(std::make_pair(std::min(a, c), std::max(a, c)), uint32_t(sides.size())).first->second;
             }
         for (int pass = 0; pass < 2; ++pass) {
             const auto before = of;
+            // How many triangles of each colour lie at a side, not which: where a model presses tens of thousands of them into one
+            // point, they all lie at the same side, and each going through all the others took minutes to hours.
+            std::vector<std::array<uint32_t, MAX_REGIONS>> has(sides.size(), std::array<uint32_t, MAX_REGIONS>{});
+            for (size_t i = 0; i < side.size(); ++i)
+                ++has[side[i]][before[i / 3]];
             for (size_t t = 0; t < nt; ++t) {
-                std::vector<size_t> around;  // (not "near": a Windows macro)
-                for (int e = 0; e < 3; ++e) {
-                    uint32_t a = at[w.idx[t * 3 + size_t(e)]], c = at[w.idx[t * 3 + size_t((e + 1) % 3)]];
-                    for (size_t x : sides[{std::min(a, c), std::max(a, c)}])
-                        if (x != t)
-                            around.push_back(before[x]);
+                std::array<size_t, MAX_REGIONS> around{};  // (not "near": a Windows macro)
+                for (size_t e = 0; e < 3; ++e) {
+                    for (size_t r = 0; r < MAX_REGIONS; ++r)
+                        around[r] += has[side[t * 3 + e]][r];
+                    for (size_t o = 0; o < 3; ++o)  // (without itself)
+                        around[before[t]] -= size_t(side[t * 3 + e] == side[t * 3 + o]);
                 }
-                if (around.size() >= 2 && std::all_of(around.begin(), around.end(), [&](size_t n) { return n == around[0]; }))
-                    of[t] = around[0];
+                const size_t one = size_t(std::max_element(around.begin(), around.end()) - around.begin());
+                if (around[one] >= 2 && std::count(around.begin(), around.end(), size_t(0)) == int(MAX_REGIONS) - 1)
+                    of[t] = one;
             }
         }
     }

@@ -253,6 +253,8 @@ def main():
         argv=['avatar','--job',bridge,'--plugins',tmp/'browser','--sha',sha(source)]
         missing=run(helper,*argv,expect=1,env=no_setup)
         assert 'optional setup' in missing.stdout and 'MODMEE_MODEL_PYTHON' not in answer(missing, 'FAIL')
+        from _character_setup import exercise as setup_exercise
+        setup_exercise(run,answer,helper,bridge,sha(source),no_setup,tmp/'character setup')
         # A stand-in records the exact child argument list, never creates a slot or runs the game.
         fake=bridge/'pack.py'
         fake.write_text("import sys,pathlib,json; pathlib.Path(__file__).with_suffix('.json').write_text(json.dumps(sys.argv))")
@@ -444,6 +446,33 @@ def main():
         rs = run(helper, 'save', '--job', j, '--plugins', plugins, expect=1, env=env)
         assert 'does not belong' in answer(rs, 'FAIL')
         print('PASS a source changed after it was chosen and a plan changed after its fit are refused')
+
+        # ---------------------------------------------------------------- points far away from the person
+        def moved(name, change):  # the rigged shirt with its points elsewhere; its bones stay where they are
+            d = bytearray((fx / 'shirt-rigged.glb').read_bytes())
+            n = struct.unpack_from('<I', d, 12)[0]
+            doc = json.loads(d[20:20 + n])
+            for i in {p['attributes']['POSITION'] for p in doc['meshes'][0]['primitives']}:
+                a = doc['accessors'][i]
+                at = 28 + n + doc['bufferViews'][a['bufferView']].get('byteOffset', 0) + a.get('byteOffset', 0)
+                change(np.frombuffer(d, '<f4', a['count'] * 3, at).reshape(-1, 3))
+            (tmp / name).write_bytes(d)
+            jf = job(name, tmp / name)
+            run(helper, 'inspect', '--job', jf, env=env)
+            (jf / 'plan.txt').write_text(plan_text(tmp / name, sha(tmp / name), len(d)))
+            return jf, run(helper, 'fit', '--job', jf, '--plugins', plugins, expect=None, env=env)
+
+        def larger(v): v *= 1000  # noqa: E704
+        def aside(v): v[:, 0] += 10000  # noqa: E704
+        def stray(v): v[9] = 10000  # noqa: E704
+        def train(v): v[9] = (0, 1.3, -8)  # noqa: E704
+        for name, change in (('other-units.glb', larger), ('beside-its-bones.glb', aside), ('stray-point.glb', stray)):
+            jf, rf = moved(name, change)
+            assert rf.returncode == 1 and 'too far out' in answer(rf, 'FAIL') and not (jf / 'fit.mgf').exists(), (
+                name, rf.returncode, answer(rf, 'FAIL'), 'points up to %.0f m out' % np.abs(mgf(jf / 'fit.mgf')['v']['pos']).max() if (jf / 'fit.mgf').exists() else '')
+        jf, rf = moved('long-train.glb', train)
+        assert rf.returncode == 0 and 5 < np.abs(mgf(jf / 'fit.mgf')['v']['pos']).max() < 12, rf.stdout[-600:]
+        print('PASS a rigged model with points kilometres away is refused with its reason; one that reaches eight metres is not')
 
         # ---------------------------------------------------------------- cancel
         jb = job('big', fx / 'big.glb')

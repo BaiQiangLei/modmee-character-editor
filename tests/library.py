@@ -26,7 +26,7 @@ code = r'''
 #include "zrox_tables.hpp"
 #include "core/favorites.hpp"
 extern bool g_wd_wear_any;  // wear.inc (wear_any)
-struct { bool ui3=false, brow_place=true; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
+struct { bool ui3=false, brow_place=true, may_not_show=false; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
 ''' + part('plugin.cpp', 'struct Item {', 'bool g_pool_ok') + part(
     'plugin.cpp', 'template <size_t N>\nbool in(', 'bool is_known_identity('
 ) + '#include "face_copy.inc"\n' + part('wear.inc', '#include "wardrobe.inc"', 'double wd_ms()') + part(
@@ -139,6 +139,8 @@ struct InkLocation {std::string terms;};
 InkLocation su_ink_location(uint32_t,int){return {};}
 bool g_grid_retry=false,g_wear_cross=false;
 bool wd_hidden_fit(uint32_t){return false;}
+int wd_last_answer(uint32_t){return 0;}  // (the note on a card: tests/may_not_show.py)
+namespace may_not_show{bool says(uint32_t,int,int){return false;}}
 void arrange_cards(std::vector<CcRow>&,size_t,int){}
 void cc_row(View& v,int,const std::string&,int act=0,int arg=-1,const std::string& count={},bool=false){
     v.rows.push_back({act==A_WD_JUMP ? arg : -1,0,count});

@@ -18,6 +18,7 @@ ui, inc, plugin = ((src / n).read_text() for n in ("garment_studio/gs_ui.hpp", "
 new = "virtual bool ask(" in ui
 first = '    // The places of "Import a garment file" (gs_places.hpp)' if new else "    std::vector<std::pair<std::string, std::filesystem::path>> places_;"
 places = inc[inc.index(first):inc.index("    bool beside(std::function<void()> work) override")]
+own = inc[inc.index("struct OwnTime {"):inc.index("double g_tick_most")] if "struct OwnTime {" in inc else ""
 code = r"""
 #include "garment_studio/gs_util.hpp"
 #include <cassert>
@@ -30,7 +31,7 @@ code = r"""
 std::thread::id script = std::this_thread::get_id();
 std::string base;
 std::atomic<double> now_{1000};   // the test's clock, seconds
-std::atomic<bool> over{false};    // the test ends: everything answers
+std::atomic<bool> the_end{false};    // the test ends: everything answers
 std::atomic<int> dead_calls{0};
 double held = 0;                  // seconds the game's thread waited for an answer
 std::mutex delays_mx;
@@ -47,7 +48,7 @@ void touch(const std::string& what, bool entry = false) {  // entry: what a list
     if (std::this_thread::get_id() == script) { held += wait; return; }
     if (wait == NEVER) ++dead_calls;
     const double until = now_ + wait;
-    while (now_ < until && !over) std::this_thread::sleep_for(std::chrono::microseconds(100));
+    while (now_ < until && !the_end) std::this_thread::sleep_for(std::chrono::microseconds(100));
     if (what == "E:\\") std::this_thread::sleep_for(std::chrono::milliseconds(300));  // (the log line measures real time)
 }
 namespace std::slowfs {
@@ -113,6 +114,13 @@ bool logged(const std::string& what) {
     std::lock_guard lk(log_mx);
     return std::any_of(log_.begin(), log_.end(), [&](auto& l) { return l.find(what) != std::string::npos; });
 }
+size_t lines(const std::string& what) {
+    std::lock_guard lk(log_mx);
+    return size_t(std::count_if(log_.begin(), log_.end(), [&](auto& l) { return l.find(what) != std::string::npos; }));
+}
+int64_t tk_qpc() { return int64_t(now_ * 1e6); }
+double tk_ms(int64_t d) { return double(d) / 1000; }
+""" + own + r"""
 struct { bool studio_worker = true, folders_beside = true; } g_cfg;
 """ + ("modmee::Asker g_folders;\n" if new else "") + r"""
 struct Host : ui::Host {
@@ -140,7 +148,7 @@ struct Host : ui::Host {
     void changed() override {}
     modmee::FileLane lane;
     bool beside(std::function<void()> work) override { return lane.give(std::move(work)); }
-    ~Host() { over = true; lane.stop(); }
+    ~Host() { the_end = true; lane.stop(); }
 """ + places + r"""
 };
 int failed = 0;
@@ -149,6 +157,7 @@ struct F5 {
     Host& h;
     ui::Studio s;
     double worst = 0;  // ms, of a press or a tick with its rows
+    double waited = 0; // seconds of it spent on an answer, by the clock of the test: exact on every computer
     std::vector<ui::Row> rows;
     explicit F5(Host& host) : h(host), s(host) {}
     template <class F> void timed(F f) {
@@ -157,6 +166,7 @@ struct F5 {
         f();
         rows.clear();
         s.rows([&](const ui::Row& r) { rows.push_back(r); });
+        waited = std::max(waited, held);
         worst = std::max(worst, held * 1000 + t.ms());
     }
     void tick(double dt = .5) {
@@ -169,6 +179,12 @@ struct F5 {
     template <class F> void till(F done) { for (int i = 0; i < 4000 && !done(); ++i) tick(.02); }
     void until(const std::string& what) { till([&] { return says(what); }); }
     void press(int act, int arg = 0) { timed([&] { s.press(act, arg); }); }
+    // Two questions. An answer takes 10 s here, so a wait for one is wrong in the first run already. What else holds the
+    // game is real time, and there a small server with other work was late by 43 ms by itself.
+    void never_waits(const char* what) {
+        check(waited == 0, what);
+        Spent::limit(worst < 100, "and nothing else holds the game");
+    }
     bool click(const std::string& text) {  // on the row, as the player sees it
         for (const auto& r : rows)
             if (r.act && r.text.find(text) != std::string::npos) { press(r.act, r.arg); return true; }
@@ -199,7 +215,7 @@ int main(int, char** v) {
         check(f.says("shirt.glb") && f.says("Drive D:") && f.says("Drive E:") && !f.says("Drive F:") && f.says("Modmee Import folder"), "the page with drives that answer at once");
         g_cfg.folders_beside = true;
     }
-    over = false;
+    the_end = false;
     const auto slow = [&](double seconds) {
         std::lock_guard lk(delays_mx);
         delays.clear();
@@ -218,9 +234,15 @@ int main(int, char** v) {
     const double click = f.worst;
     f.run(120);
     printf("  every answer after 10 seconds. The click on Import a garment file: %.1f ms of the game's thread, the longest tick after it %.1f ms\n", click, f.worst);
-    Spent::limit(f.worst < 8, "neither the click nor a tick waits for a folder or a drive");
+    f.never_waits("neither the click nor a tick waits for a folder or a drive");
     check(f.text() == plain, "and the page is the one 0.42.4 shows");
 """ + (r"""
+    // the log names every step that kept the page waiting, while it waits and when its answer is there
+    const auto named = [&](const std::string& step) { return lines(step + " has not answered for 3 seconds") == 1; };
+    check(named("Windows' answer for Downloads, Documents and Desktop") && named("drive C:") && named("drive D:") && named("drive E:") && named("drive F:") &&
+              named("a folder") && lines("the check of the game files has not answered for 3 seconds") >= 1,
+          "a question without an answer is named in the log after three seconds, once each time it is asked");
+    check(logged("asking for drive E: took 10000 ms") && logged("a folder with ") && logged("the check of the game files took "), "and with its time when the answer is there");
     // what the page says meanwhile, and that it can be left
     f.press(ui::Back), f.run(1), f.press(ui::Browse);
     check(f.says("Reading the folder...") && !f.says("No folders or model files here") && !f.says("shirt.glb"), "while the folder is read the page says so");
@@ -238,6 +260,7 @@ int main(int, char** v) {
     f.run(20);
     for (int i = 0; i < 40; ++i) f.press(ui::Back), f.tick(), f.press(ui::Browse), f.tick();  // tried again and again
     check(dead_calls == 1 && f.says("takes its time"), "a folder that never answers is asked once, however often it is opened");
+    check(lines("a folder has not answered for 3 seconds") >= 2, "and named in the log, which had no line for it until 0.42.6");
     f.click("Drive E:");
     f.run(40), f.until("boots.glb");
     check(f.says("boots.glb") && !f.says("Reading the folder"), "a drive that answers is listed meanwhile");
@@ -248,7 +271,7 @@ int main(int, char** v) {
     f.click("Up one folder"), f.run(60), f.until("shirt.glb");
     check(f.says("shirt.glb"), "and the way back up");
     printf("  the longest of them: %.1f ms\n", f.worst);
-    Spent::limit(f.worst < 8, "none of it held the game");
+    f.never_waits("none of it waits for an answer");
 
     // a drive whose kind is never told: not shown, asked once, the others are there
     f.press(ui::Back);
@@ -281,7 +304,7 @@ int main(int, char** v) {
     f.press(ui::ReferenceAuto), f.run(40), f.till([&] { return !h.started.empty(); });
     check(h.started.size() == 5 && h.started.back() == (b / "hint").string(), "Look again finds the converter's folder, late");
     printf("  the longest of them: %.1f ms\n", f.worst);
-    Spent::limit(f.worst < 8, "none of it held the game");
+    f.never_waits("none of it waits for an answer");
     f.s.run = ui::Run::None, f.s.page = ui::Page::Home;
 
     // .character files are in the first list of a page opened for a character (up to 0.42.4 only in the second)
@@ -302,8 +325,31 @@ int main(int, char** v) {
         check(g.says("shirt.glb"), "opened again, it goes to Downloads as soon as that is known");
     }
 
+""" + (r"""    // a step on the game's own thread that takes long has its name in the log as well
+    {
+        const size_t before = lines("of the game's own time");
+        double most = 0;
+        const auto step = [&](const OwnTime&, double ms) { now_ = now_ + ms / 1000; };
+        step(OwnTime{"the press on ", nullptr, ui::press_words(ui::Browse)}, 20);
+        check(lines("of the game's own time") == before, "a press of 20 ms is no line");
+        step(OwnTime{"the press on ", nullptr, ui::press_words(ui::Browse)}, 8300);
+        check(lines("the press on Import a garment file took 8300 ms of the game's own time") == 1, "a press that holds the game is named with its time");
+        for (const double ms : {60., 60., 55., 90., 90.}) step(OwnTime{"a tick", &most}, ms);
+        check(lines("a tick took 60 ms") == 1 && lines("a tick took 55 ms") == 0 && lines("a tick took 90 ms") == 1, "a tick only when it is longer than ever before");
+    }
+""" if own else r"""    check(false, "a step on the game's own thread that takes long has its name in the log");
+""") + r"""
+    {   // nothing of the player's own names is in the log
+        std::lock_guard lk(log_mx);
+        int told = 0;
+        for (const auto& l : log_)
+            for (const std::string& name : {base, std::string("shirt"), std::string("gone"), std::string("coat"), std::string("sub"), std::string("GTA")})
+                if (l.find(name) != std::string::npos) printf("  in the log: %s\n", l.c_str()), ++told;
+        check(!told, "no name of a folder or a file of the player's is in the log");
+    }
+
     // the end: a thread that hangs in a dead drive does not hold the end up, and keeps the code it comes back to
-    over = false;
+    the_end = false;
     int stayed = 0, given_up = 0;
     { std::lock_guard lk(delays_mx); delays["stuck"] = NEVER; }
     std::atomic<bool> taken{false}, back{false};  // (dead_calls would count a late question of a part before this one as well)
@@ -315,7 +361,7 @@ int main(int, char** v) {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
     check(left == 1 && stayed == 1 && given_up > 1 && ms < 2000, "the end waits at most its time, asks Windows to end the call and keeps the code");
     check(!a.give([] {}), "after the end nothing is taken any more");
-    over = true;
+    the_end = true;
     for (int i = 0; i < 2000 && !back; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     check(back, "the late answer finds everything it needs");

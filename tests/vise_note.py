@@ -34,13 +34,13 @@ windows = swap(cut((here / 'tests/off_note.py').read_text(), '#include <algorith
     ('HANDLE CreateThread(void*,int,DWORD(*f)(LPVOID),void*,int,void*){++threads;started=f;return &game;}',
      'HANDLE CreateThread(void*,int,DWORD(*f)(LPVOID),void* p,int,void*){check(held==1,"the thread holds the file its code is in");++threads;started=f;handed=p;return &game;}'),
     ('++over_other;clock_ms+=ms;', '++over_other;if(ours->shown)visible+=ms;clock_ms+=ms;'),
-    ('int GetAsyncKeyState(int vk){return vk==key_vk?0x8000:0;}', 'int visible=0;int GetAsyncKeyState(int){check(false,"no key is read for it");return 0;}'))
+    ('int GetAsyncKeyState(int vk){return vk==key_vk?0x8000:0;}', 'int visible=0;using SHORT=short;SHORT GetAsyncKeyState(int){check(false,"no key is read for it");return 0;}'))
 windows += r'''
 #include <filesystem>
 #include <strings.h>
 #define __declspec(x)
 #define WIN32_LEAN_AND_MEAN
-constexpr int MAX_PATH=260,ERROR_SUCCESS=0,ERROR_FILE_NOT_FOUND=2,ERROR_PATH_NOT_FOUND=3,ERROR_ALREADY_EXISTS=183,FILE_ATTRIBUTE_DIRECTORY=16,GENERIC_READ=1,FILE_SHARE_READ=1,
+constexpr int MAX_PATH=260,ERROR_SUCCESS=0,ERROR_FILE_NOT_FOUND=2,ERROR_PATH_NOT_FOUND=3,ERROR_ALREADY_EXISTS=183,ERROR_SHARING_VIOLATION=32,ERROR_DLL_INIT_FAILED=1114,FILE_ATTRIBUTE_DIRECTORY=16,GENERIC_READ=1,FILE_SHARE_READ=1,
     OPEN_EXISTING=3,FILE_ATTRIBUTE_NORMAL=128,GetFileExInfoStandard=0,MOVEFILE_REPLACE_EXISTING=1;
 struct Path:std::filesystem::path{   // as on Windows: wide letters come out of it
     using std::filesystem::path::path;
@@ -55,16 +55,24 @@ struct Path:std::filesystem::path{   // as on Windows: wide letters come out of 
 Path operator/(const Path& a,const std::wstring& b){std::filesystem::path p=a;p/=b;return p;}
 extern Path place;
 struct FILETIME{DWORD a=0,b=0;};
-struct SYSTEMTIME{int wHour,wMinute,wSecond,wMilliseconds;};
+struct SYSTEMTIME{int wHour,wMinute,wSecond,wMilliseconds,wYear,wMonth,wDay;};
 struct BY_HANDLE_FILE_INFORMATION{FILETIME ftLastWriteTime;DWORD nFileSizeHigh,nFileSizeLow;};
 struct WIN32_FILE_ATTRIBUTE_DATA{DWORD dwFileAttributes;FILETIME ftLastWriteTime;DWORD nFileSizeHigh,nFileSizeLow;};
 const HANDLE INVALID_HANDLE_VALUE=nullptr;
 int last_error=0;std::vector<std::wstring> names;
 int GetLastError(){return last_error;}
 int CompareFileTime(const FILETIME*,const FILETIME*){return 0;}
+wchar_t* _wgetenv(const wchar_t*){return nullptr;}
+DWORD GetEnvironmentVariableW(const wchar_t* n,wchar_t* b,DWORD most){const wchar_t* v=_wgetenv(n);const size_t k=v?wcslen(v):0;if(k&&k<most)wcscpy(b,v);return DWORD(k<most?k:k+1);}
 FILE* _wfopen(const wchar_t* p,const wchar_t* how){return fopen(std::filesystem::path(p).c_str(),std::filesystem::path(how).c_str());}
 int _wcsicmp(const wchar_t* a,const wchar_t* b){return wcscasecmp(a,b);}
 void GetLocalTime(SYSTEMTIME* t){*t={};}
+// (last_start.inc: tests/last_start.py has the real answers)
+constexpr int FILE_APPEND_DATA=4,FILE_SHARE_WRITE=2,FILE_SHARE_DELETE=4,DLL_PROCESS_DETACH=0;
+int FileTimeToLocalFileTime(const FILETIME*,FILETIME*){return 0;}
+int FileTimeToSystemTime(const FILETIME*,SYSTEMTIME*){return 0;}
+void GetSystemTimeAsFileTime(FILETIME* t){*t={};}
+int WriteFile(HANDLE,const void*,DWORD,DWORD*,void*){return 0;}
 DWORD GetModuleFileNameW(HMODULE m,wchar_t* p,int n){return DWORD(swprintf(p,n,m==&game?L"%ls/vise_core.dll":L"%ls/plugins/modmee.asi",place.c_str()));}
 HANDLE CreateFileW(const wchar_t*,int,int,void*,int,int,void*){return nullptr;}
 int GetFileInformationByHandle(HANDLE,BY_HANDLE_FILE_INFORMATION*){return 0;}
@@ -143,9 +151,14 @@ int main(int argc,char** argv){
     place=std::filesystem::path(argv[2]);
     std::filesystem::create_directories(place/L"plugins");
     if(test!="unknown")std::ofstream(static_cast<const std::filesystem::path&>(place)/"vise-bundle.json")<<"{\"schema\":\"x\",\"version\":\""<<(test=="old"?"0.2.1":"0.9.9")<<"\"}";
-    if(test=="off")std::ofstream(static_cast<const std::filesystem::path&>(place)/"plugins/modmee.ini")<<"# vise_note=1\nenabled=0\n  vise_note = 0\n";
+    const bool wide=test=="off16",off=wide||test=="off";   // wide: the settings saved as "Unicode", two bytes a letter
+    if(off){
+        std::string t="# vise_note=1\nenabled=0\n  vise_note = 0\n",two="\xFF\xFE";
+        for(char c:t)two+=c,two+='\0';
+        std::ofstream(static_cast<const std::filesystem::path&>(place)/"plugins/modmee.ini",std::ios::binary)<<(wide?two:t);
+    }
     if(test=="on")std::ofstream(static_cast<const std::filesystem::path&>(place)/"plugins/modmee.ini")<<"# vise_note=0\nenabled=0\nvise_note=1\n";
-    auto api=host(test=="newer"?2:1,test=="old"||test=="off"||test=="on"||test=="unknown"||test=="twice"?0:10);
+    auto api=host(test=="newer"?2:1,test=="old"||off||test=="on"||test=="unknown"||test=="twice"?0:10);
     if(test=="natives")natives=false;
     if(test=="tick")script=false;
     if(test=="both")natives=script=false;
@@ -156,12 +169,14 @@ int main(int argc,char** argv){
     const auto got=vise_plugin_init(test=="null"?nullptr:&api,&info);
     const std::string log=log_text();
     if(test=="fine"){
-        check(got==VISE_OK&&!threads&&!held&&log.find("NOT STARTED")==std::string::npos,"a VISE that is fine: Modmee starts and nothing is shown");
+        check(got==VISE_OK&&log.find("NOT STARTED")==std::string::npos,"a VISE that is fine: Modmee starts");
         vise_plugin_shutdown(&api);
+        if(started)started(handed);   // (the thread of start_note.inc, 0.42.7: it ends with the loader, tests/start_note.py)
+        check(windows.empty()&&!held,"and nothing is shown");
     }else{
         check(got!=VISE_OK,"Modmee stays off");
         check(log.find(test=="refused"?"register_tick failed":"NOT STARTED")!=std::string::npos,"modmee.log says so, as before");
-        if(test=="off")check(!threads&&!held&&log.find("note")==std::string::npos,"vise_note=0: only the log, as in 0.42.5");
+        if(off)check(!threads&&!held&&log.find("note")==std::string::npos,"vise_note=0: only the log, as in 0.42.5");
         else{
             check(threads==1,"a note is on its way");
             check(log.find("vise_note=0")!=std::string::npos,"modmee.log says that a note comes, and how to be rid of it");
@@ -210,7 +225,7 @@ with TemporaryDirectory() as tmp:
     (work / 'main.cpp').write_text(main)
     subprocess.run(['clang++', '-std=c++20', '-O1', '-Wall', '-Werror', '-Wno-unused', '-Wno-macro-redefined', '-Wno-format', '-Wno-cast-function-type',
                     '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', '-I', work, '-I', src, work / 'main.cpp', '-o', work / 'note'], check=True)
-    for case in ('old', 'unknown', 'newer', 'natives', 'tick', 'both', 'short', 'slots', 'null', 'refused', 'on', 'twice', 'off', 'fine'):
+    for case in ('old', 'unknown', 'newer', 'natives', 'tick', 'both', 'short', 'slots', 'null', 'refused', 'on', 'twice', 'off', 'off16', 'fine'):
         (work / case).mkdir()
         bad += subprocess.run([work / 'note', case, work / case], env={'ASAN_OPTIONS': 'detect_leaks=0'}).returncode != 0
 print('PASS a VISE that keeps Modmee off: the player sees why' if not bad else f'FAIL {bad} cases')

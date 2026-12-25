@@ -176,7 +176,7 @@ void su_slot_strip(CcView& v, const std::string& who)
     for (int n = 1; n <= SU_STRIP_N; ++n) {
         if (const CcSlot* s = at[n]) {
             const bool trying = g_ui3_try.n == n && g_ui3_try.page == P_WHO;
-            cc_row(v, 8, su_look_title(s->custom, s->n), A_SLOT, n, trying ? "trying on" : who + " - " + s->label, g_ui3_slot_more == n);
+            cc_row(v, 8, su_look_title(s->custom, s->n), A_SLOT, n, trying ? "trying on" : slotsave::busy(n) ? "Saving..." : who + " - " + s->label, g_ui3_slot_more == n);
             v.rows.back().pic = 3;
             v.rows.back().sub = s->label;
         } else {
@@ -190,6 +190,7 @@ void su_slot_strip(CcView& v, const std::string& who)
     }
     if (past)
         cc_row(v, 0, "All saved looks", A_UI3_SLOT, 4, std::to_string(past) + " more past Look " + std::to_string(SU_STRIP_N));
+    slotsave::rows(v);
 }
 void su_who_build(CcView& v)
 {

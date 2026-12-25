@@ -116,7 +116,7 @@ constexpr int WD_N=43;
 #define ferror(f) (fault==WRITE || std::ferror(f))
 #define fclose(f) checked_close(f)
 bool g_npc_loaded=true, g_su_reselect=false, g_npc_browse=false;
-struct { bool ui3=false, rows_once=true, panel_dirty=true, panel_handover=true, lucia_apart=true; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
+struct { bool ui3=false, rows_once=true, panel_dirty=true, panel_handover=true, lucia_apart=true, key_waits=true; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
 void npc_load_all(){assert(false);}
 std::vector<std::pair<std::string,std::string>> g_people;
 std::vector<uint64_t> cc_people_hashes(){return {};}
@@ -165,6 +165,8 @@ void depart(){
     }
 }
 struct {bool pending;} g_cc_release;
+#include "core/panel_seen.hpp"
+modmee::panel::KeyWaits g_key_waits;  // no release is pending here (steady_release.py plays that)
 bool bs_editor_wait(){return false;}
 void cc_unfreeze_mark_open(){} void cc_cmp(bool){} void ch_begin(){}
 void cc_cam_close(){g_doll.want=false;}
@@ -421,6 +423,7 @@ void publish(){
 struct {int drag=0;bool mine=false;} g_suwh;
 void refresh(){
     // The panel drains input first, then copies the newest published view.
+    modmee::panel::SeenGuard seen;  // whether F5 can be seen: panel_seen.py
 ''' + extract('            DispatchMessageW(&m);\n        }\n', '        if (!v.open && !shown').split('}\n',1)[1] + r'''
 }
 void held_sliders(){

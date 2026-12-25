@@ -1,4 +1,4 @@
-Modmee Character Editor 0.42.6
+Modmee Character Editor 0.42.7
 Windows x64   |   Universal installer   |   GPL-3.0
 
 New in F5 > Clothes
@@ -20,9 +20,11 @@ Villain (GPL-3.0-or-later), see Licenses/NOTICE-villain-wear.md.
 
 1. Close the game and launcher. Back up your saves. Check that VISE is already
    installed. Extract this whole ZIP to its own folder.
-2. Run Install Modmee.exe. It is unsigned, works offline and requires no
-   Python. Check the destination. If your runner is elsewhere, drop its
-   folder into the window or click Browse. Select one result if prompted.
+2. Run Install Modmee.exe, the program. The small file beside it,
+   Install Modmee.exe.config, only tells Windows how to start it. Setup is
+   unsigned, works offline and requires no Python. Check the destination.
+   If your runner is elsewhere, drop its folder into the window or click
+   Browse. Select one result if prompted.
 3. Setup keeps the VISE you have. The newest one is at
    https://github.com/letilav0/VISE/releases
    Review the exact files and confirm. Keep this folder if you might want
@@ -56,7 +58,7 @@ Defender also deleted their character.bin, on 1 of 24 fresh Windows
 machines, where we handed it over alone. "Import as character" in F5 needs
 the optional Python setup and this second download, everything else in F5
 works without it. This page says where the tools are:
-https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.6
+https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.7
 Characters that you already imported stay as they are.
 
 If setup does not start or stops
@@ -93,7 +95,7 @@ items" in its protection history.
 * character.bin in plugins\modmee_core: an older version put it there, and
   this version neither brings nor needs it. Setup leaves it for the character
   tools of that older version. If a scanner names it, let the scanner remove
-  it and take the character tools of 0.42.6. Each imported character has a
+  it and take the character tools of 0.42.7. Each imported character has a
   copy of it, plugins\modmee_character_N.asi. Without that copy the
   character does not load.
 
@@ -139,11 +141,14 @@ own settings and inherited sync options. Never assume shell variables win.
 For manual changes, back up the active file, edit one key in place using
 the format above, then fully restart. Restore the backup to undo.
 
-If startup still fails, check plugins\modmee_diagnostics.txt in the active
-VISE folder. An enter mismatch can indicate TTAS or recomp sync. Check
-the runner log for LARP_TTAS_SPINFIX active or partial and surgical recomp
-[sync]. Leave mismatch can also indicate sync. Unreadable sites or lookup
-failures need separate investigation. All three checks remain mandatory.
+If startup still fails, look into plugins\modmee.log in the active VISE
+folder. The lines from NOT STARTED on say what is wrong and what helps.
+The LMB lock optimization alone does not stop Modmee any more (since
+0.42.0). An enter or leave mismatch can come from recomp sync: look for
+surgical recomp [sync] in the runner log. It can also come from another
+mod or a runner Modmee does not know yet. Update LMB, VISE and Modmee,
+then start once without other mods. Unreadable sites or lookup failures
+need separate investigation. All three checks remain mandatory.
 
 The wardrobe now retries incomplete reads within limits and retains known
 slots on failed refresh. A partial index may omit items. For missing clothes
@@ -266,7 +271,7 @@ Custom models
 
 Older VISE builds such as 0.3.1 can support the editor but lack the hooks
 needed for custom characters. Importing one needs the character tools, see
-"Not in this version" above. Their guide has the optional setup and all
+"Not in this package" above. Their guide has the optional setup and all
 commands. Close the game before using --refresh-slot N to upgrade an
 existing numbered plugin. Your installed model stays intact.
 In free roam as Lucia or Jason open F5 > Character > Custom characters, select one,
@@ -294,8 +299,12 @@ all the same, move it to another folder and run setup again. Undo covers
 installer changes only. It does not restore saves, user settings or models
 installed separately.
 
+When Recover cannot go back, setup offers to move the backup of the stopped
+operation to Modmee-backups-old. It deletes nothing, and Install Modmee works
+again after that.
+
 Two files do not come back. Setup keeps no copy of modmee_garment.exe and
-modmee_online.exe from the versions up to 0.42.5, because some virus
+modmee_online.exe from the versions up to 0.42.6, because some virus
 scanners block older ones, and deletes the copies that older setups left in
 Modmee-backups. It says both. After Undo, F5 of the older version says that
 a file is missing. To go back to an older version, install it from its own
@@ -318,7 +327,7 @@ Source
 
 The editor, installer, importer, build scripts and tests of this version
 are on its release page and here:
-https://github.com/Modmee/modmee-character-editor/tree/v0.42.6
+https://github.com/Modmee/modmee-character-editor/tree/v0.42.7
 REBUILD.md says how to build them, REVISION.txt names the source this
 package was made from. License texts are under Licenses.
 The editor is built with the SDK of VISE 0.8.0 by letilav0 (MIT):

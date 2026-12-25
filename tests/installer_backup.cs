@@ -23,10 +23,10 @@ class InstallerBackup
     const string Old1 = "old converter, the first", Old2 = "old converter, number two", Old3 = "old converter, version three",
         New = "the converter of this version", Own = "a converter that somebody built", Last = "the converter of the version before this one";
     // SHA-256 and size of the two in the public ZIP of the version before this one
-    static string LastVersion { get { return Converter == Garment ? "0.42.5" : "0.42.4"; } }
-    static string LastHash { get { return Converter == Garment ? "c728e12a182b18a603cf3910d134c10e75b12fa70203e1228c8148244fc886b9" :
+    static string LastVersion { get { return Converter == Garment ? "0.42.6" : "0.42.4"; } }
+    static string LastHash { get { return Converter == Garment ? "b0bfcd07a06245aba87e1c615023ca57cf34a1ab97b5bc4a2fd072dc7efadacb" :
         "31ec2184ac9e0bb65249ce79ede053bde2a9b1dce2561071d05483d79d54e7eb"; } }
-    static long LastSize { get { return Converter == Garment ? 1868800 : 775680; } }
+    static long LastSize { get { return Converter == Garment ? 1946112 : 775680; } }
     const BindingFlags Hidden = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
     // OldConverter: the setup before this one, which knew only the converter. null: one that has no rule at all
     static readonly Type Rules = typeof(Payload).Assembly.GetType("Modmee.Setup.Helper") ?? typeof(Payload).Assembly.GetType("Modmee.Setup.OldConverter");
@@ -770,6 +770,51 @@ class InstallerBackup
                 Need(Copies(root, Old1) == 0, "a copy of the old converter lies in Modmee-backups");
             }
         });
+        // Up to 0.42.6 Recover asked for "the original version of the installer". That one does not start when a scanner took a file
+        // out of its package, and Install is off as long as something is half-way: there was no way on.
+        foreach (var old in new[] { Own, null })
+            Case("another version of setup was stopped at any step" + (old == null ? ", first install" : "") + ": Recover of this one goes back, and then it installs", () => {
+                for (int done = 0; done <= 3; done++)
+                {
+                    string root = Fresh("other" + done + (old == null ? "-first" : ""), old);
+                    if (old == null) foreach (var key in new[] { Plugin, Core }) File.Delete(At(root, Relative(key)));
+                    var before = Snapshot(root);
+                    var was = new[] { Plugin, Core, Converter }.Select(key => File.Exists(At(root, Relative(key))) ? File.ReadAllText(At(root, Relative(key))) : null).ToArray();
+                    string dir = OldSetup(root, 1, "pending.txt", Plugin + "=plugin of the version before", Core + "=core of the version before", Converter + "=" + Last);
+                    for (int i = done; i < 3; i++)  // these it never got to
+                    {
+                        string dest = At(root, Relative(new[] { Plugin, Core, Converter }[i]));
+                        File.Move(dest, Path.Combine(dir, i + ".new"));
+                        if (was[i] != null) File.WriteAllText(dest, was[i], new UTF8Encoding(false));
+                    }
+                    var tx = new Transaction(files, root);
+                    Need(tx.Interrupted(), "not interrupted");
+                    Says(Refused(() => tx.Install(), "an update over an interrupted one"), new[] { "Recover the interrupted installation first" });
+                    if (done == 3)
+                    {
+                        // what somebody changed since is still nobody's to replace
+                        File.WriteAllText(At(root, Relative(Core)), "a core that somebody built");
+                        Says(Refused(() => tx.Undo(tx.Last()), "Recover over a later edit"), new[] { "A newer edit is present" });
+                        Need(Is(root, Relative(Core), "a core that somebody built") && Is(root, Relative(Plugin), "plugin of the version before"), "it changed something all the same");
+                        File.WriteAllText(At(root, Relative(Core)), "core of the version before", new UTF8Encoding(false));
+                    }
+                    tx.Undo(tx.Last());
+                    Same(Snapshot(root), before, "stopped after " + done);
+                    Need(Note(tx) == null && !tx.Interrupted(), "it says: " + Note(tx));
+                    tx.Install();
+                    Need(Is(root, Relative(Plugin), "new plugin") && Is(root, Relative(Core), "new core") && Is(root, Place, New) && Is(root, "plugins/modmee.ini", "my settings"), "not installed");
+                    tx.Undo(tx.Last());
+                    Same(Snapshot(root), before, "Undo after it");
+                }
+            });
+        Case("a finished update of another version of setup: its own setup takes it back, as before", () => {
+            string root = Fresh("otherdone", Own);
+            OldSetup(root, 1, "installed.txt", Plugin + "=plugin of the version before", Core + "=core of the version before");
+            var after = Snapshot(root);
+            var tx = new Transaction(files, root);
+            Says(Refused(() => tx.Undo(tx.Last()), "Undo of another version"), new[] { "Use the original version of the installer" });
+            Same(Snapshot(root), after, "after it");
+        });
         Case("a file that changes while setup works: stopped, and Recover works after it", () => {
             string root = Fresh("recover", Old1);
             string data = Put(root, Relative(Data), "older data");
@@ -958,7 +1003,7 @@ class InstallerBackup
         Case("the list: every one of the public versions, none of them is the one of this package", () => {
             Need(Rules != null, "there is no list");
             var list = Known().ToArray();
-            Need(list.Length == (Converter == Garment ? 11 : 1), list.Length + " on the list");
+            Need(list.Length == (Converter == Garment ? 12 : 1), list.Length + " on the list");
             Need(list.All(k => k.Key.Length == 64 && k.Key.All(c => "0123456789abcdef".IndexOf(c) >= 0) && k.Value > 700000 && k.Value < 2200000), "a hash or a size");
             var own = (Dictionary<string, string>)typeof(Payload).GetField("Expected", Hidden).GetValue(new Payload(work));
             Need(own.ContainsKey(Garment) && !own.ContainsKey(Online), "this version has the converter and no modmee_online.exe");

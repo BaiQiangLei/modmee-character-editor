@@ -124,6 +124,7 @@ bool apply_request(Ped,std::pair<uint64_t,uint64_t> id){
     assert(real_player_ptr()==11);
     ++attempts;assert(id.first==uint64_t(expected_id) && id.second==0);return accept;
 }
+template<class H> void gt_top_over(H,uintptr_t,const uint8_t*){}  // piece_on_top.inc has a test of its own (piece_on_top.py)
 void tick(){
 """ + section(gate,"    if (g_gt_pend>=0 && g_story_pending.wheel","    // copies of the played character: gone") + r"""
 }

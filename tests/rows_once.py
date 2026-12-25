@@ -58,6 +58,7 @@ short GetAsyncKeyState(int k){return down.count(k)?short(0x8001):short(0);}
 int PostMessageW(HWND,int,int,int){return 1;}
 void logf(const char*,...){}
 void tk_lap(const char*){}
+bool cc_ctrl(int){return GetAsyncKeyState(VK_CONTROL)<0;}  // keys_kept.inc (tests/keys_kept.py)
 double g_now=100;
 struct Item{uint32_t h=0,v=0;};
 struct WearSet{};

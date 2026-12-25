@@ -1,4 +1,4 @@
-"""#51: the other people of one group (group_people): looked at in F5 one after another, put on as they were seen, kept.
+"""#51: the other people of one group (group_rows): looked at in F5 one after another, put on as they were seen, kept.
 
 A model of the People list is often many people. "Next person of this group" and "Previous one" show them as a copy, each
 one only after the adult check, and "Put this one on" puts on exactly the one in sight.
@@ -216,7 +216,7 @@ void fresh(uint32_t who, uint32_t own_record = 0x11) {
     not_taken = 0, DEFAULT_SOURCE_MODEL = 0x77;
     for (const char* f : {"modmee_src_look.txt", "modmee_src_look_00000000000000a1.txt", "modmee_src_look_00000000000000b1.txt"}) fs::remove(g_dir / f);
     g_cc_who = g_who_played = who;
-    g_cfg.enabled = false, g_cfg.src_model = g_cfg.head_model = 0, g_cfg.src_kit = 0, g_cfg.copy_mode = 0, g_cfg.group_people = true;
+    g_cfg.enabled = false, g_cfg.src_model = g_cfg.head_model = 0, g_cfg.src_kit = 0, g_cfg.copy_mode = 0, g_cfg.group_rows = true;
     g_src_items.clear(), g_ol = {}, g_src_active = 0, g_src_back = {}, g_src_force = false, g_stage = Stage::Ready;
     g_bc_want.store(-1), asked = {}, ini.clear(), g_full_model = 0, body_preset::saved = {}, g_wear.face = {};
     copied.clear(), g_cc_undo.clear(), g_cc_redo.clear(), g_cc_note.clear(), body_refused = false, face_preview = false;
@@ -457,7 +457,7 @@ void endings() {
         {"the game loaded", [] { ++g_load_over_gen; }},
         {"F5's own copy left", [] { game::peds.erase(DOLL.lo); g_doll = {}; }},
         {"F5's own copy was made again", [] { game::peds.erase(DOLL.lo); game::peds[0x3] = {0x77, 1, 1, EDITOR, 7, 0, false, {}}; g_doll.h = {3, 1}; g_doll.ptr = 0x3000; }},
-        {"the switch", [] { g_cfg.group_people = false; }},
+        {"the switch", [] { g_cfg.group_rows = false; }},
         {"another person", [] { CcRow r; r.act = A_PERSON; r.arg = 1; cc_press(r, -1); }},
         {"Undo", [] { g_cc_undo.push_back({}); }},
         {"pictures are taken", [] { taking_pictures = true; }},
@@ -831,11 +831,11 @@ void kept_look() {
         press(PUT);
         run(1.5);
         const bool on = kit_of(worn()) == 0x18;
-        g_cfg.group_people = false;
+        g_cfg.group_rows = false;
         run(1);
         press("Known A");
         run(1);
-        check(on && kit_of(worn()) == 0x11, w + "group_people=0 after that: the entry is its own person, as in 0.42.5");
+        check(on && kit_of(worn()) == 0x11, w + "group_rows=0 after that: the entry is its own person, as in 0.42.5");
     }
     fresh(PERSCHAR_LUCIA);
 }
@@ -885,7 +885,7 @@ void kept_nearest() {
     game::cast = people;
     fresh(PERSCHAR_LUCIA);
 }
-// group_people=0: as 0.42.5
+// group_rows=0: as 0.42.5
 void old_way() {
     fresh(PERSCHAR_LUCIA);
     press("Known A");
@@ -894,9 +894,9 @@ void old_way() {
     press(PUT);
     run(1.5);
     cc_slot_new();
-    g_cfg.group_people = false;
+    g_cfg.group_rows = false;
     run(1);
-    check(!row(NEXT) && !row(PUT) && group_read_of(BAR) == 0, "group_people=0: no rows, and the entry's own person counts");
+    check(!row(NEXT) && !row(PUT) && group_read_of(BAR) == 0, "group_rows=0: no rows, and the entry's own person counts");
     load(1);
     press("Known A");
     run(1);
@@ -905,7 +905,7 @@ void old_way() {
     const std::string kept = text(group_list());
     cc_slot_new();
     check(text(cc_slot_file(2)).find("groupread") == std::string::npos && text(group_list()) == kept, "and nothing new is written");
-    g_cfg.group_people = true;
+    g_cfg.group_rows = true;
     run(1);
     check(group_read_of(BAR) != 0, "back on: the choice is still there");
 }

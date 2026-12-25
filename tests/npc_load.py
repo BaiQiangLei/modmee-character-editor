@@ -158,7 +158,7 @@ namespace fs=std::filesystem;
 struct Item {uint32_t h=0,v=0;bool operator==(const Item&) const=default;};
 fs::path g_dir=".";
 #define swprintf(b,n,f,m) swprintf(b,n,L"modmee_person_%016llx.txt",m)
-struct {bool group_people=true;} g_cfg;
+struct {bool group_rows=true;} g_cfg;
 void logf(const char*,...){}
 FILE* _wfopen(const char* f,const wchar_t* mode){return fopen(f,mode[0]=='r'?"rb":"wb");}
 bool src_adult(const std::vector<Item>&,uintptr_t,uint64_t,std::string&,float){return true;}

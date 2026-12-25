@@ -169,13 +169,23 @@ def targets(doc, regions):
     return result
 
 
+def no_material(wanted, rows):
+    """Which number is wrong, and the materials this model has."""
+    gone = sorted({key[0] if isinstance(key, tuple) else key for key in wanted} - rows.keys())
+    have = [f"{i} {label}" for i, (_, label) in sorted(rows.items())]
+    return (f"This model has no material {', '.join(map(str, gone))}. It has: " + ", ".join(have[:40])
+            + (f" and {len(have) - 40} more" if len(have) > 40 else ""))
+
+
 def apply(doc, data, edits, masks=None, regions=None, textures=None):
     masks = masks or {}
     regions = regions or {}
     textures = textures or {}
     rows = targets(doc, regions)
-    check((edits or textures) and edits.keys() <= rows.keys() and masks.keys() <= edits.keys()
-          and textures.keys() <= catalog(doc).keys(), "Unknown or missing edit")
+    known = catalog(doc)
+    wrong = [key for key in (*edits, *textures) if (key[0] if isinstance(key, tuple) else key) not in known]
+    check(not wrong, no_material(wrong, known))
+    check((edits or textures) and edits.keys() <= rows.keys() and masks.keys() <= edits.keys(), "Unknown or missing edit")
     grouped = {}
     for key, value in edits.items():
         check(re.fullmatch("[0-9A-Fa-f]{6}", value), "Use six sRGB hex digits")

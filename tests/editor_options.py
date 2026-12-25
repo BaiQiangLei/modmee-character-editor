@@ -32,7 +32,9 @@ bool valid=true;
 int g_cc_undo_key;
 std::vector<CcSnap> g_cc_undo;
 std::string g_cc_note;
-constexpr int P_SAVED=5;
+constexpr int P_SAVED=5,P_WHO=-30;
+struct {bool place_loads=true;} g_cfg;  // editor_tools.inc cc_saved_page: a saved look on the Character page (0.42.7)
+bool cc_ui3_on(){return true;}
 bool ch_hold(){return g_ch.st!=0;}
 bool who_fresh(){return true;} bool su_look_busy(bool){return false;}
 bool lc_unconfirmed(){return false;} bool fc_pending(){return false;} int cc_look_now(){return -1;}

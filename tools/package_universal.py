@@ -15,6 +15,7 @@ import package_lmb as lmb
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = "Install Modmee.exe"
+CONFIG = EXE + ".config"  # names the .NET Framework: Windows looks for it beside the program, under exactly this name
 MANIFEST = "payload/files.sha256"
 SOURCE = "Modmee-source.zip"
 EDITOR = ("modmee_controls_default.txt", "modmee_controls_default_072b3ff4.txt",
@@ -63,7 +64,7 @@ def preview_files():
     names += ["tools/previews/" + f for f in (
         "previews.py", "generate.py", "inputs.py", "install_cards.py", "bundle.py", "decals.py",
         "export.py", "wardrobe.py", "npc.py", "npc_style.py", "tints.py", "serve.mjs",
-        "browser_lifecycle.mjs", "render.mjs")]
+        "browser_lifecycle.mjs", "render.mjs", "reuse.py")]
     return {name: (ROOT/name).read_bytes() for name in names}
 
 
@@ -81,6 +82,7 @@ def stage(build, folder):
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(data)
     (folder/"previews.sha256").write_bytes(manifest(previews))
+    (folder/CONFIG).write_bytes((ROOT/"installer"/CONFIG).read_bytes())
 
 
 def sources():
@@ -129,7 +131,7 @@ def finish(build, folder, output, inside=False):
     if manifest(previews) not in exe or any(source[k] != v for k,v in previews.items()):
         raise ValueError("Preview sources changed. Rebuild the installer")
     files.update({"previews/" + name: v for name,v in previews.items()})
-    files.update({EXE: exe, MANIFEST: listing, "START HERE.txt": source["installer/START.txt"],
+    files.update({EXE: exe, CONFIG: source["installer/" + CONFIG], MANIFEST: listing, "START HERE.txt": source["installer/START.txt"],
                   "REVISION.txt": (rev + "\n").encode()})
     for name, raw in source.items():
         if name in ("LICENSE", "NOTICE.md", "NOTICE-worldsmith.md", "NOTICE-wardrobe.md", "NOTICE-Z-ROX.md", "NOTICE-vicecitystudio.md", "NOTICE-vicepeds.md", "NOTICE-villain-wear.md"):

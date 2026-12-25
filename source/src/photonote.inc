@@ -1,7 +1,9 @@
 // photonote.inc - report #126 (0.41.2): with another person's look on, photo mode opens but calls itself unavailable and its
 // camera stands still. The game does the same without any mod when the lead has certain outfits on, so the pieces of the look
-// may be what it goes by (GUESS: which rule it asks is in one of its scripts). This file only writes two lines into modmee.log
-// after a pause, so that a player's log can tell. It changes nothing in the game.
+// may be what it goes by: right before the pause menu's photo studio makes its camera it asks two of the game's outfit rules
+// about the played character, NudeOutfit and LewdOutfit (seen in the game on 24 December 2026). That it stays shut when one of
+// them is met is a GUESS: no picture shows it yet. This file only writes three lines into modmee.log after a pause, so that a
+// player's log can tell. It changes nothing in the game.
 // While the game is paused (map, menus, photo mode) the mod's ticks stand still, and so does the world: the first tick after
 // it finds what photo mode found. The game keeps the number of the last picture photo mode was on in:
 //   GRAPHICS::_SET_PHOTO_MODE_ACTIVE_THIS_FRAME 0x3C15AD0 -> 0x3C24860 -> 0x28C0430
@@ -20,6 +22,24 @@ const Site S_OUTFIT_RULES{0x00FA2838, {0x44, 0x0f, 0xb7, 0x0d, 0xa8, 0x41, 0xbb,
 constexpr uint32_t RVA_OUTFIT_RULES = 0x0AB569E0;
 constexpr uint64_t PN_MEETS_RULE = 0x96E960A6566F49B5ULL;  // _DOES_PED_MATCH_OUTFIT_CONDITION (Ped, u32 number) -> b
 constexpr uint32_t PN_TAG_KIND = 0x2F77D9;                 // the kind of tag the rules count
+constexpr uint32_t PN_NUDE = 0x434FA23F, PN_LEWD = 0x9D84E0AF;  // the two rules photo mode asks: NudeOutfit, LewdOutfit
+bool pn_rules_here()
+{
+    static int site = -1;
+    if (site < 0)
+        site = site_ok(S_OUTFIT_RULES);
+    return site == 1;
+}
+// Does the ped meet this rule? 1 yes, 0 no, -1 no answer.
+int pn_met(vise::NativeHandle me, uint32_t number)
+{
+    if (!pn_rules_here())
+        return -1;
+    vise::NativeCall nc{};
+    nc.push_handle(me);
+    nc.push_u32(number);
+    return call(PN_MEETS_RULE, nc) ? nc.return_bool() : -1;
+}
 // The tags of one piece, the way 0x3E46150 gathers them: its entry in the game's list (+30 -> rows of 0x18 bytes: kind +0, how
 // many +C, -> the tags +10; how many rows +38), then the entry that one is made from (+4), and so on.
 std::vector<uint32_t> pn_tags(uint32_t piece)
@@ -56,12 +76,9 @@ std::vector<uint32_t> pn_tags(uint32_t piece)
 // "2 of 40: 1a2b3c4d (3: 1058a252 +2, 768f20fb +1), 5e6f7a8b (1: 1058a252 +1)"
 std::string pn_rules(vise::NativeHandle me, const std::vector<Item>& worn)
 {
-    static int site = -1;
-    if (site < 0)
-        site = site_ok(S_OUTFIT_RULES);
     uintptr_t rows = 0;
     uint16_t n = 0;
-    if (site != 1 || !rd(g_base + RVA_OUTFIT_RULES, rows) || !rd(g_base + RVA_OUTFIT_RULES + 8, n) || !n || n > 512)
+    if (!pn_rules_here() || !rd(g_base + RVA_OUTFIT_RULES, rows) || !rd(g_base + RVA_OUTFIT_RULES + 8, n) || !n || n > 512)
         return "not readable";
     std::vector<std::vector<uint32_t>> tags;  // of the worn pieces: read once, for the first rule that is met
     std::string met;
@@ -72,10 +89,7 @@ std::string pn_rules(vise::NativeHandle me, const std::vector<Item>& worn)
         uint32_t number = 0;
         if (!rd(row, number))
             return "not readable";
-        vise::NativeCall nc{};
-        nc.push_handle(me);
-        nc.push_u32(number);
-        if (!call(PN_MEETS_RULE, nc) || !nc.return_bool())
+        if (pn_met(me, number) != 1)
             continue;
         ++count;
         if (met.size() > 3000) {  // (a log line holds 4 KB)
@@ -119,10 +133,11 @@ struct PhotoNote {
     uint64_t on_at = 0;   // when photo mode was last found on since the tick before
     uint32_t pic = 0;     // the game's number at the last tick
     bool known = false;   // ... could be read then
-    int pauses = 0, photos = 0;
+    int pauses = 0, photos = 0, refused = 0;
     struct Say {
         bool on = false, photo = false;
         uint64_t gap = 0;  // how long the ticks stood still before this one (ms)
+        bool over = false; // the log has enough of these: only one with a rule that photo mode asks is still worth a line
     };
     Say tick(uint64_t now, bool readable, uint32_t pic_now)
     {
@@ -135,10 +150,10 @@ struct PhotoNote {
         if (gap < 1000 && (!photo || goes_on))
             return {};
         int& lines = photo ? photos : pauses;
-        if (lines >= (photo ? 40 : 15))  // per start of the game; the pauses without photo mode are there to compare with
-            return {};
-        ++lines;
-        return {true, photo, gap};
+        const bool over = lines >= (photo ? 40 : 15);  // per start of the game; the pauses without photo mode are there to compare with
+        if (!over)
+            ++lines;
+        return {true, photo, gap, over};
     }
 } g_pn;
 void pn_tick()
@@ -160,6 +175,9 @@ void pn_tick()
     const uintptr_t actor = real_player_ptr();
     const vise::NativeHandle me = real_player_ped();
     const bool there = actor && me.valid() && exists(me);
+    const int nude = there ? pn_met(me, PN_NUDE) : -1, lewd = there ? pn_met(me, PN_LEWD) : -1;
+    if (s.over && ((nude != 1 && lewd != 1) || ++g_pn.refused > 40))
+        return;
     const std::vector<Item>* look = story_look(who);
     const std::vector<Item> worn = there ? capture(me) : std::vector<Item>{};
     size_t on = 0;
@@ -175,11 +193,14 @@ void pn_tick()
     logf("photo mode note (#126): the game stood still for %.1f s, photo mode %s; %s played, model %016llx (%s body), %s; "
          "every piece loaded %d, cut scene %d, game camera %d, character change %d, body swap %d; an outfit of the mod still on its way %d; "
          "put on by the mod this minute: %ld outfits, %ld looks; F5 %s",
-         s.gap / 1000.0, !can ? "not readable" : s.photo ? "was ON" : "was not on", who == PERSCHAR_JASON ? "Jason" : "Lucia",
+         s.gap / 1000.0, !can ? "not readable" : s.photo ? "was ON" : "left no mark (the pause menu's photo studio leaves none)", who == PERSCHAR_JASON ? "Jason" : "Lucia",
          static_cast<unsigned long long>(sk_model_of(actor)),
          story_model(who, actor) ? "their own" : "another", wears, there ? bs_q(PN_READY_TO_RENDER, me) : -1, bs_ask(bsn::IS_CUTSCENE_PLAYING),
          bs_ask(PN_GAMEPLAY_CAM), bs_native_switching(), g_bs_on, coll_valid(g_pending) || g_ol.st == OlState::Apply,
          g_wc.outfit.load(std::memory_order_relaxed), g_wc.dress.load(std::memory_order_relaxed), g_cc.open ? "open" : "closed");
-    if (there)
-        logf("photo mode note (#126): the game's own outfit rules that are met (number, points it takes: the pieces that bring them): %s", pn_rules(me, worn).c_str());
+    if (!there)
+        return;
+    logf("photo mode note (#126): the game's own outfit rules that are met (number, points it takes: the pieces that bring them): %s", pn_rules(me, worn).c_str());
+    const auto word = [](int met) { return met < 0 ? "no answer" : met ? "MET" : "not met"; };
+    logf("photo mode note (#126): the photo studio asks two of them before it opens: NudeOutfit (434fa23f) %s, LewdOutfit (9d84e0af) %s", word(nude), word(lewd));
 }

@@ -56,6 +56,7 @@ bool full_pending(uint32_t){return pending;}
 bool who_fresh(){return fresh;}
 bool shower_active(uint32_t who){return resting_now&&who==g_who_played;}
 bool activity_holds_target(uint32_t who){return shower_active(who);}
+namespace bed_look{bool step(){return false;}}  // the look is not on its way here (tests/bed_look.py)
 uintptr_t played(){return 100*g_who_played;}
 uintptr_t real_player_ptr(){return played();}
 H real_player_ped(){return {played(),1};}

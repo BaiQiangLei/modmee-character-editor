@@ -307,8 +307,11 @@ void run_beside(Runner& r, const std::vector<std::string>& args, const std::func
             if (const ULONGLONG ms = GetTickCount64() - t; ms >= 250)
                 logf("garment studio: it took %llu ms to start it, %llu of them for its files (beside the game)", static_cast<unsigned long long>(ms), static_cast<unsigned long long>(files));
             read_lines(&r);
+            const ULONGLONG ran = GetTickCount64();
             if (after && !r.cancelled && !r.ok.empty())
                 after();
+            if (const ULONGLONG ms = GetTickCount64() - ran; ms >= 250)
+                logf("garment studio: reading what it made took %llu ms (beside the game)", static_cast<unsigned long long>(ms));
         }
     } catch (const std::exception& e) {
         why = e.what();
@@ -359,6 +362,11 @@ std::string ended_line(bool sign_in, unsigned long code, const std::string& answ
         return "the Sketchfab sign-in window was closed, nobody was signed in";
     return (sign_in ? "the Sketchfab sign-in did not finish (exit " : "converter FAILED (exit ") + std::to_string(code) + "): " + answer;
 }
+// ... and for one that did not start. A package without the sign-in window is no fault of the converter.
+std::string unstarted_line(bool sign_in, const std::string& answer)
+{
+    return (sign_in ? "the Sketchfab sign-in did not start: " : "converter did not start: ") + answer;
+}
 // 0 running, 1 OK, 2 failed, 3 none
 int poll(int& pct, std::string& step, std::string& answer, mgs::models::Page* models=nullptr)
 {
@@ -391,8 +399,9 @@ int poll(int& pct, std::string& step, std::string& answer, mgs::models::Page* mo
     }
     if (!r.proc) {  // helper_beside=1: its files could not be written, or it did not start
         answer = r.fail.empty() ? "it did not start" : r.fail;
+        const std::string line = unstarted_line(r.signingIn, answer);  // (stop() lets go of r)
         stop(false);
-        logf("garment studio: converter did not start: %s", answer.c_str());
+        logf("garment studio: %s", line.c_str());
         return 2;
     }
     if (r.eof_at == 0)
@@ -640,7 +649,8 @@ struct GameHost : mgs::ui::Host {
             const UINT kind = GetDriveTypeW(root);
             slow_place(std::string("asking for drive ") + char('A' + i) + ":", t);
             return kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE;
-        }}};
+        },
+        [](const std::string& what) { logf("garment studio: %s has not answered for 3 seconds (the game does not wait for it)", what.c_str()); }}};
     std::vector<std::pair<std::string, std::filesystem::path>> places() override
     {
         return board_.list(double(GetTickCount64()), [this](std::function<void()> work) { return ask(std::move(work)); });
@@ -744,6 +754,7 @@ struct GameHost : mgs::ui::Host {
         return mgs::ref::converter_hints(mgs::from_u8(conv), g_dir);
     }
     int clothing_mode() override { return g_stack_clothes ? 1 : g_solo_preview ? 2 : 0; }
+    bool over_clothes() override { return g_cfg.garment_over; }
     bool use_layered(std::string& why) override
     {
         // the Clothing fit row's own path (creator.inc wd_layer_mode): the editor saves layered_clothing=1
@@ -1123,6 +1134,25 @@ material_rgb::Colour* material_rgb::studioColour(int region)
 // a g_studio, a g_host, a g_wheel and a g_pending of its own. Nothing may throw out of them into the game: a failure
 // is logged, shown as a note and the studio goes back to its first page.
 namespace gstudio {
+// What one of these pages' steps took of the game's own time, when that is long: a line that names it (0.42.7). A press says it
+// every time from three pictures on, a tick and the building of the rows only when it was longer than ever before. The steps
+// beside the game name themselves (gs_ui.hpp slow and silent).
+struct OwnTime {
+    const char* what;
+    double* most = nullptr;  // null: every time
+    const char* row = "";    // the row that was pressed
+    const int64_t since = tk_qpc();
+    ~OwnTime()
+    {
+        const double ms = tk_ms(tk_qpc() - since);
+        if (ms < 50 || (most && ms <= *most))
+            return;
+        if (most)
+            *most = ms;
+        logf("garment studio: %s%s took %.0f ms of the game's own time", what, row, ms);
+    }
+};
+double g_tick_most = 0, g_rows_most = 0;
 void contain(const char* where, const char* what)
 {
     logf("garment studio: %s failed - %s (the studio went back to its first page)", where, what);
@@ -1139,6 +1169,7 @@ void gs_tick()
 {
     if (!g_cfg.additem)
         return;
+    const gstudio::OwnTime own{"a tick of Custom clothing and Models", &gstudio::g_tick_most};
     try {
         gstudio::g_wait.ran();
         auto& notes = gstudio::g_notes;
@@ -1260,6 +1291,7 @@ bool gs_rows(CcView& v, int page)
         }
         return false;
     }
+    const gstudio::OwnTime own{"building the rows of Custom clothing and Models", &gstudio::g_rows_most};
     const size_t first = v.rows.size();
     try {
         if(gstudio::browser::b.open && (g_cc.page==P_MODELS)==gstudio::browser::b.direct){
@@ -1323,6 +1355,7 @@ void gs_aim(CcView& v)
 // creator.inc: a press on one of our rows (true: done)
 bool gs_press(const CcRow& r, int chip)
 {
+    const gstudio::OwnTime own{"the press on ", nullptr, mgs::ui::ours(r.act) ? mgs::ui::press_words(r.act) : "a row of F5 -> Models"};
     if(g_cfg.additem){
         try { if(gstudio::browser::press(r,chip))return true; }
         catch(const std::exception& e){gstudio::contain("models",e.what());return true;}

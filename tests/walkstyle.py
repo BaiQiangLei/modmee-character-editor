@@ -338,6 +338,8 @@ std::vector<uintptr_t> g_near_skip;
 uint64_t g_near_skip_model = 0;
 uintptr_t cc_doll_ptr() { return 0; }
 uint64_t g_near = 0;
+bool g_picking = true;  // the look of the nearest person was taken (exact_pick.inc)
+bool live_picking() { return g_picking; }
 bool nearest_person(vise::NativeHandle, uintptr_t& p, vise::NativeHandle& g, uint64_t& m, float& d) { if (!g_near) return false; p = NPC, g = {21, 0}, m = g_near, d = 2.5f; return true; }
 bool story_model(uint32_t who,uintptr_t p){return who==g_who_played&&p==g_player;}
 uint32_t heldAction = 0;
@@ -597,6 +599,20 @@ int main()
     pr.arg = 3, pr.text = "Dave";
     walk_copy_person(pr, true);
     expect(walk::pick().name == "Alicia" && logged("walk style: Everything -"), "Everything from someone with no walk of their own: the look still comes, the walk stays");
+
+    // Everything of the nearest person: their walk goes on only when they are taken, and the words that say why not stay
+    fresh();
+    CcRow beside; beside.act = A_NEAREST;
+    g_near = 0xB0Bull, g_picking = false, g_cc_note = "why they are refused";
+    walk_copy_person(beside, true);
+    expect(walk::pick().kind == 0 && g_cc_undo.empty() && g_cc_note == "why they are refused", "Everything: the nearest person is refused - no walk of theirs, no Undo step, the reason stays");
+    walk_copy_person(beside, false);
+    expect(walk::pick().name == "Bob" && g_cc_undo.size() == 1, "Walk chip: the nearest person's walk, no look is needed for it");
+    fresh();
+    g_near = 0xB0Bull, g_picking = true;
+    walk_copy_person(beside, true);
+    expect(walk::pick().name == "Bob", "Everything: the nearest person is taken - their walk comes too");
+    g_near = 0;
 
     // walkmotion (round 2, walk_motion=1): their loco set (walk animations) where the game reads which one the body wants
     fresh();

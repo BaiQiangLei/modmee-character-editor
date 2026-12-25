@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 from _group import stand_in
+from _slots import IDLE
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "source" / "src"
@@ -616,7 +617,7 @@ struct { std::atomic<int> state{0}; } g_fmf;
 int g_finds = 0;
 void fm_find_start(bool) { ++g_finds; }
 // ---- the editor, stood in
-struct { bool head_bones = true, head_teeth = false; int head_mesh = 1, teeth_tuck = 0; } g_cfg;
+struct { bool head_bones = true, head_teeth = false; int head_mesh = 1, teeth_tuck = 0; bool look_teeth = false; } g_cfg;
 struct WearSet { facecopy::Face face; } g_wear;
 int g_look = -1, g_headfrom = -1;
 int cc_look_now() { return g_look; }
@@ -902,7 +903,7 @@ def face_flow():
         check("Copy face stand-ins take the teeth slider", False, "FS_CTLS stand-in changed")
         return
     ui = face_ui.replace("bool cc_face_wait();  // (below)", "")
-    code = code.replace("@@WEAR_UI_CHECK@@", check_block).replace("@@OUTFIT_PICK@@", mark).replace("@@FACE_UI@@", stand_in("group_nearest", "group_saved_other") + ui).replace("@@IMPEX_RECS@@", stand_in("GroupOwn") + recs).replace("@@CPY_HEAD@@", "")
+    code = code.replace("@@WEAR_UI_CHECK@@", check_block).replace("@@OUTFIT_PICK@@", mark).replace("@@FACE_UI@@", IDLE + stand_in("group_nearest", "group_saved_other") + ui).replace("@@IMPEX_RECS@@", stand_in("GroupOwn") + recs).replace("@@CPY_HEAD@@", "")
     code = code.replace("@@SNAP_FACE@@", snap_face + "\n    }")
     code = code.replace("static int pass_n = 0, fail_n = 0;", "static int pass_n = 0, fail_n = 0;")
     code += r'''

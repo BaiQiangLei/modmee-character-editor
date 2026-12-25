@@ -281,7 +281,8 @@ bool plan_read(const std::filesystem::path& dir, std::vector<PItem>& out, std::s
             cur->map.push_back(PMap{strtoull(w[0].c_str(), nullptr, 16), strtoull(w[2].c_str(), nullptr, 16), imp::lower(w[1])});
     }
     for (const auto& it : out) {
-        const char* bad = !it.kit || it.kit_name.rfind("modmee_imp_", 0) != 0 ? "kit line missing or not a modmee_imp_ name" : !it.donor ? "donor line missing" :
+        const char* bad = it.tag.find_first_of("\\/") != std::string::npos ? "its name leads out of its folder" :  // (it becomes a part of one, below)
+                          !it.kit || it.kit_name.rfind("modmee_imp_", 0) != 0 ? "kit line missing or not a modmee_imp_ name" : !it.donor ? "donor line missing" :
                           it.files.empty() ? "no file lines" : it.map.empty() ? "no map lines" : it.sex > 2 ? "sex is 0, 1 or 2" :
                           it.label.empty() ? "no label" : nullptr;
         if (bad) {

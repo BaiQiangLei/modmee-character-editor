@@ -125,6 +125,18 @@ Seen inspect(const std::vector<Item>& items)
     }
     return s;
 }
+// The other lead's identity pieces in a request, for a line in the log.
+std::string foreign(uint32_t who, const std::vector<Item>& items)
+{
+    std::string s;
+    for (const Item& i : items)
+        if (who == PERSCHAR_LUCIA ? identity_piece(jason, i.h) : identity_piece(lucia, i.h)) {
+            char b[12];
+            snprintf(b, sizeof b, s.empty() ? "%08x" : " %08x", i.h);
+            s += b;
+        }
+    return s;
+}
 // Two adult source outfits have a torso but no leg mesh. Exact matches
 // from complete cached bodies with the same torso and variant (28/28,
 // 22/22). Only complete the selected look, never a native or saved body.
@@ -534,6 +546,8 @@ inline bool (*g_bp_head_copied)(uint32_t who, uint32_t head) = nullptr;
 // for story_repair.inc's one re-establish of an outfit record that reads empty. Null in the tests that do not set them.
 inline bool (*g_bp_own_back)(uint32_t who, std::vector<Item>& items, const char* why) = nullptr;
 inline std::vector<Item> (*g_story_outfit_back)(uint32_t who) = nullptr;
+// repair_keeps.inc: a lead's own beard and tattoos in the list of a body repair (null: the table's body as it is, as 0.42.6)
+inline void (*g_repair_keeps)(uint32_t who, const std::vector<Item>& worn, std::vector<Item>& want) = nullptr;
 inline uint32_t (*g_bp_read)(uint64_t model) = nullptr;  // which person of that group (group_pick.inc sets it; null: 0)
 inline bool (*g_bp_back_on)() = nullptr;  // modmee.ini body_back (body_presets.inc sets it; null: off, as test18)
 // bodysteal GUESS (body_align=2, off): the place only Lucia's story outfit fills ("fp" in the rig check line, her

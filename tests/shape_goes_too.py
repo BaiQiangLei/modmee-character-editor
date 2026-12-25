@@ -45,7 +45,7 @@ code = r"""
 #include <vector>
 #include "core/whole.hpp"
 constexpr uint32_t PERSCHAR_LUCIA = 0xd058819fu, PERSCHAR_JASON = 0x072b3ff4u;
-struct Config { bool enabled = true, look_clothes = true, copy_height = true, body_keeps_face = true, shape_goes_too = true; int body_align = 1; uint64_t head_model = 0, src_model = 0x10; } g_cfg;
+struct Config { bool look_waits = true; bool enabled = true, look_clothes = true, copy_height = true, body_keeps_face = true, shape_goes_too = true; int body_align = 1; uint64_t head_model = 0, src_model = 0x10; } g_cfg;
 uint32_t g_cc_who = PERSCHAR_LUCIA, g_story_manual = 0, g_load_over_gen = 1;
 double g_now = 100;
 std::string g_cc_note, g_walk_pick = "walkstyle 0";
@@ -107,6 +107,7 @@ bool ol_on() { return false; }
 void live_cancel() {}
 void su_prev_back(const char*) {}
 void su_surprise_cancel() {}
+void ol_stop_replay() {}
 struct { struct { void reset() {} } delivery; } g_look_backend;
 const std::vector<uint64_t>& cc_people_hashes() { static const std::vector<uint64_t> v{LOOK, A, B}; return v; }
 """ + cut(creator, "struct LookClothes {\n", "int dv2_extra_add(") + r"""
@@ -174,6 +175,19 @@ int main()
     want(g_cc_over.at(WAIST) == -.2f && g_cc_over.at(BELLY) == .65f && g_cc_size == 1.f, "... but a slider moved meanwhile keeps the new value");
     wears(), cpy_everything(bea), body_preset::saved = {PERSCHAR_LUCIA, LOOK, 0, B}, lc_cancel();
     want(body_preset::saved.body == B && g_cc_over == MINE_ONLY && g_cc_size == 0, "... and with another body on, the old shape does not come back");
+    // the nearest person (exact_pick.inc, live_tick: the step, their look, the copied body off): the same as somebody from the list
+    const auto nearest = [] { lc_arm(-2), nearest_put(true); };
+    wears(), nearest();
+    clean("The nearest person, on its way: her body and its shape are off");
+    want(g_lc.prior && g_lc.prior->over == COPIED && g_lc.prior->size == 1.1f && g_lc.prior->preset.body == A, "... and the Undo step holds them");
+    lc_cancel();
+    want(body_preset::saved.body == A && g_cc_over == COPIED && g_cc_size == 1.1f, "The nearest person, not confirmed by the game: body, shape and height are as before");
+    wears(), nearest(), nearest();
+    want(g_lc.prior && g_lc.prior->over == COPIED && g_lc.prior->size == 1.1f && g_lc.prior->preset.body == A, "The nearest person, pressed twice: the Undo step still holds body, shape and height");
+    wears(), nearest(), g_walk_pick = "walkstyle 7", nearest();
+    want(g_walk_pick == "walkstyle 7", "... and the walk of the second one stays on");
+    wears(), nearest(), g_cc_over[WAIST] = -.2f, lc_cancel();
+    want(g_cc_over.at(WAIST) == -.2f && g_cc_over.count(BELLY) && g_cc_over[BELLY] == .65f, "... and a slider moved meanwhile keeps the new value");
     // the look is on: nothing is put back any more, and the step for Undo holds the shape
     wears(), cpy_everything(bea);
     want(g_lc.prior && g_lc.prior->over == COPIED && g_lc.prior->size == 1.1f && g_lc.prior->preset.body == A, "the Undo step holds body, shape and height");

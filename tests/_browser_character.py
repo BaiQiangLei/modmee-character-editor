@@ -151,7 +151,7 @@ def exercise(helper,base):
     vroid+=['J_Bip_'+side+'_'+part for limb in ('UpperArm LowerArm Hand','UpperLeg LowerLeg Foot') for side in 'LR' for part in limb.split()]
     args=review(model('player.glb',unreal,True))
     env['MODMEE_CHARACTER_PACK']=str(actual)
-    reject(args,b'FR1 reference')
+    reject(args,b'is not the one of game version 1.0.2.1')
     env['MODMEE_CHARACTER_PACK']=str(pack)
     reject([*args,'--rig-mode','static'],b'already has a skeleton')
     reject([*args,'--rig-mode','finished'],b'not a finished model')

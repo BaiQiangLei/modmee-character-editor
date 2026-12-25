@@ -50,7 +50,7 @@ swap("bool hv_on() { return false; }\n", "bool reading=false; bool hv_on() { ret
 swap("bool group_undo_other(const GroupReads&){return false;}", "bool group_undo_other(const GroupReads&);")
 swap("void ol_stop_replay(){} bool ol_pick_blocked(){return false;} std::string hv_status(){return {};}", 'void ol_stop_replay(); bool ol_pick_blocked(); std::string hv_status(){return "5 of 9";}')
 swap("bool exists(Ped p) { return bs_same(p,me)||p.lo==3; }\n", "bool gone=false; bool exists(Ped p) { return !gone && (bs_same(p,me)||p.lo==3); }\n")
-swap("struct { bool enabled=false,", "struct { bool group_people=true, enabled=false,")
+swap("struct { bool enabled=false,", "struct { bool group_rows=true, enabled=false,")
 swap("bool cc_ui3_on(){return false;}", "bool cc_ui3_on(){return true;}")
 # A whole look (Everything) that is not confirmed yet: the real wait and its end; lc_tick's commit is main's confirm().
 swap("bool whole_loading=false;\nbool lc_unconfirmed(){return whole_loading;}\n", "bool lc_unconfirmed();\n")
@@ -271,7 +271,7 @@ void not_on_the_list(){
         want(g_cc_note.find("not on the list")==std::string::npos,"not when that look is worn already");
     }
 }
-// The same model, but the step means somebody else of the group (group_people)
+// The same model, but the step means somebody else of the group (group_rows)
 void of_a_group(){
     for(const bool stands:{true,false}){
         now_case=std::string("Undo to somebody else of the same group, ")+(stands?WAYS[CopyStands]:"he can take a look");
@@ -285,8 +285,8 @@ void of_a_group(){
         want(stands==(g_cc_undo.size()==1&&g_cc_note==WAIT&&slider()==0&&g_group_read[ids[BEA]].read==6),stands?"waits as well":"goes through");
         if(!stands)want(ol_busy()&&g_ol.model==ids[BEA],"the look is asked for again");
         else{
-            g_cfg.group_people=false;cc_undo(false);
-            want(g_cc_undo.empty(),"group_people=0: the same look, nothing to wait for");
+            g_cfg.group_rows=false;cc_undo(false);
+            want(g_cc_undo.empty(),"group_rows=0: the same look, nothing to wait for");
         }
     }
 }

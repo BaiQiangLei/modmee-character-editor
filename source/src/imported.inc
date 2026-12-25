@@ -572,7 +572,10 @@ bool playtick(double dt){
             const bool retry=result==-3 || (result<=-7 && result>=-10);
             if(bank>=0 && bank<8 && result<=-7 && result>=-10)library[bank].meshes=-7-result;
             if(bank>=0&&bank<8){blocked32[bank]=!retry;library[bank].retry=retry;}
-            const auto reason=modmee::models::problem(result,saved?int(modmee::models::Save):progress());
+            // beside a mod that hooks the game's search for models every character refuses with -6: F5 names that mod
+            const auto blocker=result==-6?iris_live::import_advice():std::string();
+            if(!blocker.empty())logf("PLAY21 refused: %s",blocker.c_str());
+            const auto reason=blocker.empty()?modmee::models::problem(result,saved?int(modmee::models::Save):progress()):blocker;
             if(bank>=0&&bank<8)library[bank].reason=reason;
             fail(reason);
             picker=true;

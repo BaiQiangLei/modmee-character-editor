@@ -13,10 +13,32 @@ enum Act {
     Open = 2300, Browse, Place, Up, Item, More, Back, Cancel, KindChip, LeadChip, PartToggle, Fit, Slider, Undo, ResetFit, Region,
     RegionReset, Save, Saved, Wear, TakeOff, Edit, Delete, Restore, Reference, ReferenceAuto, Retry, Build, AllParts, ViewTurn, Meshes, Close,
     UseLayered, Models, AvatarReview, AutoRig, AvatarNew,
-    LayeredWear, WearNow  // 0.41.2: Clothing fit Layered and Wear in one press; Wear the garment just saved
+    LayeredWear, WearNow,  // 0.41.2: Clothing fit Layered and Wear in one press; Wear the garment just saved
+    OverChip, OverLayer    // 0.42.7: it goes over other clothes; one of the imports it goes over
 };
-constexpr int FIRST = Open, LAST = WearNow;
+constexpr int FIRST = Open, LAST = OverLayer;
 inline bool ours(int act) { return act >= FIRST && act <= LAST; }
+// What was pressed, for modmee.log (never a file's, a folder's or a garment's name).
+inline const char* press_words(int act)
+{
+    switch (act) {
+    case Open: return "Custom clothing";
+    case Browse: return "Import a garment file";
+    case Place: return "a place of the list";
+    case Up: case Item: case More: return "a line of the folder";
+    case KindChip: case LeadChip: case PartToggle: case AllParts: return "a choice for the garment";
+    case Fit: return "Fit";
+    case Save: return "Save as";
+    case Wear: case WearNow: case LayeredWear: return "Wear";
+    case TakeOff: return "Take off";
+    case Edit: return "Edit the fit";
+    case Delete: return "Remove";
+    case Reference: case ReferenceAuto: return "Game files";
+    case AvatarReview: case AvatarNew: return "Import as character";
+    case Back: return "Back";
+    }
+    return "another row";
+}
 constexpr int PREVIEW_PIC = 90;  // a help row with this picture draws the preview image (row key: its version)
 constexpr int WHEEL_TRACK = 8;  // region colour wheels: tracks 8..15 (material_colours.inc studioFirst)
 
@@ -59,6 +81,8 @@ struct Host {
         why = "not available here";
         return false;
     }
+    // 0.42.7, modmee.ini garment_over: may a garment be fitted over other clothes (gs_over.hpp)? false: the page does not ask.
+    virtual bool over_clothes() { return true; }
     // The game folder the player chose (it holds packs.rpf): kept as modmee.ini game_dir=, used before any folder Vodka
     // reports (0.41.2); not kept when the game runs from another folder that holds packs.rpf (why says which).
     virtual bool set_game_dir(const fs::path& dir, std::string& why)
@@ -327,7 +351,7 @@ public:
             for (int half = 0; half < 2; ++half) {
                 Row r;
                 r.kind = 7, r.act = KindChip, r.arg = half;
-                r.text = half ? std::string("\x1fHat|Glasses|Bag|Vest") : std::string("Type\x1fTop|Dress|Bottoms|Shoes");
+                r.text = half ? std::string("More types\x1fHat|Glasses|Bag|Vest") : std::string("Type\x1fTop|Dress|Bottoms|Shoes");
                 r.value = "0000";
                 const int k = int(plan.kind) - 4 * half;
                 if (k >= 0 && k < 4)
@@ -376,6 +400,8 @@ public:
                 row(4, note);
             if (!fit_notes.empty())
                 row(4, fit_notes);
+            if (h_.over_clothes() && !plan.finished && worn_over::can(plan.kind))
+                over_rows(out, lead);
             const auto& a = plan.adjust;
             auto pc = [](float v) { return std::to_string(int(std::lround(v * 100))) + "%"; };
             auto mm = [](float v) { return std::to_string(int(std::lround(v * 1000))) + " mm"; };
@@ -521,6 +547,45 @@ public:
             if (chip == 0 || chip == 1)
                 plan.sex = chip == 0 ? 2 : 1;
             break;
+        case OverChip:
+            if (page != Page::Adjust || !fitted)
+                break;
+            if (chip == 0 && plan.over >= 0) {
+                plan.over = -1, plan.layers.clear();
+                adjusted(false);
+            } else if (chip == 1 && !saved_known)
+                note = "Your saved garments are still being read. Try again in a moment.";
+            else if (chip == 1) {  // (pressed again: what is worn now)
+                std::vector<std::string> under;
+                for (const auto& e : saved)
+                    if (may_lie_under(e) && worn_over::layer_of(e.kind) <= worn_over::layer_of(plan.kind) && under.size() < Plan::MOST_LAYERS)
+                        under.push_back(e.id);
+                const int room = plan.over >= 0 ? plan.over : under.empty() ? worn_over::ROOM : 0;
+                if (plan.over == room && plan.layers == under)
+                    break;
+                plan.over = room, plan.layers = std::move(under);
+                adjusted(false);
+            }
+            break;
+        case OverLayer: {
+            if (page != Page::Adjust || !fitted || plan.over < 0)
+                break;
+            auto& in = plan.layers;
+            if (arg >= GONE && size_t(arg - GONE) < in.size())
+                in.erase(in.begin() + (arg - GONE));
+            else if (arg >= 0 && size_t(arg) < saved.size() && listed_lead_ == plan.sex) {
+                const auto it = std::find(in.begin(), in.end(), saved[size_t(arg)].id);
+                if (it != in.end())
+                    in.erase(it);
+                else if (!may_lie_under(saved[size_t(arg)]) || in.size() >= Plan::MOST_LAYERS)
+                    break;
+                else
+                    in.push_back(saved[size_t(arg)].id);
+            } else
+                break;
+            adjusted(false);
+            break;
+        }
         case PartToggle: {
             auto it = std::find(plan.parts.begin(), plan.parts.end(), arg);
             if (it != plan.parts.end())
@@ -596,14 +661,24 @@ public:
         case Edit:
         case Delete:
         case Build: entry_action(act, arg, lead); break;
-        case Restore: start(Run::Restore, {"restore", "--plugins", u8(h_.plugins()), "--lead", lib::lead_key(lead ? lead : 2)}); break;
+        case Restore: {
+            std::vector<std::string> args{"restore", "--plugins", u8(h_.plugins()), "--lead", lib::lead_key(lead ? lead : 2)};
+            std::string on;  // 0.42.7: what is worn keeps its place (lib::restore_last)
+            for (const auto& x : saved)
+                if (h_.worn(x))
+                    on += (on.empty() ? "" : ",") + x.id;
+            if (!on.empty())
+                args.insert(args.end(), {"--worn", on});
+            start(Run::Restore, args);
+            break;
+        }
         case Reference:
             ref_from_ = page;
             page = Page::Reference;
             check_refs();
             break;
         case ReferenceAuto: {
-            go_on<fs::path>("hints", "Looking at the folders...", [hints = hints_](fs::path& with_files) {
+            go_on<fs::path>("hints", "the look for decoded game files", "Looking at the folders...", [hints = hints_](fs::path& with_files) {
                 for (const auto& hnt : hints)
                     if (ref::has_carrier_files(hnt)) {
                         with_files = hnt;
@@ -667,6 +742,16 @@ public:
         }
         if (page != Page::Adjust || !fitted)
             return;
+        if (arg == 12) {
+            const int mm = plan.over < 0 ? -1 : int(pick(float(plan.over), 0, float(Plan::MOST_ROOM), float(plan.layers.empty() ? worn_over::ROOM : 0), 1));
+            if (mm == plan.over)
+                return;
+            plan.over = mm;
+            last_change_ = h_.now();
+            adjusted(true);
+            h_.changed();
+            return;
+        }
         fit::Adjust a = plan.adjust;
         switch (arg) {
         case 0: a.size = pick(a.size, 0.7f, 1.4f, 1, 0.01f); break;
@@ -827,6 +912,8 @@ private:
         std::string failed;
         std::atomic<bool> done{false};
         std::string about;  // which question it is (ask_once)
+        std::string what;   // the step's name for modmee.log (never a file's or a folder's: the player's own names stay out of it)
+        bool named = false; // the log has said that no answer comes (silent)
         double at = 0;      // asked
         double ms = 0;      // how long the answer took
         virtual ~Work() = default;
@@ -954,6 +1041,46 @@ private:
         r.changed = v != def;
         out(r);
     }
+    // 0.42.7 (gs_over.hpp): what the garment on the fit page goes over
+    static constexpr int GONE = 1000;  // (an OverLayer from here on: a garment of the plan that is not in the list)
+    bool may_lie_under(const lib::Entry& e)
+    {
+        return e.ok && e.sex == plan.sex && e.id != editing_ && worn_over::can(e.kind) && worn_over::together(e.kind, plan.kind) && h_.worn(e);
+    }
+    void over_rows(const std::function<void(const Row&)>& out, int lead)
+    {
+        auto line = [&](int kind, const std::string& text, int act = 0, int arg = 0, const std::string& value = {}, bool on = false) {
+            Row r;
+            r.kind = kind, r.text = text, r.act = act, r.arg = arg, r.value = value, r.on = on;
+            out(r);
+        };
+        if (lead)
+            listed(lead);
+        line(7, std::string("Goes over\x1f") + "Bare skin|Other clothes", OverChip, 0, plan.over < 0 ? "10" : "01");
+        if (plan.over < 0)
+            return;
+        std::vector<char> found(plan.layers.size(), 0);
+        const bool mine = saved_known && listed_lead_ == plan.sex;
+        bool any = !mine && !plan.layers.empty();
+        for (size_t i = 0; mine && i < saved.size(); ++i) {
+            const auto& e = saved[i];
+            const auto it = std::find(plan.layers.begin(), plan.layers.end(), e.id);
+            const bool in = it != plan.layers.end();
+            if (in)
+                found[size_t(it - plan.layers.begin())] = 1;
+            else if (!may_lie_under(e))
+                continue;
+            any = true;
+            line(6, (in ? "[x] " : "[ ] ") + (e.ok ? e.label : e.id), OverLayer, int(i), e.ok ? std::string(kind_label(e.kind)) + (h_.worn(e) ? " - worn" : "") : e.problem, in);
+        }
+        for (size_t k = 0; mine && k < found.size(); ++k)
+            if (!found[k])
+                any = true, line(6, "[x] A garment that is not saved any more", OverLayer, GONE + int(k), "", true);
+        line(4, any ? "The garment is lifted over the ticked imports. An import shows here while it is worn."
+                    : "No import is worn that it could go over, so only the room below counts. Two garments of one type cannot be worn together.");
+        slider(out, "Room for the game's clothes", 12, float(plan.over), 0, float(Plan::MOST_ROOM), float(plan.layers.empty() ? worn_over::ROOM : 0), std::to_string(plan.over) + " mm");
+        line(4, "Experimental. Modmee cannot measure clothes of the game: give more room when a shirt or a sweater still shows through.");
+    }
     // the saved garments: read (and their files checked) once, again only after a change or for another lead
     void listed(int lead)
     {
@@ -964,7 +1091,7 @@ private:
         listed_at_ = h_.now();
         listed_lead_ = lead;
         list_ = std::make_shared<ListWork>();
-        list_->lead = lead;
+        list_->lead = lead, list_->what = "the list of saved garments";
         read(list_, [plugins = h_.plugins()](ListWork& w) { w.saved = lib::list(plugins, w.lead); });
         list_arrived();
     }
@@ -973,7 +1100,7 @@ private:
     {
         refs_at_ = h_.now();
         const int body = h_.lead() ? h_.lead() : 2;
-        refs_ = ask_once<RefWork>("game files|" + std::to_string(body) + "|" + std::to_string(setups_), {}, [h = &h_, plugins = h_.plugins(), lead = body](RefWork& w) {
+        refs_ = ask_once<RefWork>("game files|" + std::to_string(body) + "|" + std::to_string(setups_), named("the check of the game files"), [h = &h_, plugins = h_.plugins(), lead = body](RefWork& w) {
             w.hints = h->reference_hints();
             for (const auto& hnt : w.hints)
                 w.with_files.push_back(ref::has_carrier_files(hnt));
@@ -987,10 +1114,16 @@ private:
         }, Way::OwnOrLane);
         refs_arrived();
     }
+    // The name of a step for the log, as ask_once wants it.
+    static std::function<void(Work&)> named(std::string what)
+    {
+        return [what = std::move(what)](Work& w) { w.what = what; };
+    }
     // Work that only reads files: on the host's own thread where it has one, else here and now.
     enum class Way { Lane, Own, OwnOrLane, Files };  // Host::beside; Host::ask; Host::ask, else Host::beside; Host::ask_own
     template <class W, class F> void read(const std::shared_ptr<W>& w, F f, Way way = Way::Lane)
     {
+        w->at = h_.now();
         const auto job = [w, f] {
             const auto t = std::chrono::steady_clock::now();
             try {
@@ -1015,7 +1148,7 @@ private:
             if (w->about == about)
                 return std::static_pointer_cast<W>(w);
         auto w = std::make_shared<W>();
-        w->about = about, w->at = h_.now();
+        w->about = about;
         if (ready)
             ready(*w);
         read(w, f, way);
@@ -1024,13 +1157,14 @@ private:
         return w;
     }
     // A press that has to look at the player's files first: `look` beside the game, `then` with its answer in a later tick (at
-    // once where the host has no threads). `about` names the question, and with it the type of its answer.
-    template <class A> void go_on(const std::string& about, const std::string& say, std::function<void(A&)> look, std::function<void(A&)> then, Way way = Way::Own)
+    // once where the host has no threads). `about` names the question, and with it the type of its answer; `what` is its name in
+    // the log.
+    template <class A> void go_on(const std::string& about, const std::string& what, const std::string& say, std::function<void(A&)> look, std::function<void(A&)> then, Way way = Way::Own)
     {
         struct Of : Work {
             A a;
         };
-        const auto w = ask_once<Of>(about, {}, [look](Of& o) { look(o.a); }, way);
+        const auto w = ask_once<Of>(about, named(what), [look](Of& o) { look(o.a); }, way);
         step_ = w, then_ = [w, then] { then(w->a); };
         if (!w->done)
             note = waiting_ = say;
@@ -1045,7 +1179,7 @@ private:
         const auto then = std::exchange(then_, nullptr);
         if (note == waiting_)
             note.clear();
-        slow(*w, "a look at a folder or a saved garment");
+        slow(*w);
         if (!w->failed.empty())
             note = w->failed, note_bad = true;
         else
@@ -1058,6 +1192,7 @@ private:
         if (!source_ || !source_->done)
             return;
         const auto w = std::exchange(source_, nullptr);
+        slow(*w);
         if (w->job != job_ || page != Page::Adjust || run != Run::None)
             return;
         if (!w->there)
@@ -1069,10 +1204,22 @@ private:
         }
         h_.changed();
     }
-    void slow(const Work& w, const std::string& what, double from = 250)
+    // A step that took long names itself when its answer is here ...
+    void slow(const Work& w, const std::string& more = {}, double from = 250)
     {
-        if (w.ms >= from)
-            h_.said(what + " took " + std::to_string(int(w.ms)) + " ms");
+        if (w.ms >= from || w.named)
+            h_.said(w.what + more + " took " + std::to_string(int(w.ms)) + " ms (beside the game)");
+    }
+    // ... and one without an answer after three seconds, once. Until 0.42.6 a step that never came back left no line at all.
+    void silent()
+    {
+        const auto look = [&](Work* w) {
+            if (w && !w->done && !w->named && h_.now() - w->at >= 3)
+                w->named = true, h_.said(w->what + " has not answered for 3 seconds (the game does not wait for it)");
+        };
+        look(list_.get());
+        for (const auto& w : unanswered_)
+            look(w.get());
     }
     // What was read is taken over on the game's thread. A failure is thrown there, as when it was read there.
     void arrived()
@@ -1082,6 +1229,7 @@ private:
         if (first_place_)
             to_first_place();
         folder_arrived();
+        silent();
         stepped();
         source_arrived();
     }
@@ -1091,6 +1239,7 @@ private:
             return;
         const auto w = std::move(list_);
         list_.reset();
+        slow(*w);
         if (!w->failed.empty()) {
             wear_built_ = false, pending_wear_.clear();
             fail(w->failed);
@@ -1121,7 +1270,7 @@ private:
             return;
         const auto w = std::move(refs_);
         refs_.reset();
-        slow(*w, "the check of the game files", 1000);
+        slow(*w, {}, 1000);
         if (!w->failed.empty()) {
             if (std::exchange(reference_done_, false))
                 auto_ref_ = false, page = page == Page::Working ? Page::Home : page;
@@ -1177,6 +1326,8 @@ private:
             return;
         const bool characters = !pending_credit.empty();
         looking_ = ask_once<FolderWork>("folder|" + std::to_string(int(browsing)) + (characters ? "c|" : "|") + u8(folder), [&](FolderWork& w) {
+            const std::string drive = u8(folder.root_name());
+            w.what = drive.size() == 2 ? "a folder on " + drive : std::string("a folder");
             w.folder = folder, w.browsing = browsing, w.characters = characters;
         }, read_folder);
         folder_arrived();
@@ -1186,9 +1337,7 @@ private:
         if (!looking_ || !looking_->done)
             return;
         const auto w = std::exchange(looking_, nullptr);
-        // (never the folder's name: the player's own names do not belong into a log that gets shared)
-        const std::string drive = u8(w->folder.root_name());
-        slow(*w, (drive.size() == 2 ? "a folder on " + drive : std::string("a folder")) + " with " + std::to_string(w->seen) + " entries");
+        slow(*w, " with " + std::to_string(w->seen) + " entries");
         if (!w->failed.empty())
             fail(w->failed);
         items = std::move(w->items);
@@ -1246,6 +1395,7 @@ private:
     // The folders of earlier sessions. `keep` is open; one that changed since `now` belongs to a job begun meanwhile.
     static void clean_jobs(const fs::path& jobs, const fs::path& keep, fs::file_time_type now)
     {
+        lib::clean_incoming(jobs.parent_path(), now - std::chrono::hours(1));  // (0.42.7; the last step of a download takes seconds)
         std::error_code ec;
         if (!fs::is_directory(jobs, ec) || is_link(jobs))
             return;
@@ -1277,7 +1427,7 @@ private:
     };
     void choose_game(const fs::path& dir)
     {
-        go_on<Chosen>("game folder|" + u8(dir), "Looking at that folder...", [h = &h_, dir](Chosen& c) {
+        go_on<Chosen>("game folder|" + u8(dir), "the look at the chosen game folder", "Looking at that folder...", [h = &h_, dir](Chosen& c) {
             c.game = gamefiles::chosen_game_dir(dir);
             c.ok = !c.game.empty() && h->check_game_dir(c.game, c.why);
         }, [this](Chosen& c) {
@@ -1299,7 +1449,7 @@ private:
     void picked(const fs::path& p)
     {
         if (browsing == For::Vicerpf) {
-            go_on<fs::path>("the game's folder", "Looking for the game folder...", [h = &h_](fs::path& game) { game = h->game(); }, [this, p](fs::path& game) {
+            go_on<fs::path>("the game's folder", "the search for the game folder", "Looking for the game folder...", [h = &h_](fs::path& game) { game = h->game(); }, [this, p](fs::path& game) {
                 game_ = game;
                 if (game_.empty()) {
                     note = gamefiles::NOT_FOUND, note_bad = true;
@@ -1517,7 +1667,7 @@ private:
             listed_at_ = -100, expanded = -1;
             break;
         case Run::Restore:
-            note = "Put back.";
+            note = answer.ends_with(" in its place") ? "Put back. The one that was in its place can be put back too: it comes last." : "Put back.";
             page = Page::Home;
             listed_at_ = -100;
             break;
@@ -1571,7 +1721,7 @@ private:
             return;
         }
         if (act == Edit) {
-            go_on<Opened>("edit|" + u8(e.dir), "Opening " + e.label + "...", [from = e.dir, job = new_job()](Opened& o) {
+            go_on<Opened>("edit|" + u8(e.dir), "the files of a saved garment", "Opening " + e.label + "...", [from = e.dir, job = new_job()](Opened& o) {
                 o.plan = parse_plan(read_text(from / "plan.txt", 1 << 16));
                 o.fit = mgf_read(read_file(from / "fit.mgf", 64 << 20, "fitted garment"));
                 make_job(job, o.plan.source)();
@@ -1593,7 +1743,7 @@ private:
                 editing_ = id;
                 ++preview_version;
                 page = Page::Adjust;
-                source_ = ask_once<SourceWork>("source|" + u8(o.job), [&](SourceWork& w) { w.job = o.job, w.picture = o.picture; }, [file = plan.source](SourceWork& w) {
+                source_ = ask_once<SourceWork>("source|" + u8(o.job), [&](SourceWork& w) { w.job = o.job, w.picture = o.picture, w.what = "the look for a garment's original file"; }, [file = plan.source](SourceWork& w) {
                     std::error_code ec;
                     w.there = fs::is_regular_file(file, ec);
                 }, Way::Files);

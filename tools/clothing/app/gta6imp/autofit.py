@@ -45,6 +45,24 @@ def load_rig(src, sex):
     return body
 
 
+# one number of a glTF accessor in bytes, and how many numbers one entry has
+BYTES = {5120:1, 5121:1, 5122:2, 5123:2, 5125:4, 5126:4}
+WIDE = {'SCALAR':1, 'VEC2':2, 'VEC3':3, 'VEC4':4, 'MAT2':4, 'MAT3':9, 'MAT4':16}
+MOST_VERTICES, MOST_FACES, MOST_BYTES = 250000, 120000, 1 << 30
+
+
+def claims(js):
+    """trimesh makes an array for every accessor, as large as the file says and also when it names no data, and a copy
+    for every buffer view. A model of 1 KB could ask for any amount of memory, and the game runs on the same PC."""
+    counts = [a['count'] for a in js.get('accessors',[])]
+    parts = [v['byteLength'] for v in js.get('bufferViews',[])]
+    if any(type(n) is not int or n < 0 for n in counts+parts):
+        raise ValueError('a size in the model is not a number of things')
+    ask = sum(parts)+sum(n*WIDE[a['type']]*BYTES[a['componentType']] for n,a in zip(counts,js.get('accessors',[])))
+    if ask > MOST_BYTES:
+        raise ValueError('the model asks for %d MB of memory, far more than it holds' % (ask >> 20))
+
+
 def load(path):
     """Copy only geometry to a private directory. No material/texture resolvers
     for OBJ, no remote, escaping or symlink buffer URIs for glTF/GLB."""
@@ -59,6 +77,7 @@ def load(path):
                               ([b'v'],[b'vt'],[b'vn'],[b'f']))
         elif ext in ('.gltf','.glb','.vrm'):
             js = C.glb_json(path)
+            claims(js)
             size = len(data)
             for b in js.get('buffers',[]):
                 uri = b.get('uri')
@@ -79,10 +98,10 @@ def load(path):
             elif any('uri' in im and not im['uri'].startswith('data:') for im in js.get('images',[])):
                 raise ValueError('GLB/VRM images must be embedded')
         target.write_bytes(data)
-        m = C.load_model(str(target),work_dir=tmp)
+        m = C.load_model(str(target),work_dir=tmp,most=(MOST_VERTICES,MOST_FACES))
     m['meta']['source'] = path.name
     f = m['F']
-    if len(m['V'])>250000 or len(f)>120000 or not np.isfinite(m['V']).all():
+    if len(m['V'])>MOST_VERTICES or len(f)>MOST_FACES or not np.isfinite(m['V']).all():
         raise ValueError('invalid or excessive geometry')
     if f.min()<0 or f.max()>=len(m['V']):
         raise ValueError('bad index')

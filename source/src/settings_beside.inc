@@ -2,6 +2,7 @@
 // last and with what was chosen since (ini_waits), so neither a slow disk nor a program that holds the file stops the game.
 // Up to 0.42.4 the game's thread asked for the file once a second, and a setting switched in F5 read it on the spot: 25 ms
 // for every try while somebody held it, up to seven of them (open_held).
+#include "core/settings_text.hpp"
 struct IniLook {
     FILETIME had{}, time{};         // the time of the text the game has; the one of this text
     std::string text;
@@ -36,6 +37,7 @@ bool ini_all(FILE* f, std::string& text)  // closes it
         text.append(b, n);
     const bool all = !ferror(f);
     fclose(f);
+    modmee::settings_text(text);
     return all;
 }
 // Its time. A file that is not there is written with the defaults. False: it cannot be asked now, and it may well be there.

@@ -27,6 +27,16 @@ def fn(text, head):
     raise SystemExit('unbalanced ' + head)
 
 
+if 'SU_BODY_SWAP' not in creator:
+    raise SystemExit('FAIL body_swap can only be changed in modmee.ini: F5 > Settings has no row for it (#137)')
+swap_row = (src / 'body_swap_ui.inc').read_text(encoding='utf-8')
+# every sentence of that row is in both language packs
+said = [t for t in re.findall(r'"([^"\\]*)"', re.sub(r'"\s*\n\s*"', '', swap_row[swap_row.index('SuSet su_body_swap()'):])) if ' ' in t and '%s' not in t]
+assert len(said) == 5, said
+for code in ('zh-CN', 'ko-KR'):
+    known = {l.split('\t')[0] for l in (root / 'plugins' / f'modmee_language.{code}.tsv').read_text(encoding='utf-8').splitlines()}
+    for t in said:
+        assert t in known, f'{code} does not know: {t}'
 assert "int layered_clothing = 0;" in plugin
 assert r'"layered_clothing=0\n"' in plugin
 assert "bool g_stack_clothes = false;" in wear
@@ -129,6 +139,7 @@ filtercode = r'''
 #include <iterator>
 #include <atomic>
 #include <map>
+#include "core/settings_text.hpp"
 #define MM_BASE "modmee"
 #define MM_NAME "modmee"
 #define MOVEFILE_REPLACE_EXISTING 1
@@ -165,7 +176,7 @@ void cc_row(CcView& v,int k,const char* name,int id,int arg,const char* mask) {
     assert(k==7 && id==A_WD_CLOTHES_FILTER && arg==0);
     v.label=name;v.flags=mask;
 }
-struct Config {int stock_cards=2,layered_clothing=0,pad=1;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true,ini_once=false;float ui_scale=1.f;std::string language,pad_open="RB+RIGHT",editor_key="F5";} g_cfg;
+struct Config {int stock_cards=2,layered_clothing=0,pad=1;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true,ini_once=false,body_swap=false;float ui_scale=1.f;std::string language,pad_open="RB+RIGHT",editor_key="F5";} g_cfg;
 bool g_stack_clothes=false,g_solo_preview=false;
 int g_wd_outer=0,g_wd_yield=0,plans=0;
 double g_wd_copy_next=1;
@@ -186,7 +197,7 @@ void load_cfg(bool){
         bool on=trim(line.substr(at+1))=="1";
         const auto v=trim(line.substr(at+1));
         if(false){}
-''' + '\n'.join(line for line in plugin.splitlines() if any(f'else if (k == "{k}")' in line for k in ('wear_any', 'layered_clothing', 'pad', 'pad_open'))) + '\n' + plugin[plugin.index('        else if (k == "ui_scale") {'):plugin.index('        else if (k == "close_hold")')] + r'''
+''' + '\n'.join(line for line in plugin.splitlines() if any(f'else if (k == "{k}")' in line for k in ('wear_any', 'layered_clothing', 'pad', 'pad_open', 'body_swap'))) + '\n' + plugin[plugin.index('        else if (k == "ui_scale") {'):plugin.index('        else if (k == "close_hold")')] + r'''
     }
     g_cfg=c;
 ''' + '\n'.join(line for line in plugin.splitlines() if 'g_wd_wear_any = g_cfg.wear_any;' in line or ' = g_cfg.layered_clothing ==' in line) + r'''
@@ -194,6 +205,8 @@ void load_cfg(bool){
 bool g_ini_known=false;std::string g_ini_text;int g_ini_time=0;uint64_t g_ini_nr=0,g_ini_jobs=0;bool ini_when(const std::filesystem::path&,int&){return true;}  // settings_beside.inc
 ''' + (plugin[plugin.index('std::map<std::string, std::string> g_ini_wait;'):plugin.index('void ini_set(const char* key, const std::string& value)\n{')] + fn(plugin,'void ini_set(const char* key, const std::string& value)\n{')).replace('MM_BASE L".ini','MM_BASE ".ini') + '\n' + fn(plugin,'void lk_write(const char* key, bool on) {') + r'''
 bool un_manual_on(){return false;}
+int g_bs_rt=-1;
+''' + next(l for l in (src / 'bodyswap.inc').read_text().splitlines() if l.startswith('bool bs_enabled() {')) + r'''
 struct Language {struct Pack{std::string name,code;};std::vector<Pack> packs;std::string code;
  int index_of(const std::string&)const{return 0;}void scan(){}void load(std::string){}bool known(std::string){return true;}}g_ui_language;
 std::string ui_lang_safe_code(std::string s){return s;}
@@ -305,6 +318,30 @@ int main(){
     deny=true;su_setting_press(pad,3);
     assert(now()==1 && g_cc_note=="Could not save the controller setting.");
     deny=false;
+    // #137: the other body for a whole look of the other sex in Settings
+    su_setting_press(pad,1);  // (the choice refused above is still waiting to be written)
+    file("# keep\r\nother=value\r\n");
+    const int swap=[]{auto m=su_settings();for(size_t i=0;i<m.size();++i)if(m[i].rows[0]==SU_BODY_SWAP)return int(i);return -1;}();
+    auto other=[&]{return su_settings()[swap];};
+    auto swaps=[&]{return su_setting_now(other());};
+    assert(swap==3 && other().head=="Look" && other().chips==(std::vector<std::string>{"Off","On"}) && other().desc.size()<200);
+    assert(!swaps() && !bs_enabled());  // off is the default
+    su_setting_press(swap,0);assert(content()=="# keep\r\nother=value\r\n");  // off already: nothing is written
+    su_setting_press(swap,1);
+    assert(swaps()==1 && bs_enabled() && content()=="# keep\r\nother=value\r\nbody_swap=1\n" && g_cc_note=="Body swap is on. It takes effect when you close F5.");
+    su_setting_press(swap,-1);  // the next one
+    assert(!swaps() && !bs_enabled() && content()=="# keep\r\nother=value\r\nbody_swap=0\n" && g_cc_note=="Body swap is off. Your character keeps their own body.");
+    file("body_swap=1\n");assert(swaps()==1);  // changed in the file while F5 is open
+    g_bs_rt=0;assert(!swaps());  // the game took the controls back twice: no more swaps in this run, and the row says so
+    su_setting_press(swap,1);assert(swaps()==1 && bs_enabled() && g_bs_rt==-1 && content()=="body_swap=1\n");  // a new try
+    file("body_swap=0\n");g_bs_rt=1;assert(swaps()==1);  // switched on for this run by the command
+    su_setting_press(swap,0);assert(!swaps() && !bs_enabled() && content()=="body_swap=0\n");
+    for(int rt:{-1,0}){
+        g_bs_rt=rt;deny=true;su_setting_press(swap,1);  // the file cannot be written: everything stays as it was, and F5 says so
+        assert(!swaps() && !bs_enabled() && g_bs_rt==rt && g_cc_note=="Could not save the body swap setting." && content()=="body_swap=0\n");
+        deny=false;su_setting_press(swap,1);assert(swaps()==1 && bs_enabled() && content()=="body_swap=1\n");
+        su_setting_press(swap,0);assert(!swaps());
+    }
     // #93: the size of the editor's pages in Settings
     su_setting_press(pad,1);  // (the choice refused above is still waiting to be written)
     file("# keep\r\nother=value\r\n");
@@ -331,6 +368,7 @@ int main(){
     deny=true;su_setting_press(size,0);
     assert(g_cfg.ui_scale==2.f && g_cc_note=="Could not save the menu size." && content()=="ui_scale=50\n");
     deny=false;
+    puts("PASS body swap in Settings: off by default, both choices, the file, the run's own answer, failed write");
     puts("PASS menu size in Settings: every choice, a size of the player's own, no number, out of range, failed write");
     puts("PASS controller shortcut in Settings: every choice, off, a combination of the player's own, pad=0, failed write");
     puts("PASS layered clothing in Settings, Classic and Solo, failed write and reload");
@@ -340,6 +378,6 @@ int main(){
 with tempfile.TemporaryDirectory() as d:
     file=pathlib.Path(d)/'filter.cpp'
     file.write_text(filtercode)
-    subprocess.run(['clang++','-std=c++20','-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all',str(file),'-o',d+'/filter'],check=True)
+    subprocess.run(['clang++','-std=c++20','-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I',str(src),str(file),'-o',d+'/filter'],check=True)
     subprocess.run([d+'/filter'],cwd=d,check=True)
 print(f'PASS wear_any: any clothes on anyone, matching cut preferred, no-kit refused, 0 = as before ({checks} wiring checks)')

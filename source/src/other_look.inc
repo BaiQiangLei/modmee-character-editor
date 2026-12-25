@@ -56,6 +56,9 @@ struct OlState {
     std::vector<Item> own;    // his own pieces that came off (no clothes)
     std::vector<Item> own_cloth;  // a look of the other sex: the clothes he wore when its person's clothes went on
     uint64_t cloth_model = 0;     // ... and the person whose clothes went on him (they come off with that look)
+    // ... and which ones looks have put on him since he last wore none of them (0.42.7). person_cloth() answers by model: with two
+    // people of one model, one after the other, the second one's clothes stand for the first one's, and those were taken for his own.
+    std::vector<Item> brought;
     std::vector<Item> settled;  // what he showed after the look went on: only a change from this is put right
     std::vector<uint32_t> shown;  // the look's own pieces (head, hair, skin ...) he showed after it went on (of shown_model)
     uint64_t shown_model = 0;
@@ -83,7 +86,7 @@ struct OlState {
     // other body (bodyswap.inc), the wardrobe's sex and the clothes of a look of the other sex all go by the model.
     uint64_t prev_model = 0, prev_cloth_model = 0;
     std::string prev_label;
-    std::vector<Item> prev_items, prev_own_cloth;
+    std::vector<Item> prev_items, prev_own_cloth, prev_brought;
     // A replay has its own source already. Only a new pick may resolve a model.
     bool replaying() const {
         return was_on && !prev_model && !read_only && (st == Find || st == Hold || st == Apply);
@@ -139,7 +142,7 @@ std::vector<Item> g_ol_real_own;   // his own pieces, as the look machine had th
 // 12-10 these were lost when the copy got his own look back, and at the close the played one kept her clothes on his
 // own body.
 uint64_t g_ol_real_cloth_model = 0;
-std::vector<Item> g_ol_real_own_cloth;
+std::vector<Item> g_ol_real_own_cloth, g_ol_real_brought;
 uintptr_t cc_doll_ptr();  // creator.inc: the editor's copy, 0 when none
 // His own look as the game gives a fresh body of his (the editor's copy before anything of ours goes on it): his head,
 // face and body pieces, no clothes. The way back to his own look uses these, not a list read off him while a look was
@@ -281,6 +284,7 @@ void ol_load(uint32_t who)
     g_ol_real_model = g_ol_real_cloth_model = 0;
     g_ol_real_own.clear();
     g_ol_real_own_cloth.clear();
+    g_ol_real_brought.clear();
     if (who != OL_JASON)
         return;
     SavedSnapshot saved;
@@ -340,6 +344,7 @@ void ol_prev_drop()
     g_ol.prev_label.clear();
     g_ol.prev_items.clear();
     g_ol.prev_own_cloth.clear();
+    g_ol.prev_brought.clear();
     g_ol.prev_dofs.clear();
     g_ol.prev_exact = false;
     g_ol.prev_exact_clothes.clear();
@@ -373,7 +378,7 @@ void ol_fail(const char* why)
     }
     ol_word_drop(g_ol.word);
     if (g_ol.was_on && g_ol.prev_model) {  // the look he wore before stays on
-        g_ol.own_cloth = g_ol.prev_own_cloth;
+        g_ol.own_cloth = g_ol.prev_own_cloth, g_ol.brought = g_ol.prev_brought;
         g_ol.model = g_ol.prev_model, g_ol.cloth_model = g_ol.prev_cloth_model;
         g_ol.kit = g_ol.prev_kit;
         g_ol.label = g_ol.prev_label;
@@ -541,7 +546,7 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
         g_ol.prev_kit = g_ol.kit;
         g_ol.prev_label = label_was;
         g_ol.prev_items = g_ol.items;
-        g_ol.prev_own_cloth = g_ol.own_cloth;
+        g_ol.prev_own_cloth = g_ol.own_cloth, g_ol.prev_brought = g_ol.brought;
         g_ol.prev_dofs = g_ol.dofs;
         g_ol.prev_exact = g_ol.exact;
         g_ol.prev_exact_clothes = g_ol.exact_clothes;
@@ -659,9 +664,12 @@ std::vector<Item> ol_want(const std::vector<Item>& cur)
     const std::vector<Item>* theirs = (full || ol_cross()) ? &person_cloth(g_ol.model) : nullptr;
     if (theirs && !theirs->empty()) {
         g_ol.cloth_model = g_ol.model;
-        for (const auto& i : *theirs)
+        for (const auto& i : *theirs) {
+            if (!contains(g_ol.brought, i.h))
+                g_ol.brought.push_back(i);
             if (!contains(w, i.h))
                 w.push_back(i);
+        }
     } else {
         const std::vector<Item>* was = g_ol.cloth_model ? &person_cloth(g_ol.cloth_model) : nullptr;
         bool had = false;
@@ -931,6 +939,8 @@ void hv_tick()
     hv_stop("finished");
 }
 std::vector<Item> reset_outfit(uint32_t who, const std::vector<Item>& body, const std::vector<Item>& worn);
+#include "own_stays.inc"  // Undo of a look that never reached him: his beard and tattoos stay
+#include "undo_clothes.inc"  // ... and F5's copy wears his own clothes again
 void ol_tick()
 {
     const auto owner=[] {
@@ -970,8 +980,8 @@ void ol_tick()
             if (!g_ol_real_own.empty())
                 o.own = g_ol_real_own;
             if (g_ol_real_cloth_model) {  // the clothes of a look of the other sex come off him with it, his own go back on
-                o.cloth_model = g_ol_real_cloth_model, o.own_cloth = g_ol_real_own_cloth;
-                g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear();
+                o.cloth_model = g_ol_real_cloth_model, o.own_cloth = g_ol_real_own_cloth, o.brought = g_ol_real_brought;
+                g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear(), g_ol_real_brought.clear();
             }
             o.st = OlState::Back, o.t0 = o.at = g_now, o.tries = 0;
             g_ol_backing_real = true;
@@ -1301,17 +1311,18 @@ void ol_tick()
         if (!hers) {  // his own clothes as he wears them now, for the way back from a look of the other sex - unless what he
                       // wears is such a look's (then the ones kept before stand)
             const std::vector<Item>* was = o.cloth_model ? &person_cloth(o.cloth_model) : nullptr;
+            const bool ask = g_cfg.undo_clothes || g_cfg.own_clothes_back;  // 0.42.7: what earlier looks brought is not his own either
             std::vector<Item> mine;
             bool theirs_on = false;
             for (const auto& i : cur)
                 if (ol_clothing(i.h)) {
-                    if (was && contains(*was, i.h))
+                    if ((was && contains(*was, i.h)) || (ask && contains(o.brought, i.h)))
                         theirs_on = true;
                     else
                         mine.push_back(i);
                 }
             if (!theirs_on)
-                o.own_cloth = std::move(mine);
+                o.own_cloth = std::move(mine), o.brought.clear();
         }
         if (!g_cfg.body_meshes && (hers || ol_cross())) {
             ol_fail("This look needs the donor body. Enable body_meshes first.");
@@ -1392,8 +1403,10 @@ void ol_tick()
             const auto cur = capture(me);
             if (cur.empty())
                 return;
-            auto want = reset_outfit(OL_JASON, o.own, cur);
-            if (want.empty()) want = reset_body(OL_JASON, cur, orig_due_for(OL_JASON));
+            const auto dressed = undo_clothes::own(cur);
+            auto want = own_stays::outfit(cur);
+            if (want.empty()) want = reset_outfit(OL_JASON, o.own, dressed);
+            if (want.empty()) want = reset_body(OL_JASON, dressed, orig_due_for(OL_JASON));
             if (want.empty()) return;
             o.reset_clothes = want;
             o.coll = coll_new();
@@ -1444,7 +1457,7 @@ void ol_tick()
                 if (g_now - o.at > 30) ol_fail("the look did not load in 30 s");
                 return;
             }
-            if (o.st == OlState::Back && !gt_same_clothes(o.reset_clothes, capture(me))) {
+            if (o.st == OlState::Back && !gt_same_clothes(o.reset_clothes, undo_clothes::own(capture(me)))) {
                 ol_drop(o.coll);  // rebuild with the outfit the game just supplied
                 return;
             }
@@ -1477,10 +1490,11 @@ void ol_tick()
         if (o.st == OlState::Back) {
             logf("whole look: his own look back=%d after %.2f s%s", ok, g_now - o.at, g_subj.on ? " (on the editor's copy)" : "");
             if (ok) {
+                own_stays::came_back(o.own);
                 if (g_subj.on && g_ol_real_model)  // the played one still wears the look: his own pieces are kept for the close
-                    g_ol_real_own = o.own, g_ol_real_cloth_model = o.cloth_model, g_ol_real_own_cloth = o.own_cloth;
+                    g_ol_real_own = o.own, g_ol_real_cloth_model = o.cloth_model, g_ol_real_own_cloth = o.own_cloth, g_ol_real_brought = o.brought;
                 else if (!g_subj.on)
-                    g_ol_real_model = 0, g_ol_real_own.clear(), g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear();
+                    g_ol_real_model = 0, g_ol_real_own.clear(), g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear(), g_ol_real_brought.clear();
                 g_ol_backing_real = false;
                 ol_drop(o.hold);
                 ol_reset(o.who);
@@ -1537,7 +1551,7 @@ void ol_tick()
             }
         }
         if (!g_subj.on) {
-            g_ol_real_model = o.model, g_ol_real_own = o.own, g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear();
+            g_ol_real_model = o.model, g_ol_real_own = o.own, g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear(), g_ol_real_brought.clear();
         }
         return;
     }
@@ -1583,7 +1597,7 @@ void ol_tick()
         // him (his head, his face ...) that are on him again: one of those back is the look gone - the game put his own
         // back (sleep, a shop, a cut, a new start of the game). Pieces his body shares with the look's never count.
         const auto want0 = ol_want(cur);
-        auto own_on = [&](uint32_t h) { return !ol_clothing(h) && contains(cur, h) && !contains(want0, h) && !contains(o.items, h); };
+        auto own_on = [&](uint32_t h) { return !ol_clothing(h) && contains(cur, h) && !contains(want0, h) && !contains(o.items, h) && !kit_parts::of_a_pick(h, o.who); };
         if (!o.stays.empty() && g_now - o.stays_at > 20.0)
             o.stays.clear();
         if (o.kept_model != o.model)  // another person's look: learnt anew

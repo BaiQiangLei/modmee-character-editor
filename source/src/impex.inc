@@ -245,6 +245,7 @@ void ix_shared(const std::filesystem::path& path)
 }
 bool ix_export_slot(int n, std::filesystem::path* out_path = nullptr, const std::string& prefix = {})
 {
+    if (slotsave::wait_for(n)) return false;
     const std::filesystem::path src = cc_slot_file(n);
     std::error_code ec;
     if (!std::filesystem::exists(src, ec)) {
@@ -546,7 +547,8 @@ std::vector<std::string> ix_saved_lines(const ix::File& f, bool for_jason)
 {
     return ix::saved_rows(f,for_jason);
 }
-bool ix_put_file(const std::filesystem::path& to, const std::string& comment, const std::vector<std::string>& lines, bool replace)
+// The bytes of a saved character's file, that comment (its name) ahead of its lines.
+std::string ix_file_bytes(const std::string& comment, const std::vector<std::string>& lines)
 {
     std::string bytes="# "+ix::display_name(comment,200)+"\n"+modmee::Document::header+"\n";
     bool sizeFound=false;
@@ -557,6 +559,11 @@ bool ix_put_file(const std::filesystem::path& to, const std::string& comment, co
     if (!sizeFound) bytes+="size 0.0000\n";
     bytes+=modmee::Document::trailer;
     bytes+="\n";
+    return bytes;
+}
+bool ix_put_file(const std::filesystem::path& to, const std::string& comment, const std::vector<std::string>& lines, bool replace)
+{
+    const std::string bytes=ix_file_bytes(comment,lines);
     modmee::Document staged;
     if (!staged.parse(bytes,WD_N)) return false;
     if (!replace) return sharing::writeNew(to,bytes);
@@ -574,7 +581,9 @@ bool ix_rename(int n, const std::string& value)
     if (name.empty()) { g_cc_note="Type a name or press Esc to cancel."; return false; }
     if (g_slot_edit.who!=g_cc_who || n!=g_slot_edit.n) return false;
     if (n==-1) return sharing::rename(name);
-    if (n<1 || n>40 || g_pe.on || !sharing::backup(cc_slot_file(n),g_cc_who)) return false;
+    if (n<1 || n>40 || g_pe.on) return false;
+    if (slotsave::rename(n,name)) return true;
+    if (!sharing::backup(cc_slot_file(n),g_cc_who)) return false;
     const auto file=cc_slot_file(n);
     modmee::Document profile;
     if (!profile.read(_wfopen(file.c_str(),L"rb"),WD_N)) {
@@ -653,7 +662,7 @@ bool ix_rec_ensure(const ix::File& f, uint64_t look, std::string& why)
             continue;
         else if (sscanf(l.c_str(), "item %x %x", &a, &b) == 2 && r.items.size() < 400)
             r.items.push_back({a, b});
-        else if (sscanf(l.c_str(), "dof %x %f", &a, &x) == 2 && std::isfinite(x) && r.dofs.size() < 2000)
+        else if (sscanf(l.c_str(), "dof %x %f", &a, &x) == 2 && x >= -100.f && x <= 100.f && r.dofs.size() < 2000)
             r.dofs.emplace_back(a, x);
         else if (l == "sure 1")
             r.sure = true;

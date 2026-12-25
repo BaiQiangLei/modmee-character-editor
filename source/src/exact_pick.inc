@@ -10,10 +10,14 @@ struct LivePick {
     std::vector<Item> worn;
 } g_live_pick;
 void live_cancel() { g_live_pick = {}; }
-void live_retry()
+bool live_picking() { return g_live_pick.donor.valid(); }
+// Nobody is taken: why, for the log, and what the player reads. (Up to 0.42.6 one sentence stood for a dozen causes, also where
+// standing beside them again could not help, and the log had no line about it.)
+void live_retry(const std::string& why, const char* say = "Could not confirm that person. Stand beside them and try again.")
 {
     live_cancel();
-    g_cc_note = "Could not confirm that person. Stand beside them and try again.";
+    logf("nearest person: nobody is taken - %s", why.c_str());
+    g_cc_note = say;
 }
 bool live_ready(uint32_t who)
 {
@@ -33,20 +37,27 @@ void live_begin(bool jason, bool editor)
     r.actor=player_ptr();
     r.recipient=player_ped();
     r.load=g_load_over_gen;
-    if (!live_ready(r.who) || (editor && g_cc_who!=r.who) || !r.actor ||
-        !r.recipient.valid() || !exists(r.recipient)) return live_retry();
+    if (!live_ready(r.who)) {
+        if (who_fresh() && g_who_played!=r.who) return live_retry("F5 edits the one who is not played","Only for the character you play now.");
+        if (g_pe.on || hv_on()) return live_retry("a preview is under way","Still busy with the last choice: try in a moment.");
+        return live_retry("a look is still loading","Still loading the previous look. Try again in a moment.");
+    }
+    if ((editor && g_cc_who!=r.who) || !r.actor || !r.recipient.valid() || !exists(r.recipient))
+        return live_retry("the player's own body was not found");
     float distance=0;
     g_near_skip={real_player_ptr(),cc_doll_ptr(),r.actor};
     g_near_skip_model=0xFBF1DAE41545B75Dull;
     const bool found=nearest_person(r.recipient,r.ptr,r.donor,r.model,distance);
     g_near_skip.clear();
     g_near_skip_model=0;
-    if (!found || !r.ptr || !r.donor.valid() || ped_ptr_of(r.donor,r.model)!=r.ptr) return live_retry();
+    if (!found) return live_retry("nobody within 4 m","Move within 4 m of a person first.");
+    if (!r.ptr || !r.donor.valid() || ped_ptr_of(r.donor,r.model)!=r.ptr) return live_retry("they were gone at once");
     r.worn=capture(r.donor);
     std::string why;
     if (!src_adult(r.worn,r.ptr,r.model,why)) {
-        g_cc_note="Adults only. Stand beside an adult and try again.";
-        return;
+        char m[64];
+        snprintf(m,sizeof m,"model %016llx, %.1f m away: ",static_cast<unsigned long long>(r.model),distance);
+        return live_retry(m+why,"This person could not be checked as an adult. Nothing changed.");
     }
     r.kit=equipped_outfit(r.donor);
     r.at=g_now;
@@ -59,38 +70,39 @@ void live_tick()
     auto& r=g_live_pick;
     if (!r.donor.valid()) return;
     const auto me=player_ped();
-    if (g_now-r.at>3 || g_now<r.at || !live_ready(r.who) || r.load!=g_load_over_gen ||
+    if (g_now-r.at>3 || g_now<r.at) return live_retry("their look was not read within 3 s");
+    if (!live_ready(r.who) || r.load!=g_load_over_gen ||
         r.preview!=g_subj.on || r.since!=g_subj.since || player_ptr()!=r.actor ||
         me.lo!=r.recipient.lo || me.hi!=r.recipient.hi || !exists(me) ||
-        (r.editor && (!g_cc.open || g_cc_who!=r.who))) return live_retry();
+        (r.editor && (!g_cc.open || g_cc_who!=r.who))) return live_retry("F5, the character or a look changed meanwhile");
     if (g_now<r.next) return;
     r.next=g_now+0.12;
     const auto same=[&]{return exists(r.donor) && ped_ptr_of(r.donor,r.model)==r.ptr &&
                                equipped_outfit(r.donor)==r.kit && capture(r.donor)==r.worn;};
-    if (!same()) return live_retry();
+    if (!same()) return live_retry("they left or changed their clothes");
     auto dofs=read_body(r.ptr);
     if (dofs.empty()) return;  // never reuse this model's earlier body controls
     uint32_t hold=coll_new();
-    const auto stop=[&]{ol_drop(hold);live_retry();};
-    if (!coll_valid(hold) || !coll_capture_appearance(hold,r.donor)) return stop();
+    const auto stop=[&](const std::string& why){ol_drop(hold);live_retry(why);};
+    if (!coll_valid(hold) || !coll_capture_appearance(hold,r.donor)) return stop("the game did not give their appearance");
     auto all=coll_items(hold);
-    if (all.empty()) return stop();
+    if (all.empty()) return stop("their appearance is empty");
     for (const auto& i:r.worn) {
         if (contains(all,i.h)) {
-            if (std::find(all.begin(),all.end(),i)==all.end()) return stop();
+            if (std::find(all.begin(),all.end(),i)==all.end()) return stop("one of their pieces is worn in another variation");
         } else {
-            if (!coll_insert(hold,i.h,i.v)) return stop();
+            if (!coll_insert(hold,i.h,i.v)) return stop("the game refused one of their pieces");
             all.push_back(i);
         }
     }
     std::string why;
     const bool jason=r.who==OL_JASON;
-    if (all.size()<3 || !src_adult(all,r.ptr,r.model,why)) return stop();
+    if (all.size()<3 || !src_adult(all,r.ptr,r.model,why)) return stop("the check for adults, with all their pieces: "+why);
     auto pieces=jason ? ol_pieces(all,r.model) : all;
-    if (pieces.size()<3) return stop();
+    if (pieces.size()<3) return stop("fewer than three of their pieces can be used");
     if (!jason) complete_look_legs(r.model,pieces);
     PersonRead read{r.model,src_stature(r.ptr),frame_of(r.ptr),all,dofs,true,r.kit};
-    if (!same() || !internal_request(hold)) return stop();
+    if (!same() || !internal_request(hold)) return stop("they left, or the game did not take the request for their pieces");
     // No more donor or model-only reads from this point. A new pick or
     // editor transition before this line has changed no persisted state.
     const auto kit=r.kit;
@@ -100,7 +112,7 @@ void live_tick()
     if (jason) {
         ol_ask(1,read.model,"");
         auto& o=g_ol;
-        if (o.st!=OlState::Find || o.model!=read.model) {lc_cancel();return stop();}
+        if (o.st!=OlState::Find || o.model!=read.model) {lc_cancel();return stop("the look was not started");}
         o.pin_clothes(all);
         o.items=pieces;
         o.kit=kit;
@@ -122,7 +134,7 @@ void live_tick()
         snprintf(hex,sizeof hex,"%016llx",(unsigned long long)read.model);
         ini_set("source_model",read.model==DEFAULT_SOURCE_MODEL ? "0" : hex);
         load_cfg(true);
-        if (!g_cfg.enabled || g_cfg.head_model || g_cfg.src_model!=read.model) {lc_cancel();return stop();}
+        if (!g_cfg.enabled || g_cfg.head_model || g_cfg.src_model!=read.model) {lc_cancel();return stop("the settings did not take the look");}
         source_reset();
         g_src_items=pieces;
         src_head_from(pieces);

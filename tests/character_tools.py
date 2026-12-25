@@ -25,8 +25,8 @@ from _browser_character import textured  # noqa: E402
 from _pe_fixture import image  # noqa: E402
 
 NOTICES = sorted(p.name for p in ROOT.glob("NOTICE*.md"))
-PAGE = "https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.6"
-GUIDE = "https://github.com/Modmee/modmee-character-editor/blob/v0.42.6/tools/characters/README.md"
+PAGE = "https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.7"
+GUIDE = "https://github.com/Modmee/modmee-character-editor/blob/v0.42.7/tools/characters/README.md"
 
 
 def flat(name):
@@ -71,7 +71,7 @@ for words in ("character.bin", "on 1 of 24 fresh Windows machines", "Trojan:Win3
 for name in ("installer/START.txt", "tools/characters/START.txt", "tools/characters/README.md", "tools/README.md"):
     text = flat(name)
     if name == "installer/START.txt":  # (the rest of it is about other things that players turn off)
-        text = text.partition("Not in this version")[2].partition("LMB before launch")[0]
+        text = text.partition("Not in this package")[2].partition("LMB before launch")[0]
     said = [w for w in ("false alarm", "false positive", "file is safe", "harmless", "exclusion", "turn off", "switch off", "disable") if w in text.lower()]
     assert text and not said, (name, said)
 for name in ("installer/START.txt", "README.md", "GARMENT-STUDIO.md", "tools/README.md", "tools/characters/README.md", "tools/characters/START.txt"):
@@ -166,7 +166,7 @@ with tempfile.TemporaryDirectory(prefix="modmee-character-tools-") as tmp:
     first_hero = hero("first")
     run(first_hero, "--rig", rig, "--check")
     plugins = game("game")
-    assert "Install the current Modmee release first" in run(first_hero, "--rig", rig, "--plugins", plugins, fails=True), "no editor there"
+    assert "There is no modmee.asi in this folder" in run(first_hero, "--rig", rig, "--plugins", plugins, fails=True), "no editor there"
     (plugins/"modmee.asi").write_bytes(b"inert fixture")
     run(first_hero, "--rig", rig, "--plugins", plugins)
     slot = plugins/"modmee_character_0.asi"

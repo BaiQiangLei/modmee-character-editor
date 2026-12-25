@@ -1,4 +1,5 @@
-"""A sign-in window the player closed is not written to modmee.log as a converter that failed (0.42.5).
+"""A sign-in window the player closed is not written to modmee.log as a converter that failed (0.42.5), and one that is not
+part of the package not as a converter that did not start (0.42.7).
 
 The real poll() of garment_studio.inc runs here with a helper program that has ended: its words, its exit code and whether it was
 the one that signs in are given, and the line in the log is compared. What the page shows (the answer) stays as it was.
@@ -16,7 +17,7 @@ def part(start, end):
     return text[i:text.index(end, i) + len(end)]
 
 
-words = part("std::string ended_line(", "\n}\n") if "std::string ended_line(" in text else ""
+words = "".join(part(f"std::string {name}(", "\n}\n") for name in ("ended_line", "unstarted_line") if f"std::string {name}(" in text)
 source = r"""
 #include <cstdarg>
 #include <cstdint>
@@ -53,12 +54,12 @@ std::unique_ptr<Runner> g_run;
 void stop(bool) { g_run.reset(); }
 """ + words + part("int poll(int& pct, std::string& step", "\n}\n") + r"""
 int fails = 0;
-void look(const char* what, bool sign_in, DWORD code, const char* said, const char* fallback, int want, const std::string& answer, const std::string& line)
+void look(const char* what, bool sign_in, DWORD code, const char* said, const char* fallback, int want, const std::string& answer, const std::string& line, bool started = true)
 {
     g_run = std::make_unique<Runner>();
-    g_run->proc = &g_exit;  // it was started: this is about how it ended
+    g_run->proc = started ? &g_exit : nullptr;
     g_run->signingIn = sign_in, g_run->fail = said, g_run->tail = fallback, g_exit = code;
-    if (!code) g_run->ok = said, g_run->fail.clear();
+    if (started && !code) g_run->ok = said, g_run->fail.clear();
     int pct = 0;
     std::string step, got;
     const int r = poll(pct, step, got);
@@ -76,6 +77,10 @@ int main()
     look("signed in", true, 0, "OK signed in", "", 1, "OK signed in", s + "converter OK: OK signed in");
     look("a garment that could not be read", false, 1, "The file has no meshes.", "", 2, "The file has no meshes.", s + "converter FAILED (exit 1): The file has no meshes.");
     look("a converter that crashed", false, 0xC0000005, "", "last line", 2, "last line", s + "converter FAILED (exit 3221225477): last line");
+    const std::string none = "There is no sign-in window in this installation (modmee_online.exe).";
+    look("a package without the sign-in window", true, 0, none.c_str(), "", 2, none, s + "the Sketchfab sign-in did not start: " + none, false);
+    look("a converter that is missing", false, 0, "modmee_garment.exe is missing.", "", 2, "modmee_garment.exe is missing.", s + "converter did not start: modmee_garment.exe is missing.", false);
+    look("a converter that did not start, without a word", false, 0, "", "", 2, "it did not start", s + "converter did not start: it did not start", false);
     puts(fails ? "FAILED" : "PASS");
     return fails != 0;
 }

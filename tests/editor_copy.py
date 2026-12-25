@@ -134,7 +134,13 @@ void su_prev_back(const char*) {}
 namespace editor_pose { void stop() {} }
 void hh_clear_targets() {}
 bool tw_other_thread() { return false; }
+namespace script_moves {  // which script the copy is made from, and that it is made again from another one: script_moves.py
+void left_waiting(uintptr_t) {}
+uint32_t number(uintptr_t prog) { return uint32_t(prog); }
+struct { int times(uintptr_t) { return 0; } } g_left;
+}
 void cc_cam_lamp() {}
+namespace keys_kept { void note() {} }  // tests/keys_kept.py
 void wd_copy_reset() { ++copy_resets; }
 std::map<uintptr_t, double> g_editor_peds;
 uintptr_t g_doll_leaving = 0;
@@ -183,7 +189,7 @@ void copy_tick()
     }
 ''' + cut(tick, "    if (!in_owner_script(d.owner))", "    if (d.st == CcDoll::Setup) {\n") + r'''
     if (d.st == CcDoll::On) {
-        const bool gone = !exists(d.h), relook = false;
+        const bool gone = !exists(d.h), relook = false, moves = false;
         const uint64_t look_to = 0;
 ''' + cut(tick, "        if (!gone && g_now >= d.ptr_next) {\n", "        // A look of the other sex came or went") + line(tick, leave) + r'''
             g_pe = PeSession{};

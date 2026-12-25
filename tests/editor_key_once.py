@@ -48,7 +48,8 @@ std::atomic<bool> g_panel_over{true};
 int cc_type_char(int,bool,bool){return 0;}
 void cc_ev(int,int){}
 #include "core/steady.hpp"
-""" + keys + front + hook + r"""
+""" + ('#include "core/panel_seen.hpp"\nnamespace panel_says{void nobody(bool){}}\nbool cc_release_pending(){return false;}\n'
+       if (src / "core/panel_seen.hpp").is_file() else "") + keys + front + hook + r"""
 std::vector<int64_t> changes;                                           // when F5 opened or closed
 void cc_tick(){
 """ + press + r"""

@@ -26,6 +26,9 @@ That a model's looks are numbered, and that one of them can be asked for by its 
 the Kerosene contributors, MIT) picks the look of a person. Its public source was read for the rows **Next person of this
 group** and **Previous one** in F5. No code of it is included.
 
+That **Build pictures** takes over the finished pictures of earlier versions, each one after a check, and goes on with an index
+that was interrupted, is an idea of **gabriel-laurino** (pull requests #141 and #142). The code in `tools/previews` is our own.
+
 The names of the game's body controls (the labels of the body sliders) come from **SixNG** by
 holdmysocks (`crates/sixng-core/src/bodyshape.rs`, GPL-3.0), the library behind **OpenVI** by
 TheoBIET (GPL-3.0).

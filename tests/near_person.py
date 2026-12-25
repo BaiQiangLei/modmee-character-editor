@@ -102,7 +102,7 @@ bool internal_request(uint32_t){return true;}
 std::pair<uint64_t,uint64_t> coll_request_id(uint32_t c){return {c,1};}
 void ol_drop(uint32_t& c){if(coll_valid(c))coll_release(c);c=0xFFFFFFFF;}
 
-struct Config{bool enabled=true,picked=true,picked_seen=true,capture_shape=true;uint64_t src_model=DEFAULT_SOURCE_MODEL,head_model=0;uint32_t src_kit=0,source_kit=0;} g_cfg;
+struct Config{bool enabled=true,picked=true,picked_seen=true,capture_shape=true,hold_again=true;uint64_t src_model=DEFAULT_SOURCE_MODEL,head_model=0;uint32_t src_kit=0,source_kit=0;} g_cfg;
 bool src_default(){return g_cfg.src_model==DEFAULT_SOURCE_MODEL;}
 void ini_set(const char* k,const char* v){
     if(!strcmp(k,"source_model"))g_cfg.src_model=!strcmp(v,"0")?DEFAULT_SOURCE_MODEL:strtoull(v,nullptr,16);

@@ -19,6 +19,15 @@ bool acceptable(const Look& x)
         src_adult(x.outfit,0,x.model,why,x.frame*1.435f) &&
         src_adult(x.pieces(),0,x.model,why,x.frame*1.435f);
 }
+// Why the check for adults says no to somebody who was read ("": it does not, something else was in the way). For the words only.
+std::string doubt(const Look& x,uintptr_t p)
+{
+    std::string why;
+    if (!x.valid() || (src_adult(x.outfit,0,x.model,why,x.frame*1.435f) && src_adult(x.pieces(),0,x.model,why,x.frame*1.435f) &&
+        src_adult(x.outfit,p,x.model,why))) return {};
+    return why.empty() ? "their pieces" : why;
+}
+std::string refused;  // ... to the one read last
 auto supported_controls(const Look& x) -> std::vector<std::pair<uint32_t,float>>
 {
     auto v=x.controls;
@@ -44,6 +53,7 @@ bool read(vise::NativeHandle h,uintptr_t p,uint64_t m,Look& out)
         auto actual=entity_guid(p);
         return actual.valid() && actual.lo==h.lo && actual.hi==h.hi;
     };
+    refused.clear();
     if (g_load_now || g_load_screen || !g_pool_ok || !g_shape_ok || !allowed(m) || !current()) return false;
     auto collection=[&](bool app) {
         uint32_t c=coll_new();
@@ -71,7 +81,10 @@ bool read(vise::NativeHandle h,uintptr_t p,uint64_t m,Look& out)
         std::fabs(mat[7]-mat[11])<1e-5f && std::fabs(mat[7])<0.3f) x.size=1.f+mat[7];
     std::string why;
     if (!current() || !acceptable(x) || !src_adult(x.outfit,p,m,why) ||
-        x.kit!=equipped_outfit(h) || !Look::same_items(x.outfit,collection(false)) || !current()) return false;
+        x.kit!=equipped_outfit(h) || !Look::same_items(x.outfit,collection(false)) || !current()) {
+        refused=doubt(x,p);
+        return false;
+    }
     out=std::move(x);
     return true;
 }
@@ -279,6 +292,10 @@ Result prepare(CcDoll& d)
     auto& x=ui.target;
     if (!g_cc.open || !d.want || d.model!=x.model) return fail("");  // the player's own doing
     if (ui.load!=g_load_over_gen || !available()) return fail("A loading screen came in between. Load this person again.");
+    if (g_now-d.at>(ui.find.on?Search::limit+15.0:15.0) && !refused.empty()) {  // (read below, again and again: always a no)
+        logf("person edit: model %016llx in outfit %08x is refused - %s",static_cast<unsigned long long>(x.model),x.kit,refused.c_str());
+        return fail("This person could not be checked as an adult. Nothing changed.");
+    }
     if (g_now-d.at>(ui.find.on?Search::limit+15.0:15.0))
         return fail(d.mir==3 ? "The game put other clothes on this person than the saved ones. Nothing changed." :
             x.outfit.empty() ? "The game gave this person another outfit than the chosen one. Nothing changed." :

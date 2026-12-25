@@ -10,8 +10,8 @@ using System.Windows.Forms;
 [assembly:System.Reflection.AssemblyCompany("Modmee open source project")]
 [assembly:System.Reflection.AssemblyCopyright("Copyright (C) Modmee contributors. License: GPL-3.0-or-later")]
 [assembly:System.Reflection.AssemblyProduct("Modmee Character Editor")]
-[assembly:System.Reflection.AssemblyInformationalVersion("0.42.6")]
-[assembly:System.Reflection.AssemblyVersion("0.42.6.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.42.7")]
+[assembly:System.Reflection.AssemblyVersion("0.42.7.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace Modmee.Setup
@@ -44,7 +44,7 @@ namespace Modmee.Setup
             AllowDrop=true;
             var heading = new Label { Text="Install Modmee", Font=new Font(Font.FontFamily,23,FontStyle.Bold) };
             Add(heading,30,18,400,54);
-            var tag=new Label {Text="0.42.6", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
+            var tag=new Label {Text="0.42.7", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
             Add(tag,395,21,257,42);
             Add(new Label { Text="Choose a runner or VISE folder. You can also drop the folder here.",ForeColor=muted },34,83,620,30);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;
@@ -149,7 +149,7 @@ namespace Modmee.Setup
                     config.Changed?"Close LMB and the game first. Setup also changes LMB settings, and names them before it starts.":config.Notice);
                 var dropped=tx.Dropped();
                 if(dropped!=null) note.Text+="\r\n"+dropped;
-                if(pending) note.Text="An earlier operation stopped. Close the game and use Recover to restore the previous files.";
+                if(pending) note.Text="An earlier operation stopped. Close the game and use Recover to restore the previous files. If they cannot come back, setup offers another way to go on.";
                 install.Enabled=!pending && count>0;
                 pictures.Enabled=!pending && File.Exists(Files.At(selected.Root,"plugins/modmee.asi"));
                 shapes.Enabled=pictures.Enabled && package.Select(selected).Count==0;
@@ -202,9 +202,10 @@ namespace Modmee.Setup
         {
             var selected=Selected;
             if(selected==null) return;
+            Transaction tx=null;
             try
             {
-                var tx=new Transaction(package,selected.Root);
+                tx=new Transaction(package,selected.Root);
                 var config=restore?null:LmbConfig.Inspect(new Installation(selected.Root));
                 string unkept=restore?null:tx.Unkept(), missing=restore?null:tx.Missing(true,false), dropped=restore?null:tx.Dropped();
                 string prompt=restore?"Restore the previous files? Later launcher settings edits will be kept.\n\n"+last:
@@ -231,8 +232,28 @@ namespace Modmee.Setup
                 }
                 MessageBox.Show(this,result,Text,MessageBoxButtons.OK,MessageBoxIcon.Information);
             }
-            catch(Exception e) { MessageBox.Show(this,e.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+            catch(Exception e)
+            {
+                if(restore && tx!=null && tx.Stuck) GoOn(tx,e.Message);
+                else MessageBox.Show(this,e.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }
             finally { UseWaitCursor=false; Locate(selected.Root); }
+        }
+
+        // Recover cannot go back, and Install waits for Recover. Nothing moves without a click here.
+        void GoOn(Transaction tx,string reason)
+        {
+            UseWaitCursor=false;
+            if(MessageBox.Show(this,Transaction.AsideQuestion(reason),Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
+            try
+            {
+                string to=tx.SetAside(last);
+                MessageBox.Show(this,"The backup is here now:\n\n"+to+
+                    "\n\nChoose Install Modmee next. When that button says Already up to date, there is nothing left to do.",
+                    Text,MessageBoxButtons.OK,MessageBoxIcon.Information);
+            }
+            catch(Exception e) { MessageBox.Show(this,e.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Warning); }
         }
 
         [STAThread]

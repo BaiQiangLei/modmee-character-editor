@@ -2,6 +2,11 @@
 // open files. One immutable read supplies the unplayed character's features.
 #include "core/body_finish.hpp"
 struct ProfileMirror {
+    struct Asked {
+        std::filesystem::file_time_type time{};
+        std::error_code error;
+        std::atomic<bool> done{false};  // set last
+    };
     modmee::Document document;
     modmee::finish::Settings proportions;
     bool validFinish=true;
@@ -11,15 +16,41 @@ struct ProfileMirror {
     uint32_t revision=0,load=0;
     uint64_t serial=0;
     bool retry=false,missing=false;
+    std::shared_ptr<Asked> asked;  // on its way
 
+    // mirror_beside (0.42.7): whether the file changed is asked beside the game. It hardly ever has, and up to 0.42.6 the
+    // game waited for the disk's answer every two seconds. False: ask on the spot, as before.
+    bool ask(const std::filesystem::path& file) {
+        if (!g_cfg.mirror_beside) return false;
+        const auto a=std::make_shared<Asked>();
+        if (!g_disk.give([a,file]{
+                a->time=std::filesystem::last_write_time(file,a->error);
+                a->done.store(true,std::memory_order_release);
+            })) return false;
+        asked=a;
+        return true;
+    }
     void refresh(uint32_t who,uint32_t saved,uint32_t generation,double now) {
         const bool newLoad=!serial || load!=generation;
         const bool changed=newLoad || saved!=revision;
-        if (!changed && now<next && now>=next-2.0) return;
+        // Only the regular question goes beside the game. After a save, a load or a pause the file is asked on the spot, and
+        // an answer to an older question no longer counts.
+        const bool regular=!changed && now<next+2.0 && now>=next-2.0;
+        if (!regular) asked=nullptr;
+        const bool answer=asked && asked->done.load(std::memory_order_acquire);
+        if (!changed && !answer && now<next && now>=next-2.0) return;
         next=now+2.0;
         const auto file=cc_char_file_of(who);
         std::error_code ec;
-        const auto stamp=std::filesystem::last_write_time(file,ec);
+        std::filesystem::file_time_type stamp{};
+        if (answer) {
+            stamp=asked->time;
+            ec=asked->error;
+            asked=nullptr;
+        } else if (asked || (regular && !retry && ask(file)))
+            return;  // the answer counts in a later picture, the game does not wait for it
+        else
+            stamp=std::filesystem::last_write_time(file,ec);
         const bool absent=ec==std::errc::no_such_file_or_directory;
         if (!changed && !retry && ((absent && missing) || (!ec && !missing && stamp==modified))) return;
 

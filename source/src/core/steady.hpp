@@ -96,6 +96,24 @@ struct PanelGuard {
     }
 };
 
+// F5 says it when the game keeps it waiting (modmee.ini f5_says_wait). Its rows and clicks are worked on in the game's own
+// scripts, and only in the one that made the person in it; when that one sleeps, F5 stood there like broken until now. The
+// window has a thread of its own, so it can say so. GUESS: the times. Half a second without an answer is felt; and since such
+// waits come one after the other the words stay for a while: they must not flicker.
+struct WaitWords {
+    static constexpr uint64_t felt_ms = 500, stay_ms = 1500;
+    uint64_t until = 0;
+    // beat: when the input was read last. may: F5 is open and nothing else explains the wait
+    bool step(uint64_t now, uint64_t beat, bool may)
+    {
+        if (!may || !beat)
+            until = 0;
+        else if (now >= beat + felt_ms)
+            until = now + stay_ms;
+        return now < until;
+    }
+};
+
 // The editor's own key, asked for once a tick. A press that is over before the next tick (a slow frame), or that falls into
 // a tick in which Windows names no window as the one in front (one is just going away), was lost without a word: "F5 does
 // nothing". Now it waits up to LATE ms. A press while another program is in front is that program's and is dropped at once.

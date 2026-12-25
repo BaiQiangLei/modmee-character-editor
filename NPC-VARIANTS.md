@@ -1,6 +1,8 @@
-# NPC variants in 0.42.6
+# NPC variants in 0.42.7
 
 For game build 1.0.2.1. Keep the usual people file, editor data and loader layout. Back up your saves and profiles. Gameplay testing is pending.
+
+Up to 0.42.6 the game refused every outfit chosen on this page, and every saved person whose outfit it lists: Modmee asked for the outfit in a way the game does not know. F5 said "The game refused the copy of this person. Try again in free roam." 0.42.7 names the outfit the way the game itself does (`outfit_by_name` in `modmee.ini`). The page, and a person saved there and shown again in the same game: seen right in the game on 24 December 2026. Not tried yet: a saved person after the game was started again.
 
 ## Using the browser
 
@@ -21,7 +23,7 @@ Replay streams the stored pieces to one stand-in and verifies the equipped set i
 
 ## Verification
 
-Run `python -B tests/npc_variants.py` with Clang C++20 and the sanitizers. Run `python -B tools/check_editor.py --all` with the normal editor dependencies. Build and test on Windows as described in REBUILD.md. The Windows panel test renders synthetic variant rows and rejects a stale selection. No game is required for these checks.
+The tests are in the source, not in the package. Run `python -B tests/npc_variants.py` there with Clang C++20 and the sanitizers. Run `python -B tools/check_editor.py --all` with the normal editor dependencies. Build and test on Windows as described in REBUILD.md. The Windows panel test renders synthetic variant rows and rejects a stale selection. No game is required for these checks.
 
 Live checks remain pending. With a disposable profile, verify two non-first outfits on the same adult model and check the front, profile, hair, skin, clothes and size. Check cancel during loading, after reveal and on close. Capture two nearby adults of one model and kit with different appearances. Verify the originals stay unchanged. Save and export both, restart with an empty library and import both. Compare each to the original under the same lighting. Check the draft, double-confirmed model-wide edit, reload and reset. Repeat on VISE 0.5.2 and a newer host. Verify Jason and Lucia, including wardrobe changes, barber, game save and cutscene transitions.
 

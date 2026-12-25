@@ -53,6 +53,8 @@ guard = cut(creator, "std::atomic<bool> g_ui_broken{false};", "DWORD WINAPI cc_u
 runner = cut(creator, "DWORD WINAPI cc_ui_run(void*)", "void cc_ui_start()") if new else ""
 startstop = cut(creator, "void cc_ui_start()\n{", "// ---- measuring what each control moves")
 watch = cut(creator, "void cc_ui_watch()\n{", "\n}\n") + "\n}\n" if new else "void cc_ui_watch(){}\n"
+if "panel_says::" in watch + creator[creator.index("DWORD WINAPI cc_ui_run(void*)"):creator.index("void cc_ui_start()")]:
+    watch = "namespace panel_says{int said=0;void closed(){++said;}}\n" + watch   # the note on the screen (tests/panel_seen.py)
 leave = "if(g_ui_broken.load())break;" if new and "if (g_ui_broken.load())\n            break;" in creator else ""
 window = windows + steady + r"""
 struct Wnd{int pixels=0;};

@@ -27,6 +27,7 @@ tick = cut(inc, "void gs_tick()\n{", "\n}\n", True)
 rows = cut(inc, "bool gs_rows(CcView& v, int page)\n{", "\n}\n", True)
 aim = cut(inc, "void gs_aim(CcView& v)\n{", "\n}\n", True) if new else "void gs_aim(CcView&) {}\n"
 press = cut(inc, "bool gs_press(const CcRow& r, int chip)\n{", "\n}\n", True)
+own = cut(inc, "struct OwnTime {\n", "g_rows_most = 0;\n", True) if "struct OwnTime {" in inc else ""  # (its times: tests/folders_beside.py)
 chosen = cut(creator, "    const int n = static_cast<int>(v.rows.size());\n    g_cc.sel = std::clamp(", "    v.sel = g_cc.sel;\n", True)
 heights = cut(shop, "int cc_row_h(const CcRow& r)\n{", "\n}\n", True)
 scroll = cut(shop, "    const int total = cc_row_y(n), room = L.bot - L.top;", "    w.scroll = std::clamp(w.scroll, 0, std::max(0, total - room));\n", True)
@@ -104,6 +105,10 @@ void world_tick() {}
 void wheels() {}
 void draw_preview() {}
 void contain(const char* at, const char* what) { printf("%s: %s\n", at, what); assert(false); }
+int64_t tk_qpc() { return 0; }
+double tk_ms(int64_t d) { return double(d); }
+void logf(const char*, ...) {}
+""" + own + r"""
 namespace browser { struct { bool open = false, direct = false; } b; void rows(CcView&) {} void tick() {} bool press(const CcRow&, int) { return false; } }
 }
 """ + tick + rows + aim + press + r"""

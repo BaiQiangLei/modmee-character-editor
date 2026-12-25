@@ -15,6 +15,8 @@ inline fs::path root(const fs::path& plugins) { return plugins / "modmee_garment
 inline fs::path lead_dir(const fs::path& plugins, int sex) { return root(plugins) / "library" / lead_key(sex); }
 inline fs::path trash_dir(const fs::path& plugins) { return root(plugins) / "trash"; }
 inline fs::path jobs_dir(const fs::path& plugins) { return root(plugins) / "jobs"; }
+// a downloaded model on its way into the store (models/service.hpp), beside it: INCOMING + stamp()
+constexpr const char* INCOMING = "incoming-sketchfab-";
 
 struct Entry {
     std::string id, label, kit_name, kit_manifest_sha256;
@@ -175,18 +177,44 @@ inline std::vector<Entry> list(const fs::path& plugins, int sex)
 }
 
 inline std::string stamp() { return unique_tag(); }
+// 0.42.7: a stamp that stands behind every one of `second` and later: restore_last takes the highest name first
+inline std::string stamp_behind(uint64_t second)
+{
+    const std::string now = stamp(), n = std::to_string(second ? second - 1 : 0);
+    const size_t digits = now.find('-');
+    return std::string(n.size() < digits ? digits - n.size() : 0, '0') + n + now.substr(digits);
+}
 // a folder into the trash (for rollback); the trash keeps what was there
-inline fs::path to_trash(const fs::path& plugins, const fs::path& dir, const std::string& tag)
+inline fs::path to_trash(const fs::path& plugins, const fs::path& dir, const std::string& tag, const std::string& when = {})
 {
     std::error_code ec;
     fs::create_directories(trash_dir(plugins), ec);
     if (!inside(root(plugins), dir) || is_link(dir))
         fail("refused to move a folder outside Modmee's garments");
-    const fs::path to = trash_dir(plugins) / (stamp() + "-" + tag);
+    const fs::path to = trash_dir(plugins) / ((when.empty() ? stamp() : when) + "-" + tag);
     fs::rename(dir, to, ec);
     if (ec)
         fail("the saved garment is in use and could not be moved");
     return to;
+}
+
+// 0.42.7: the folders of downloads that were ended in their last step. Until 0.42.6 they stayed for ever, each with a whole
+// model. Only Modmee's own names, and only what has not changed since `before`: a younger one may still be written in.
+inline void clean_incoming(const fs::path& root, fs::file_time_type before)
+{
+    std::error_code ec;
+    std::vector<fs::path> old;
+    if (is_link(root))
+        return;
+    for (auto it = fs::directory_iterator(root, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        const std::string n = u8(it->path().filename()), stamped = n.starts_with(INCOMING) ? n.substr(strlen(INCOMING)) : "";
+        std::error_code e2;
+        if (!stamped.empty() && stamped.find_first_not_of("0123456789-") == std::string::npos && it->is_directory(e2) && !is_link(it->path()) &&
+            fs::last_write_time(it->path(), e2) <= before && !e2)
+            old.push_back(it->path());
+    }
+    for (const auto& p : old)
+        fs::remove_all(p, ec);
 }
 
 // Make an entry from finished files: plan.txt, fit.mgf, fit.txt (and a kit folder, optional) in `from`.
@@ -287,8 +315,14 @@ inline fs::path remove(const fs::path& plugins, int sex, const std::string& id)
         fail("that saved garment is not there");
     return to_trash(plugins, d, std::string(lead_key(sex)) + "-" + id);
 }
-// put the newest trashed entry of this lead back, unless its name is taken again
-inline std::string restore_last(const fs::path& plugins, int sex)
+// Put the newest trashed entry of this lead back.
+// 0.42.7: when another one stands in its place, the two change places. A garment's id is its name and the fit's shape, so one
+// that was saved again with other colours only has the id of the one it replaced. Until 0.42.6 the old one was refused for
+// that, at every press, and everything deleted before it could not be reached either. The one that makes room goes behind all
+// others in the trash: further presses go on to older ones and come to it last.
+// worn: the ids that are worn now. A worn one keeps its place, because its row is what takes it off.
+// changed (if given): did two of them change places?
+inline std::string restore_last(const fs::path& plugins, int sex, const std::vector<std::string>& worn = {}, bool* changed = nullptr)
 {
     std::error_code ec;
     const fs::path t = trash_dir(plugins);
@@ -296,6 +330,7 @@ inline std::string restore_last(const fs::path& plugins, int sex)
         fail("nothing to put back");
     fs::path best;
     std::string best_name, id;
+    uint64_t oldest = UINT64_MAX;
     // a trashed entry is "<seconds>-<tag>-<lead>-<id>" (to_trash): the lead is the third field exactly, so an id that
     // itself holds "-jason-" never puts Lucia's garment into Jason's library
     const std::string want = std::string(lead_key(sex)) + "-";
@@ -310,16 +345,26 @@ inline std::string restore_last(const fs::path& plugins, int sex)
             continue;
         if (best_name.empty() || n > best_name)
             best_name = n, best = it->path(), id = candidate;
+        oldest = std::min(oldest, uint64_t(strtoull(n.c_str(), nullptr, 10)));
     }
     if (best.empty())
         fail("nothing to put back");
     const fs::path to = lead_dir(plugins, sex) / id;
-    if (fs::exists(to, ec))
-        fail("a saved garment of that name exists again");
+    fs::path aside;  // the one that stood there
+    if (fs::exists(to, ec)) {
+        if (std::find(worn.begin(), worn.end(), id) != worn.end())
+            fail("you wear the one that has its place now. Take it off, close F5 and try again");
+        aside = to_trash(plugins, to, want + id, stamp_behind(oldest));
+    }
     fs::create_directories(to.parent_path(), ec);
     fs::rename(best, to, ec);
-    if (ec)
+    if (ec) {
+        if (!aside.empty())
+            fs::rename(aside, to, ec);
         fail("the saved garment could not be put back");
+    }
+    if (changed)
+        *changed = !aside.empty();
     return id;
 }
 

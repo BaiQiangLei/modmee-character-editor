@@ -96,6 +96,7 @@ int hostedStep(uint64_t a,double d,int m,DWORD idle,bool(*transfer)(),uintptr_t*
     assert(frame()==42);return entry(a,d,m,idle,transfer,actor);
 }
 decltype(&hostedStep) viewStep=nullptr;
+namespace iris_live { std::string blocker; std::string import_advice(){return blocker;} }  // the real one: tests/pool_front.py
 """ + tick + r"""
 void arm(){
     assert(importSwitch.arm(target()));
@@ -178,6 +179,14 @@ int main(){
     start();result=2;assert(playtick(.1)&&library[3].reason.empty());
     start();result=-4;assert(playtick(.1)&&blocked32[bank]&&!library[3].retry);
     assert(note.find("Retry")==std::string::npos);
+    // beside a mod that hooks the game's search for models every character refuses with -6: F5 names that mod, it does not say
+    // "Choose another character." (0.42.6); the character's card says the same, and any other cause keeps its own words
+    iris_live::blocker="shops.asi blocks imported characters. Start the game without it to play one.";
+    blocked32[bank]=false;start();result=-6;assert(playtick(.1)&&blocked32[bank]&&!library[bank].retry);
+    if(note!=iris_live::blocker||library[bank].reason!=note){printf("F5 says: %s\n",note.c_str());return 1;}
+    blocked32[bank]=false;start();result=-4;assert(playtick(.1)&&note==problem(-4,0));
+    iris_live::blocker.clear();
+    blocked32[bank]=false;start();result=-6;assert(playtick(.1)&&note==problem(-6,0)&&library[bank].reason==note);
     puts("PASS real import tick: re-arm clock, pending invalidation, timeout, successful transfer, visibility wait, cancel, ten abort/drain paths");
 }
 """

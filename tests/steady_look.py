@@ -49,7 +49,7 @@ uint32_t wd_slot(uint32_t h){auto it=slots.find(h);return it==slots.end()?look_p
 int choice=-1;
 int cc_look_now(){return choice;}
 int cc_head_now(){return -1;}
-struct {bool enabled=false,look_head=true;}g_cfg;
+struct {bool enabled=false,look_head=true,look_head_kept=true;}g_cfg;
 struct OlState{enum {Off,Find,Hold,Apply,On} st=Off;Row items;}g_ol;
 Row g_src_items;
 """ + section("wear_ui.inc", "template<size_t N> void wd_add_story_head", "// a piece in the places of the face worn now") + LISTS + r"""
@@ -139,7 +139,7 @@ ns = {"__file__": str(f), "__name__": "part"}
 exec(body[:body.index("with tempfile.TemporaryDirectory()")], ns)
 load = ns["code"].split("using namespace story_body;\nconst List donor")[0]
 hold = cut(look, "    case OlState::Hold: {", "    case OlState::Apply:")
-load = load.replace("custom_looks=true", "custom_looks=true, look_after_load=true", 1)
+load = load.replace("custom_looks=true", "custom_looks=true, look_after_load=true, undo_clothes=true, own_clothes_back=true", 1)
 load = load.replace("uint32_t wd_slot(uint32_t) { return 0; }", "uint32_t look_place(uint32_t);\nuint32_t wd_slot(uint32_t h) { return look_place(h); }", 1)
 assert "return look_place(h)" in load
 load += LISTS + r"""

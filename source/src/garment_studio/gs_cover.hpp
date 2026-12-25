@@ -126,7 +126,9 @@ inline bool belongs(const Body& b, uint32_t v, int limb, bool strict)
     return s[size_t(7 - limb)] < 0.5f;  // (a trouser leg: not the other leg)
 }
 // Move the cloth out until none of the skin under it shows. `gap` = how far it lies off the skin at least.
-inline Report over_skin(Work& w, const Body& b, Kind kind, const Job& job, float gap = 0.006f)
+// `clothes` (gs_over.hpp): how high the clothes it goes over lie on every place of the skin; they count as skin.
+inline Report over_skin(Work& w, const Body& b, Kind kind, const Job& job, float gap = 0.006f,
+                        const std::function<std::vector<float>(const Skin&)>& clothes = {})
 {
     Report r;
     if (rigid(kind) || kind == Kind::Shoes || w.idx.empty())
@@ -134,12 +136,14 @@ inline Report over_skin(Work& w, const Body& b, Kind kind, const Job& job, float
     const Skin s = skin_of(b);
     const float hip = b.rest.at({Thigh, 1})[2];
     const bool upper = kind == Kind::Top || kind == Kind::Vest || kind == Kind::Bag;
-    const float reach = kind == Kind::Bag ? 0.4f : 0.09f, slope = 0.4f, most = 0.07f;
+    const std::vector<float> floor = clothes ? clothes(s) : std::vector<float>(s.at.size(), 0.f);
+    const float highest = floor.empty() ? 0.f : *std::max_element(floor.begin(), floor.end());
+    const float reach = kind == Kind::Bag ? 0.4f : 0.09f, slope = 0.4f, most = 0.07f + std::min(0.04f, highest);
     // finer cloth where it lies near the skin, so that it can follow a curve
     {
         Grid g;
         g.build(b);
-        limbs::refine_long(w, 0.03f, 38000, [&](const V3& x, const V3& y) { return std::fabs(g.closest(mid(x, y), 0.05f).sd) < 0.05f; });
+        limbs::refine_long(w, 0.03f, 38000, [&](const V3& x, const V3& y) { return std::fabs(g.closest(mid(x, y), 0.05f + highest).sd) < 0.05f + highest; });
     }
     std::vector<V3> P(w.nweld);
     std::vector<int> L(w.nweld, -1);
@@ -199,26 +203,26 @@ inline Report over_skin(Work& w, const Body& b, Kind kind, const Job& job, float
                 continue;
             if (upper && s.out[i][2] < -0.5f && p[2] < hip + 0.03f)
                 continue;  // (the underside of the trunk: nothing a top has to cover)
-            const float in = s.deep[i];
+            const float in = s.deep[i], up = reach + floor[i];
             float high = 0;
             bool any = false;
             uint32_t which = 0;
-            rays.through(sub(p, mul(s.out[i], in)), add(p, mul(s.out[i], reach)), [&](float t, uint32_t q) {
+            rays.through(sub(p, mul(s.out[i], in)), add(p, mul(s.out[i], up)), [&](float t, uint32_t q) {
                 if (!belongs(b, s.one[i], of[q], true))
                     return;
                 const V3 n = unit(cross(sub(P[tri[q][1]], P[tri[q][0]]), sub(P[tri[q][2]], P[tri[q][0]])));
                 if (std::fabs(dot(n, s.out[i])) < 0.4f)
                     return;  // (cloth across the body, like the closed end of a neck or a hem)
-                const float h = t * (in + reach) - in;
+                const float h = t * (in + up) - in;
                 if (!any || h > high)
                     any = true, high = h, which = q;
             });
             if (!any)
                 continue;
             asks[i] = 1;
-            open += high < 0.0005f;
-            if (high < gap - 0.0008f)
-                need[i] = gap - high, hit[i] = which;
+            open += high < floor[i] + 0.0005f;
+            if (high < floor[i] + gap - 0.0008f)
+                need[i] = floor[i] + gap - high, hit[i] = which;
         }
         if (first_time)
             r.bare = open;
@@ -265,7 +269,7 @@ inline Report over_skin(Work& w, const Body& b, Kind kind, const Job& job, float
         for (const auto& [x, i] : order)
             for (uint32_t c : tri[hit[i]]) {
                 const float have = dot(d[c], s.out[i]);
-                if (have < x && dist2(P[c], s.at[i]) < 0.05f * 0.05f)
+                if (have < x && dist2(P[c], s.at[i]) < (0.05f + floor[i]) * (0.05f + floor[i]))
                     d[c] = add(d[c], mul(s.out[i], x - have));
             }
         for (uint32_t i = 0; i < P.size(); ++i) {

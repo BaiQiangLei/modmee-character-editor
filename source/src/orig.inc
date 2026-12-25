@@ -692,7 +692,7 @@ std::vector<Item> orig_game_baseline(uint32_t who)
 struct OrigOutfitBack {
     OrigOutfitBack() { g_story_outfit_back = orig_game_baseline; }
 } g_orig_outfit_back;
-// unplayed (hollow_fix=2 GUESS H-REC2 only): who is the story character NOT played; actor is the played one (the other
+// unplayed (other_record, orig_other_tick below, only): who is the story character NOT played; actor is the played one (the other
 // lead) - the same transaction (backup file, exact staging, verify, exact rollback), checked against that scene.
 bool orig_store_repair(uint32_t who, const std::vector<Item>& old, const std::vector<Item>& intended,
                        uintptr_t actor, uint32_t load, uint32_t seq, uint32_t key, const std::vector<Item>& clothes,
@@ -769,52 +769,96 @@ const char* orig_hold(uint32_t who)
 #endif
     return why;
 }
-// hollow_fix GUESS H-REC2 (hollow_fix=2, private build, T-H5): the stored record of the character NOT played. #54's hollow
+// hollow_fix GUESS H-REC2 (T-H5): the stored record of the character NOT played. #54's hollow
 // actors were the unplayed Lucia's (actors 4/10/30, Jason played); the record check above only ever sees the played one,
 // so her record stayed hollow until she was played again. When the world copy finds a hollow actor of the unplayed one
 // (creator.inc wself_hollow: a new actor or a dress event - no timer starts this), her record is read twice (stable), and
 // only a record without anatomy (stripped / hollow, never a chosen look: that is hers to keep) is rebuilt with
 // own_anatomy through the same backup / verify / rollback transaction. At most 3 per character and load, once per record.
+//
+// other_record (0.42.7, modmee.ini, GUESS, #40). Up to 0.42.6 only the private build did this, and it gave up when anything
+// else was going on in the moment the hollow actor was seen. #40's log (0.41.0) shows that moment: Jason is played, and the
+// record of Lucia, "stored appearance 25, wardrobe 4", gives every one of her actors 29 pieces and no body, in each cutscene
+// and in the world, for the whole session. So now
+//  - the players' build does it too,
+//  - orig_copy_evidence, which reads both records once after a load, a change of character, a new outfit, asks for it as
+//    well: nobody has to be seen hollow first,
+//  - it waits for the end of the cutscene, the save, the loading screen or F5 instead of giving up.
+// It writes the game's record only. Nobody is dressed here, and a costume of the story stays on whoever wears it.
 struct OrigOther {
     uint32_t who = 0, load = 0, slot = 0;
     uint64_t key = ~0ull;
     int tries = 0, reads = 0;  // reads: of this flag, at most 4 (review 12-19, finding 7: never an endless re-read)
-    bool due = false;
+    bool due = false, waits = false;
     double at = 0;
     std::vector<Item> last, lastClothes;
-} g_orig_other;
+} g_orig_other[2];  // Lucia, Jason: playing the other one for a while does not begin the count of 3 anew
+bool orig_other_on()
+{
+    if (story_body::g_hollow_fix <= 0) return false;
+#ifdef MODMEE_ANATOMY
+    if (story_body::g_hollow_fix >= 2) return true;
+#endif
+    return g_cfg.other_record;
+}
+// No face, head, torso and legs in the stored record, and it is not the look somebody chose for them. look: that look (a file
+// for Jason, so it is read for such a record only).
+bool orig_other_broken(uint32_t who, const std::vector<Item>& body, std::vector<Item>& look)
+{
+    const auto seen = story_body::inspect(body);
+    const bool both = story_body::both_leads(who, body);
+    if (story_body::own(who, seen) || (!both && (seen.mixed(who) || !story_body::bodyless(who, body)))) return false;
+    look = wself_look_of(who);
+    if (look.empty()) return true;
+    return (both || story_body::bodyless(who, body, &look)) && !std::all_of(look.begin(), look.end(), [&](const Item& i) {
+        return is_wearable(i.h) || std::find(body.begin(), body.end(), i) != body.end();
+    });
+}
 void orig_record_due(uint32_t who)
 {
-#ifdef MODMEE_ANATOMY
-    if (story_body::g_hollow_fix < 2 || !orig_slot(who)) return;
-    auto& o = g_orig_other;
+    if (!orig_other_on() || !orig_slot(who) || who == g_who_played) return;
+    auto& o = g_orig_other[who == PERSCHAR_JASON ? 1 : 0];
     if (o.who != who || o.load != g_load_over_gen) o = OrigOther{}, o.who = who, o.load = g_load_over_gen;
     if (o.tries >= 3 || o.due) return;
     o.due = true;
+    o.waits = false;
     o.reads = 0;
     o.at = g_now + 0.8;
     o.last.clear();
     o.lastClothes.clear();
-#else
-    (void)who;
-#endif
+}
+// The record as orig_copy_evidence has just read it.
+void orig_record_seen(uint32_t who, const std::vector<Item>& body)
+{
+    std::vector<Item> look;
+    if (orig_other_on() && !body.empty() && who != g_who_played && orig_other_broken(who, body, look)) orig_record_due(who);
 }
 void orig_other_tick()
 {
-#ifdef MODMEE_ANATOMY
-    auto& o = g_orig_other;
+    const uint32_t played = g_who_played;
+    if (played != PERSCHAR_LUCIA && played != PERSCHAR_JASON) return;
+    auto& o = g_orig_other[played == PERSCHAR_JASON ? 0 : 1];
     if (!o.due || g_now < o.at) return;
-    const uint32_t played = o.who == PERSCHAR_LUCIA ? PERSCHAR_JASON : PERSCHAR_LUCIA;
+    const char* name = orig_name(o.who);
+    // With the switch off, after another load or without the dress gate (there the played one's record is not repaired
+    // either) nothing is waited for.
+    if (!orig_other_on() || o.load != g_load_over_gen || !strcmp(orig_hold(played), "off in the ini")) { o.due = false; return; }
+    o.at = g_now + 0.8;
     const auto actor = real_player_ptr();
-    if (story_body::g_hollow_fix < 2 || o.load != g_load_over_gen || g_who_played != played || !actor ||
-        !story_model(played, actor) || g_subj.on || g_cc.open || !g_pool_ok || !who_fresh() || g_story_manual ||
+    if (!actor || !story_model(played, actor) || g_subj.on || g_cc.open || !g_pool_ok || !who_fresh() || g_story_manual ||
         coll_valid(g_pending) || g_wd_keep.st == 1 || g_gt_pend >= 0 || g_own_back_real || g_ol_back_real ||
         g_ol_backing_real || bs_is_body(real_player_ped()) || un_manual_on() || ch_hold() || orig_busy() ||
-        bs_q(bsn::IS_ENTITY_DEAD, real_player_ped()) != 0 || *orig_hold(played)) {
-        o.due = false;  // the next hollow actor of hers asks again
+        bs_q(bsn::IS_ENTITY_DEAD, real_player_ped()) != 0 || *orig_hold(played) ||
+        (o.who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage != Stage::Broken &&  // her chosen look is still on its way
+         (g_stage != Stage::Ready || g_src_active != g_cfg.src_model))) {
+        if (!o.waits)
+            logf("hollow fix: %s (not played): the body the game keeps is looked at as soon as nothing else is going on", name);
+        o.waits = true;  // one line for each time it is asked for
+        o.reads = 0;
+        o.last.clear();  // what was read before that moment counts no more
+        o.lastClothes.clear();
         return;
     }
-    o.at = g_now + 0.8;
     const auto slot = orig_active_key(o.who);
     const auto body = orig_stored(o.who, ORIG_APPEARANCE);
     const auto clothes = orig_stored(o.who, slot);
@@ -825,20 +869,20 @@ void orig_other_tick()
         return;
     }
     o.due = false;
-    const auto seen = story_body::inspect(body);
-    if (story_body::own(o.who, seen) ||
-        (!story_body::both_leads(o.who, body) && (seen.mixed(o.who) || !story_body::bodyless(o.who, body)))) return;
+    std::vector<Item> look;
+    if (!orig_other_broken(o.who, body, look)) return;
     uint64_t k = 1469598103934665603ull;
     for (const auto& i : body) k = (k ^ ((uint64_t(i.h) << 32) | i.v)) * 1099511628211ull;
-    if (k == o.key) return;
-    o.key = k;
+    if (k == o.key) return;  // tried in this load and not possible
     ++o.tries;
-    const auto intended = orig_rebuilt(o.who, {}, body, story_look(o.who));
+    const bool both = story_body::both_leads(o.who, body);
+    const auto intended = orig_rebuilt(o.who, {}, body, look.empty() ? nullptr : &look);
     const bool done = !intended.empty() &&
                       orig_store_repair(o.who, body, intended, actor, o.load, g_story_dresses.load(), slot, clothes, true);
-    logf("hollow fix: GUESS H-REC2 - %s (not played) had a stored game appearance with no own anatomy (%zu pieces); own "
-         "anatomy stored back (%zu pieces), verified=%d (%d of 3)", orig_name(o.who), body.size(), intended.size(), done, o.tries);
-#endif
+    logf("hollow fix: %s (not played): the body the game keeps %s (%zu pieces) - %s stored instead (%zu pieces), verified=%d "
+         "(%d of 3)", name, both ? "had pieces of both leads and no face, head, torso and legs" : "had no face, head, torso and legs",
+         body.size(), intended.empty() ? "nothing safe" : "their own", intended.size(), done, o.tries);
+    o.key = done ? ~0ull : k;  // put right and broken again by the game: once more, still at most 3
 }
 void orig_store_tick()
 {
@@ -970,6 +1014,7 @@ void orig_copy_evidence() {
         const auto key=orig_active_key(who);
         if (key!=0x9d26590d && key!=0xebb951c3) continue;
         const auto app=orig_stored(who,ORIG_APPEARANCE);
+        orig_record_seen(who,app);
         if (!CopyAppearance::damaged(who,app)) continue;
         auto& e=sample.slot(who);
         const auto clothes=orig_stored(who,key);
@@ -1015,7 +1060,10 @@ struct Request {
     double due=0, deadline=0, poll=0;
     uint64_t old=0;
     int attempts=0;
-    bool editor=false, waiting=false;
+    bool editor=false, waiting=false, told=false, late=false;
+    int again=0;
+    double begin=0;
+    const char* why="nothing asked yet";  // where it stopped last: the log says it when the picture is given up
     std::vector<Item> last;
 };
 struct Confirmed {
@@ -1023,6 +1071,17 @@ struct Confirmed {
     uint64_t texture=0;
     std::vector<Item> worn;
 };
+// What keeps a request back although nothing is wrong with the picture. nullptr: nothing does.
+const char* held(uint32_t who, uintptr_t actor)
+{
+    if (g_game_cut) return "a cutscene";
+    if (g_story_manual || g_story_editor_hide) return "a story outfit";
+    if (g_gt_pend>=0 || g_wd_keep.st==1) return "an outfit on its way";
+    if (g_own_back_real || g_ol_back_real || g_ol_kick_real || g_ol_backing_real || coll_valid(g_pending)) return "a look on its way";
+    if (!who_fresh() || gt_who_of(actor)!=who) return "another actor";
+    if (story_saving()) return "a save";
+    return bs_game_switching() ? "a change of character" : nullptr;
+}
 void tick()
 {
     static Request r;
@@ -1039,12 +1098,41 @@ void tick()
         r={};
         r.who=who; r.actor=actor; r.load=g_load_over_gen;
         r.due=g_now+1.0;
+        r.begin=g_now;
         r.deadline=g_now+32.;
     }
     if (!r.deadline || g_now<r.due || g_now<r.poll) return;
     r.poll=g_now+0.25;
+    const char* const busy=r.key ? nullptr : held(who,actor);
+    if (busy) {
+        r.why=busy;
+        // wheel_waits, GUESS (not tried in the game yet): the 32 s are for the picture, not for what holds it back. In the players' logs
+        // more than half of the pictures given up here ran out of time while a cutscene played, and the old one stayed.
+        if (g_cfg.wheel_waits) {
+            if (!r.told && g_now>r.begin+32.) {
+                logf("switch portrait: %08x held back by %s for more than 32 s, it is asked for afterwards (wheel_waits, GUESS)",who,busy);
+                r.told=true;
+            }
+            r.deadline=g_now+32.;
+        }
+    }
     if (g_now>r.deadline) {
-        logf("switch portrait: %08x %s",who,r.key?"no new texture returned":"no ready portrait or settled player");
+        if (!r.key) logf("switch portrait: %08x no ready portrait or settled player, last: %s",who,r.why);
+        else if (!r.late) logf("switch portrait: %08x no new texture returned",who);
+        // wheel_again, GUESS (not tried in the game yet): the game took the request and sent nothing. In the players' logs that is one
+        // request in 32, and of the next ones that came a minute later or more 20 of 23 brought the picture. So: one minute in which a
+        // late picture still counts, then the same request again with all its checks, three times at most.
+        if (r.key && g_cfg.wheel_again && r.again<3) {
+            if (!r.late) { r.late=true; r.deadline=g_now+60.; return; }
+            Request next;
+            next.who=r.who; next.actor=r.actor; next.load=r.load;
+            next.again=r.again+1;
+            next.begin=g_now;
+            next.deadline=g_now+32.;
+            r=std::move(next);
+            logf("switch portrait: %08x is asked for again, %d of 3 (wheel_again, GUESS)",who,r.again);
+            return;
+        }
         r.deadline=0;
         return;
     }
@@ -1057,17 +1145,19 @@ void tick()
         }
         return;
     }
-    if (g_game_cut || g_story_manual || g_story_editor_hide || g_gt_pend>=0 || g_wd_keep.st==1 ||
-        g_own_back_real || g_ol_back_real || g_ol_kick_real || g_ol_backing_real || coll_valid(g_pending) ||
-        !who_fresh() || gt_who_of(actor)!=who || story_saving() || bs_game_switching()) {
+    if (busy) {
         r.last.clear();
         return;
     }
     const auto ped=real_player_ped();
+    r.why="no actor";
     if (!ped.valid() || !exists(ped)) return;
     auto worn=capture(ped);
+    r.why="pieces that do not make a whole character";
     if (!CopyAppearance::legal(worn) || !story_ok(who,worn)) { r.last.clear(); return; }
+    r.why="pieces that keep changing";
     if (worn!=r.last) { r.last=std::move(worn); r.due=g_now+0.7; return; }
+    r.why="the game does not allow a picture now";
     vise::NativeCall mode{}, preset{}, name{}, ready{}, shot{};
     preset.push_u32(0xE5D3FEB6u);
     name.push_u32(who);
@@ -1076,6 +1166,7 @@ void tick()
         !call(0x45651669594B90BAULL,name)) return;
     const auto key=static_cast<uint32_t>(name.return_u64());
     if (!key || key==0xffffffffu) return;
+    r.why="the picture or its studio is not loaded";
     const auto before=texture(key);
     if (before && before==known.texture && r.load==known.load && r.last==known.worn) {
         r.deadline=0;
@@ -1104,7 +1195,7 @@ void orig_tick()
     hud_portrait::tick();
     orig_copy_evidence();
     orig_store_tick();
-    orig_other_tick();  // hollow_fix=2 GUESS H-REC2 (private build): runs only when the world copy flagged her record
+    orig_other_tick();  // other_record: only when the world copy or orig_copy_evidence asked for it
     orig_check_tick();
     orig_saved();
     orig_watch();

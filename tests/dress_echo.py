@@ -52,7 +52,7 @@ std::atomic<uint32_t> g_gt_busy{0},g_gt_own_seen{0},g_gt_faults{0},g_gt_calls{0}
 double g_gt_own_at=-100;
 std::atomic<bool> g_gt_own_far{false};
 uint32_t g_gt_waited=0,g_gt_failed=0;
-""" + ("std::atomic<uint32_t> g_gt_tops{0},g_gt_other_tops{0};\nredress::Steps g_gt_steps;\n" if "g_gt_steps" in gate else "") + r"""
+""" + ("std::atomic<uint32_t> g_gt_tops{0},g_gt_other_tops{0},g_gt_copy_tops{0};\nstd::atomic<uint64_t> g_gt_top_last{0};\nredress::Steps g_gt_steps;\n" if "g_gt_steps" in gate else "") + r"""
 std::atomic<uintptr_t> g_gt_copy_missed{0},g_pg_missed{0};
 struct GtCopy{int cur=-1;};
 GtCopy* gt_copy_of(uintptr_t,bool){return nullptr;}
@@ -60,6 +60,8 @@ struct GtPerson{uintptr_t ptr=0;int cur=-1;};
 std::vector<GtPerson> g_gt_people;
 bool gt_lock_wait(){return false;}
 void companion_answer(GtRegs*,uintptr_t,uint64_t){}
+void gt_top_note(uintptr_t,const uint8_t*,bool){}  // piece_on_top.inc has a test of its own (piece_on_top.py)
+void gt_top_whole(uintptr_t,const uint8_t*,bool){}
 """ + section(gate, "int gt_out_of_look(const uint8_t* look12)", "void gt_out_drop(") + section(
     gate, "void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)",
     "    if (story_body::inspect(game).mixed(who)) {\n        // #22.") + r"""

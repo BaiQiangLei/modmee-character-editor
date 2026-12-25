@@ -3,7 +3,8 @@
 "Become someone" sets four of them. Each read the whole modmee.ini and wrote it again inside the tick, 3 to 7 ms each on
 the owner's PC (run of 23 December, 04:26:32.180 to .194), which was the 17.6 ms part "become". Counted here: how often
 the file is written and how long the script thread waits for the disk. A setting still counts from the next tick on, also
-while the file is not written yet, and nothing the player wrote into the file is lost."""
+while the file is not written yet, and nothing the player wrote into the file is lost. Another program that holds the file
+for a moment does not cost the setting when the game is closed right after it was chosen (up to 0.42.6 it did)."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
@@ -23,6 +24,7 @@ code = r"""
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -49,6 +51,9 @@ int waited_us=0;                       // what the script thread waited for the 
 std::atomic<int> replaced{0};          // how often modmee.ini was written
 std::atomic<long> written{1};
 std::atomic<bool> held{false},stopped{false};
+std::atomic<int> at_open{0},at_move{0};  // held for a moment: so many tries of the job to read the file, to replace it, are refused
+std::atomic<bool> edits{false};          // and the one who held it wrote a line of its own before it let go
+bool refused(std::atomic<int>& tries);
 thread_local DWORD last=0;
 void disk(int us){
     if(std::this_thread::get_id()==script){waited_us+=us;return;}
@@ -63,16 +68,22 @@ int GetFileAttributesExW(const char* p,int,WIN32_FILE_ATTRIBUTE_DATA* d){
 int CompareFileTime(const FILETIME* a,const FILETIME* b){return a->t<b->t?-1:a->t>b->t;}
 FILE* _wfopen(const char* p,const wchar_t* m){
     disk(*m=='r'?200:1500);
-    if(held && std::filesystem::path(p).extension()==".ini"){last=ERROR_SHARING_VIOLATION;return nullptr;}
+    if(std::filesystem::path(p).extension()==".ini" && refused(at_open)){last=ERROR_SHARING_VIOLATION;return nullptr;}
     FILE* f=fopen(p,*m=='r'?"rb":"wb");
     if(!f)last=ERROR_FILE_NOT_FOUND;
     return f;
 }
 bool MoveFileExW(const char* a,const char* b,int){
     disk(2000);
-    if(held){last=ERROR_SHARING_VIOLATION;return false;}
+    if(refused(at_move)){last=ERROR_ACCESS_DENIED;return false;}
     if(std::rename(a,b))return false;
     ++written;++replaced;return true;
+}
+bool refused(std::atomic<int>& tries){
+    if(held)return true;
+    if(tries<=0 || std::this_thread::get_id()==script)return false;  // (its own look at a file that is held: settings_lane.py)
+    if(--tries==0 && edits){std::ofstream(g_dir/"modmee.ini",std::ios::binary|std::ios::app)<<"look_clothes=1\n";++written;}
+    return true;
 }
 void logf(const char*,...){}
 void group_switch(){}  // (#51: group_memory.py)
@@ -98,13 +109,15 @@ void tick(double dt=.02){
     g_now+=dt;
 """ + cut("    if (g_now - g_cfg_check >= 1.0) {", "    // A layout mismatch cannot be fixed") + r"""
 }
-void settle(){for(int i=0;i<60;++i){std::this_thread::sleep_for(std::chrono::milliseconds(1));tick(1);}}
+void settle(){
+    for(int i=0;i<60;++i){std::this_thread::sleep_for(std::chrono::milliseconds(1));tick(1);}
+""" + ("    g_disk.wait();tick(1);\n" if new else "") + r"""}
 std::string disk_text(){std::ifstream f(g_dir/"modmee.ini",std::ios::binary);std::stringstream s;s<<f.rdbuf();return s.str();}
 const std::string mine="# my notes\r\nenabled=0\r\nsource_model=95460bfdb3907738\r\neditor_key=F7\r\nui3=0\r\n";
 void fresh(){
     settle();
     std::ofstream(g_dir/"modmee.ini",std::ios::binary)<<mine;
-    ++written;held=false;stopped=false;g_cfg_time={};text.clear();load_cfg(true);reads=0;replaced=0;
+    ++written;held=false;stopped=false;at_open=at_move=0;edits=false;g_cfg_time={};text.clear();load_cfg(true);reads=0;replaced=0;
 }
 int failed=0;
 void check(bool ok,const char* what){printf("  %s: %s\n",ok?"ok":"FAILED",what);failed+=!ok;}
@@ -150,6 +163,24 @@ int main(int,char** v){
     for(int i=0;i<600;++i){tick(1);if(i%20==0)std::this_thread::sleep_for(std::chrono::milliseconds(2));}
     held=false;settle();
     check(disk_text().find("enabled=0")!=std::string::npos,"a file that is held for ten minutes gets the setting in the end");
+
+    // Another program has the file for a moment, and the player closes the game right after the choice: one tick, then nothing
+    // of the mod runs any more but the job that was given to the lane.
+    struct{std::atomic<int>& tries;const char* what;}moments[]={{at_open,"a virus scanner reads the file for a moment"},{at_move,"it can be read then, but not replaced"}};
+    for(auto& m:moments){
+        fresh();m.tries=3;waited_us=0;
+        ini_set("ui3","1");tick();
+        const int waited=waited_us;
+        g_disk.wait();
+        check(disk_text().find("ui3=1\r\n")!=std::string::npos,(std::string(m.what)+", and the game is closed right after the choice: the setting is in the file").c_str());
+        check(waited<=1000 && replaced==1,"no picture waits for that, and the file is written once");
+        settle();
+        check(g_ini_wait.empty() && replaced==1,"if the game goes on, it is not written again");
+    }
+    fresh();at_open=2;edits=true;
+    ini_set("ui3","1");tick();g_disk.wait();settle();
+    check(disk_text().find("ui3=1\r\n")!=std::string::npos && disk_text().ends_with("look_clothes=1\n") && text.find("look_clothes=1")!=std::string::npos,
+        "an editor held it and wrote a line of its own: the line is kept, and it counts");
 
     fresh();stopped=false;
     ini_set("game_dir","D:\\GTA");ini_settle();

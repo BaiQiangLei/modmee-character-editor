@@ -207,6 +207,7 @@ namespace Modmee.Setup
             { "4cde9f299e006a53ee65001a5036e0f935dedf30738ef8da4d89897b0dd9a80a", 2098176 }, // 0.42.3
             { "b01b6222c44e5007588dee3fa49cda793cf76d90faf6f7f188e1bbbf51a49d51", 1867264 }, // 0.42.4
             { "c728e12a182b18a603cf3910d134c10e75b12fa70203e1228c8148244fc886b9", 1868800 }, // 0.42.5
+            { "b0bfcd07a06245aba87e1c615023ca57cf34a1ab97b5bc4a2fd072dc7efadacb", 1946112 }, // 0.42.6
         });
         internal static readonly Helper Online = new Helper("modmee_online.exe", "download program", "open the sign-in window of F5 > Models", "search, sign in or download in F5 > Models", new Dictionary<string, long>
         {

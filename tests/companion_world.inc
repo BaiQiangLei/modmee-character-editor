@@ -1,6 +1,8 @@
 // Synthetic pool, real mirror, identity filter, fit dispatch and pose callback.
+#include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <unordered_set>
 #include <unordered_map>
 #include <vector>
@@ -12,7 +14,8 @@ std::filesystem::path cc_char_file_of(unsigned who){return who==10?"L.txt":"J.tx
 FILE* _wfopen(const char* name,const wchar_t*){return fopen(name,"rb");}
 bool cc_saving_of(uint32_t){return false;}  // (tests/save_beside.py has the file written beside the game)
 void cc_save_settle(const std::filesystem::path* =nullptr){}
-struct {bool shape=true, saves_beside=false;} g_cfg;
+struct {bool shape=true, saves_beside=false, mirror_beside=false;} g_cfg;  // (tests/mirror_beside.py has it on)
+struct {template<class F>bool give(F){return false;}} g_disk;
 #include "profile_mirror.inc"
 namespace vise {struct NativeHandle {uint64_t lo,hi;bool valid()const{return lo!=0;}};}
 using Handle=vise::NativeHandle;

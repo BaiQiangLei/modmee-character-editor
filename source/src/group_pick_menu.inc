@@ -1,4 +1,4 @@
-// The other people of one group, second part (0.42.6, #51, modmee.ini group_people): the rows under the list entry, "Put
+// The other people of one group, second part (#51, modmee.ini group_rows): the rows under the list entry, "Put
 // this one on", and who stands for a group when a look, a body or a head is put on, taken back, saved or loaded.
 // One person of a group is in use at a time for the whole look, the body and the head: these are put on again from the
 // person's record after a start of the game or a load (person_load). Clothes, hair, makeup and the walk are copied once:
@@ -28,11 +28,11 @@ namespace group_pick {
 constexpr int A_GROUP_NEXT = 14101, A_GROUP_PREV = 14102, A_GROUP_PUT = 14103, A_GROUP_STOP = 14104;
 bool offered(uint64_t model)
 {
-    return g_cfg.group_people && model && variants::available() && variants::allowed(model) && people(model).size() > 1;
+    return g_cfg.group_rows && model && variants::available() && variants::allowed(model) && people(model).size() > 1;
 }
 int entry()  // the rows stand under it (cc_look_now() walks the list of people)
 {
-    return !g_cfg.group_people ? -1 : g.step != Step::Off ? g.index : page.entry >= 0 ? page.entry : cc_look_now();
+    return !g_cfg.group_rows ? -1 : g.step != Step::Off ? g.index : page.entry >= 0 ? page.entry : cc_look_now();
 }
 std::string number(int at, size_t n) { return std::to_string(at + 1) + " of " + std::to_string(n); }
 std::string named(int index, int at)  // "Bartender woman 00 (3 of 40)"
@@ -92,7 +92,7 @@ bool group_settle(int mode, uint64_t model, size_t steps)
 
 GroupPress::GroupPress(const CcRow& r)
 {
-    if (!g_cfg.group_people || g_group_put)
+    if (!g_cfg.group_rows || g_group_put)
         return;
     group_pick::pressed(r);
     mode = cpy_mode();
@@ -158,7 +158,7 @@ void group_look_drop(uint64_t model)
 bool group_person_put(int k)
 {
     const uint64_t model = group_pick::model_at(k);
-    if (!g_cfg.group_people || !model || !group_of(model))
+    if (!g_cfg.group_rows || !model || !group_of(model))
         return false;  // nobody was ever chosen from this group: as 0.42.5
     if (!g_group_chosen && group_read_of(model)) {  // the entry itself means the model's own record
         group_begin();
@@ -205,7 +205,7 @@ uint64_t group_look_stays() { return cc_other() && ol_pick_blocked() ? group_loo
 // Does that step mean somebody else of the group the look worn now is from? (undo_waits: asked before anything changes)
 bool group_undo_other(const GroupReads& map)
 {
-    const uint64_t m = g_cfg.group_people ? group_look_model() : 0;
+    const uint64_t m = g_cfg.group_rows ? group_look_model() : 0;
     const auto it = map.find(m);
     return m && group_read_of(m) != (it == map.end() ? 0u : it->second.read);
 }
@@ -216,7 +216,7 @@ bool group_undo_other(const GroupReads& map)
 // the same step again would find nothing to do, and Save would write somebody else down.
 bool group_undo(GroupReads map, bool look_too)
 {
-    if (!g_cfg.group_people)
+    if (!g_cfg.group_rows)
         return false;
     if (const uint64_t m = look_too ? group_look_stays() : group_look_model()) {
         const auto it = g_group_read.find(m);
@@ -258,7 +258,7 @@ bool group_undo(GroupReads map, bool look_too)
 // ---- saved characters: "groupread <model> <read>", one line for each person of a group the character is made of
 void group_write(FILE* f)  // street_write, into a saved place only
 {
-    if (!g_cfg.group_people)
+    if (!g_cfg.group_rows)
         return;
     std::set<uint64_t> models;
     PersonRead r;
@@ -298,7 +298,7 @@ struct GroupSlot {
 void group_slot_begin(const std::vector<std::string>& lines)
 {
     g_group_slot = {};
-    if (!g_cfg.group_people)
+    if (!g_cfg.group_rows)
         return;
     std::map<uint64_t, uint32_t> kept;
     std::set<uint64_t> named;
@@ -447,7 +447,7 @@ bool esc()  // Esc, B, or the row
 }
 std::string sign()  // cc_rows_sign: what the rows say
 {
-    if (!g_cfg.group_people)
+    if (!g_cfg.group_rows)
         return {};
     std::ostringstream s;
     s << '|' << int(g.step) << ',' << g.index << ',' << g.at << ',' << g.shown_at << ',' << g.left_out << ',' << page.entry << ',' << page.open

@@ -43,6 +43,7 @@ bool wd_at_work(){return working;}
 """ + wait + r"""
 bool wd_main_set_piece(uint32_t,uint32_t){return false;}
 bool wd_main_set_kind(uint32_t,uint32_t){return false;}
+namespace kit_parts{bool of_a_pick(uint32_t,uint32_t){return false;}}  // nothing chosen in F5 here: tests/kit_parts.py
 std::vector<uint32_t> wd_places(uint32_t h){return {h};}
 bool wd_share_place(const std::vector<uint32_t>& a,const std::vector<uint32_t>& b){return a==b;}
 const List& person_cloth(uint64_t){static const List empty; return empty;}

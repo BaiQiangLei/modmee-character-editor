@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import struct
 import shutil
+import time
 import uuid
 
 BODY = {'female':1, 'male':2, 'other':0}
@@ -27,6 +28,24 @@ def encode(obj):
     return json.dumps(obj,sort_keys=True,separators=(',',':')).encode()
 
 
+def patient(step, new):
+    """Give a file or a folder its new name; step is the rename or replace of its old path.
+
+    What was written a moment ago can be open in another program, a virus scanner for one. Windows then refuses the new name, for the folder
+    around it too. That is over in a moment, and hours of drawing must not end with it.
+    """
+    for wait in (.1,.3,1,3,10,None):
+        try:
+            return step(new)
+        except PermissionError as e:
+            if wait is None:
+                raise RuntimeError(f'Windows refuses to rename {e.filename} to {new}. Perhaps another program has one of them open. '
+                                   'Start again, what is finished stays.') from e
+            if wait>=1:
+                print('Another program has a new file open. Waiting for it.',flush=True)
+            time.sleep(wait)
+
+
 def atomic(path, data):
     path.parent.mkdir(parents=True,exist_ok=True)
     tmp = path.with_name(uuid.uuid4().hex+'.tmp')
@@ -34,7 +53,7 @@ def atomic(path, data):
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp,path)
+    patient(tmp.replace,path)
 
 
 def image(data, fmt):
@@ -184,8 +203,8 @@ def publish(folder,identity,fmt,rows,paths,missing,check):
         shutil.rmtree(stage)
         return old
     if root.exists():
-        root.rename(folder/('damaged-'+uuid.uuid4().hex))
-    stage.rename(root)
+        patient(root.rename,folder/('damaged-'+uuid.uuid4().hex))
+    patient(stage.rename,root)
     if old:
         atomic(folder/'previous',old.name.encode())
     atomic(folder/'current',token.encode())

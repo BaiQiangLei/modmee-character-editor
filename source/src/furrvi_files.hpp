@@ -6,6 +6,7 @@
 //             furrvi_workshop=<path>    the folder with FurrVI Studio's Workshop projects (each a full path on one of the PC's drives)
 #pragma once
 #include "furrvi_looks.hpp"
+#include "core/settings_text.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -116,8 +117,13 @@ inline Files find(const std::filesystem::path& mod, const Keys& k) {
     f.there = f.studio || !f.characters.empty();
     return f;
 }
+inline std::string settings(const std::filesystem::path& mod) {
+    auto text = whole(mod / "modmee.ini", kMaxBytes);
+    modmee::settings_text(text);
+    return text;
+}
 // Everything asked now, nothing remembered: for a thread beside the game (pages_beside.inc).
-inline Files look(const std::filesystem::path& mod) { return find(mod, keys(whole(mod / "modmee.ini", kMaxBytes))); }
+inline Files look(const std::filesystem::path& mod) { return find(mod, keys(settings(mod))); }
 // Asked at most every five seconds; modmee.ini is read again only when it changed. `mod`: the folder modmee.ini is in.
 inline const Files& files(const std::filesystem::path& mod, bool now = false) {
     using Clock = std::chrono::steady_clock;
@@ -132,7 +138,7 @@ inline const Files& files(const std::filesystem::path& mod, bool now = false) {
     std::error_code e;
     const auto at = std::filesystem::last_write_time(mod / "modmee.ini", e);
     if (now || from != mod || e || at != changed) {
-        const auto text = e ? std::string() : whole(mod / "modmee.ini", kMaxBytes);
+        const auto text = e ? std::string() : settings(mod);
         changed = e ? std::filesystem::file_time_type{} : at;
         from = mod;
         said = keys(text);

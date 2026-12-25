@@ -672,7 +672,10 @@ void joints(int n, char** names)
 }
 }  // namespace
 
-int main(int argc, char** argv)
+#ifndef POSE_MAIN  // (tests/garment_over.cpp takes the garments, the bodies and the poses from here)
+#define POSE_MAIN main
+#endif
+int POSE_MAIN(int argc, char** argv)
 {
     const std::string what = argc > 1 ? argv[1] : "";
     try {

@@ -13,7 +13,9 @@ struct Item { uint32_t h,v; bool operator==(const Item&) const = default; };
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <memory>
 #include <unordered_map>
 #ifndef _WIN32
 FILE* _wfopen(const char* path,const wchar_t*){return fopen(path,"rb");}
@@ -28,7 +30,8 @@ std::filesystem::path cc_char_file_of(uint32_t who) {
 }
 bool cc_saving_of(uint32_t) { return false; }  // (tests/save_beside.py has the file written beside the game)
 void cc_save_settle(const std::filesystem::path* = nullptr) {}
-struct { bool saves_beside = false; } g_cfg;  // (tests/closing_files.py)
+struct { bool saves_beside = false, mirror_beside = false; } g_cfg;  // (tests/closing_files.py, tests/mirror_beside.py)
+struct { template<class F> bool give(F) { return false; } } g_disk;
 #include "profile_mirror.inc"
 #include "core/settle.hpp"
 void settled_controls(){

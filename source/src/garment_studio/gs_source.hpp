@@ -1415,7 +1415,7 @@ inline Source read_ply(const fs::path& path, const Job& job)
     int format = -1;  // 0 text, 1 little endian, 2 big endian
     size_t at = 0;
     for (bool end = false; !end;) {
-        const auto* q = static_cast<const uint8_t*>(memchr(d.data() + at, '\n', d.size() - at));
+        const auto* q = d.empty() ? nullptr : static_cast<const uint8_t*>(memchr(d.data() + at, '\n', d.size() - at));
         if (!q || at > (1u << 20))
             fail("the PLY has no complete header");
         const std::string line(d.begin() + std::ptrdiff_t(at), d.begin() + (q - d.data()));

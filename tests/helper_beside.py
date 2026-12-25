@@ -260,6 +260,7 @@ struct F5 {
     Host& h;
     ui::Studio s;
     double worst = 0;  // ms, of a press or a tick with its rows
+    double waited = 0; // seconds of it spent on a file or a start, by the clock of the test: exact on every computer
     std::vector<ui::Row> rows;
     explicit F5(Host& host) : h(host), s(host) { the_studio = &s; }
     template <class F> void timed(F f) {
@@ -270,6 +271,7 @@ struct F5 {
         furrvi_finished();
         rows.clear();
         s.rows([&](const ui::Row& r) { rows.push_back(r); });
+        waited = std::max(waited, held);
         worst = std::max(worst, held * 1000 + t.ms());
     }
     void tick(double dt = .25) {
@@ -323,16 +325,19 @@ int main(int, char** v) {
         std::ofstream(shop / "Red" / "fitted.glb", std::ios::binary) << glb << "{}  ";
     }
     setenv("APPDATA", (base / "appdata").c_str(), 1);
-    double worst = 0;
+    double worst = 0, waited = 0;
     int left = 0;
     {
         Host h;
         h.plugins_ = plugins;
         F5 f(h);
         for (int i = 0; i < 40; ++i) f.tick();
-        f.worst = 0;
+        f.worst = f.waited = 0;
         file_takes = 10, start_takes = 8;
-        const auto step = [&](const char* what) { worst = std::max(worst, f.part(what)); };
+        const auto step = [&](const char* what) {
+            waited = std::max(waited, f.waited), f.waited = 0;
+            worst = std::max(worst, f.part(what));
+        };
 
         f.press(ui::Browse);
         for (int i = 0; i < 400 && f.s.items.empty(); ++i) f.tick();
@@ -453,13 +458,16 @@ int main(int, char** v) {
         for (int i = 0; i < 40; ++i) f.tick();
 """ if new else "") + r"""        // left while it works
         if (f.s.run == ui::Run::None) f.press(ui::Open), f.press(ui::Browse), f.press(ui::Item, 0);
-        f.worst = 0;
+        f.worst = f.waited = 0;
         f.timed([&] { gstudio::stop(true); });
         step("The end, while it runs");
         over = true;
 """ + ("        left = int(g_folders.stop(std::chrono::milliseconds(3000), [](std::thread::native_handle_type) {}, [] {}));\n" if new else "") + r"""    }
     printf("  longest the game was held: %.1f ms\n", worst);
-    Spent::limit(worst <= 8, "no press and no tick waits for a file or for the start of the converter");
+    // Two questions: a file takes 10 s here and a start 8 s, so a wait for one is wrong in the first run already. What else holds
+    // the game is real time, and there a small server with other work was late by 70 ms by itself.
+    check(waited == 0, "no press and no tick waits for a file or for the start of the converter");
+    Spent::limit(worst < 100, "and nothing else holds the game");
     check(left == 0 && things == 0, "nothing is left open");
     printf("%d failed\n", failed);
     return Spent::end(failed);

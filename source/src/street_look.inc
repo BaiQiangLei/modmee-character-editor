@@ -17,6 +17,20 @@ std::filesystem::path street_file(const StreetLook& s)
     swprintf(b, 64, L"modmee_street_%016llx_%08x.txt", (unsigned long long)s.model, s.read);
     return g_dir / L"modmee_people" / b;
 }
+// A record is copied to a stage and renamed: half a file never takes its place. Up to 0.42.6 a game that ended inside the copy
+// left half a record under its name, and as there was a file, it was never copied again.
+bool street_put(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& ec)
+{
+    auto stage = to;
+    stage += L".pending";
+    std::filesystem::copy_file(from, stage, std::filesystem::copy_options::overwrite_existing, ec);
+    if (!ec)
+        std::filesystem::rename(stage, to, ec);
+    std::error_code gone;
+    if (ec)
+        std::filesystem::remove(stage, gone);
+    return !ec;
+}
 // Nobody's name is known: the words of the row they were taken with, and four signs that tell two of them apart.
 std::string street_name(const StreetLook& s)
 {
@@ -48,9 +62,9 @@ void street_write(FILE* f)  // cc_save_to, into a saved place only
 {
     g_street_lost.clear();
     group_write(f);  // the people chosen from groups (#51)
-    if (!g_cfg.street_looks || cc_look_now() != -3)
+    if (!g_cfg.street_looks || cc_look_name() != "?")
         return;
-    StreetLook s{lc_model(), 0};
+    StreetLook s{cc_look_coming() ? cc_look_coming() : lc_model(), 0};
     PersonRead r;
     std::string why;
     if (!person_load(s.model, r, &why))
@@ -60,7 +74,9 @@ void street_write(FILE* f)  // cc_save_to, into a saved place only
     else {
         s.read = street_read(r);
         std::error_code ec;
-        std::filesystem::copy_file(person_file(s.model), street_file(s), std::filesystem::copy_options::skip_existing, ec);
+        PersonRead kept;
+        if (!person_load(s.model, kept, nullptr, s.read))  // there is no copy yet, or half a one
+            street_put(person_file(s.model), street_file(s), ec);
         if (ec)
             logf("street look: no copy of the record of model %016llx (%s) - it holds until somebody of that model is read again",
                  (unsigned long long)s.model, ec.message().c_str());
@@ -94,7 +110,7 @@ bool street_load(const std::vector<std::string>& lines, const std::string& look)
         return true;  // worn already (and not somebody else of that model)
     std::error_code ec;
     const bool put = !kept && s.read && std::filesystem::exists(street_file(s), ec) &&  // somebody else of that model was read since
-                     std::filesystem::copy_file(street_file(s), person_file(s.model), std::filesystem::copy_options::overwrite_existing, ec);
+                     street_put(street_file(s), person_file(s.model), ec);
     std::string why;
     if (!person_load(s.model, r, &why)) {
         if (put)

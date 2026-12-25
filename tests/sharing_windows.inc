@@ -1,3 +1,59 @@
+// slots_beside=1: a saved character is written beside the game, here on the disk of a real Windows. In a folder of its own.
+static int slots_beside_test()
+{
+    namespace fs=std::filesystem;
+    const auto was=g_dir;
+    g_dir=fs::temp_directory_path()/L"sharing"/L"beside";
+    fs::create_directories(g_dir);
+    g_cfg.slots_beside=true;
+    cc_slots_scan();  // (F5 has read the list of an empty folder)
+    const auto done=[]{g_disk.wait();slotsave::tick();return slotsave::going.empty();};
+    const auto open=[](const fs::path& f){return CreateFileW(f.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);};
+    const auto name_of=[](int n){
+        std::string bytes;
+        modmee::Document d;
+        return sharing::read(cc_slot_file(n),bytes) && d.parse(bytes,WD_N) ? slotsave::name_in(d) : std::string("?");
+    };
+    // As F5 does it: a name counts only while the naming box of that place is open (cc_start_name: F2, or Rename in its menu).
+    const auto type=[](const char* name){
+        cc_start_name(1);
+        const bool taken=g_slot_edit.n==1 && ix_rename(1,name);
+        g_slot_edit={};
+        return taken;
+    };
+#define VERIFY_SLOT(x) do { if (!(x)) {printf("FAIL %d %s [%s]\n",__LINE__,#x,g_cc_note.c_str());return 79;} } while(0)
+    cc_slot_new();
+    VERIFY_SLOT(g_cc_note.find("Saving")==0 && !slotsave::going.empty() && g_slot_edit.n==1);  // (its naming box is open at once)
+    VERIFY_SLOT(ix_rename(1,"Élodie 東京"));  // (typed while the first one is on its way)
+    g_slot_edit={};
+    cc_slot_new();
+    g_slot_edit={};
+    VERIFY_SLOT(done() && name_of(1)=="Élodie 東京" && name_of(2).empty() && !fs::exists(cc_slot_file(3)));
+    VERIFY_SLOT(g_cc_slots.size()==2 && g_cc_slots[0].custom=="Élodie 東京" && g_cc_slots[1].custom.empty());
+    VERIFY_SLOT(!fs::is_empty(sharing::home()/L"recovery"));
+    HANDLE lock=open(cc_slot_file(1));  // no FILE_SHARE_DELETE: Windows refuses the move onto it
+    VERIFY_SLOT(lock!=INVALID_HANDLE_VALUE && type("Held for a moment"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CloseHandle(lock);
+    VERIFY_SLOT(done() && slotsave::kept.empty() && name_of(1)=="Held for a moment");
+    lock=open(cc_slot_file(1));
+    VERIFY_SLOT(lock!=INVALID_HANDLE_VALUE && type("Held for long") && done());
+    VERIFY_SLOT(slotsave::kept.size()==1 && name_of(1)=="Held for a moment");
+    VERIFY_SLOT(g_cc_note.find("The original file is unchanged")!=std::string::npos);
+    CloseHandle(lock);
+    g_now+=slotsave::KEPT_EVERY+1;
+    slotsave::tick();
+    VERIFY_SLOT(done() && slotsave::kept.empty() && name_of(1)=="Held for long");
+    for (const auto& e:fs::directory_iterator(sharing::home()))
+        VERIFY_SLOT(e.path().extension()!=L".pending");
+#undef VERIFY_SLOT
+    puts("PASS a character saved and renamed beside the game: a file held for a moment, held for long and let go");
+    g_cfg.slots_beside=false;  // the checks below ask the files right after the press: the way of 0.42.6
+    g_cc_slots.clear();g_cc_slots_at=-1e9;g_slot_edit={};g_cc_note.clear();
+    g_dir=was;
+    return 0;
+}
+
 // Each mode runs in a fresh process with a separate temporary profile.
 // No clipboard API is called. The shell still decodes the actual DROPFILES.
 static int sharing_test(const std::string& mode)
@@ -16,6 +72,9 @@ static int sharing_test(const std::string& mode)
     g_people.emplace_back("fixture","Fixture");
     g_not_offered_read=true;
     mockDocs=docs;
+    g_cfg.slots_beside=false;
+    if (mode=="write")
+        if (const int r=slots_beside_test()) return r;
     const std::string name="Élodie 東京";
 #define VERIFY_SHARE(x) do { if (!(x)) {printf("FAIL %d %s [%s]\n",__LINE__,#x,g_cc_note.c_str());return 78;} } while(0)
     if (mode=="write") {

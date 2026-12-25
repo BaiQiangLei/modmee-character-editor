@@ -61,6 +61,7 @@
 #include "core/whole.hpp"
 #include "core/redress.hpp"
 #include "core/appearance.hpp"
+#include "core/settings_text.hpp"
 #include "core/document.hpp"
 #include "core/snapshot.hpp"
 #include "core/npc_variant.hpp"
@@ -79,6 +80,7 @@
 #include "core/shape_library.hpp"
 #include "core/preview.hpp"
 #include "core/panel.hpp"
+#include "core/panel_seen.hpp"
 #include "vise_compat.hpp"
 #include "core/model_motion.hpp"
 #include "core/model_body.hpp"
@@ -94,6 +96,9 @@
 #include "core/copy_warm.hpp"
 #include "core/file_lane.hpp"
 #include "core/log_limit.hpp"
+#include "log_place.hpp"
+#include "core/pad_rest.hpp"
+#include "core/say_budget.hpp"
 #include "core/rows_pace.hpp"
 #include "core/ease.hpp"
 #include "core/last_picture.hpp"
@@ -103,6 +108,8 @@
 #include "core/steady.hpp"
 #include "core/eye_again.hpp"
 #include "core/own_eyes.hpp"
+#include "core/script_share.hpp"
+#include "core/own_eyes_save.hpp"
 #include <vector>
 #include <functional>
 #include <thread>
@@ -128,7 +135,7 @@
 #include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.42.6"
+#define CORE_VERSION "0.42.7"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -247,11 +254,28 @@ struct TkLead {
         peak = std::max(peak, ms);
     }
 };
+// How even a time is from one picture to the next (0.42.7, #64). An average hides it: 1, 12, 1, 12 ms and 6.5 ms every time
+// have the same one. A stick is a speed and does not care, but a mouse moves by the way since the game last asked for it.
+struct TkEven {
+    double before = -1, sum = 0, max = 0;
+    uint32_t n = 0, over2 = 0;
+    void add(double ms) {
+        if (before >= 0) {
+            const double d = ms > before ? ms - before : before - ms;
+            ++n;
+            sum += d;
+            max = std::max(max, d);
+            over2 += d > 2.0;
+        }
+        before = ms;
+    }
+};
 // Count device searches on the pad worker without recording input.
 std::atomic<uint32_t> g_pad_searches{0};
 std::atomic<uint32_t> g_read_faults{0};  // safe_read: reads that hit memory that was gone (each costs the runner's report)
 struct TkProf {
     TkLead lead;
+    TkEven step, picture;  // Modmee's step, and the time from the start of one to the start of the next
     uint32_t pad_start = 0, fault_start = 0;
     const char* pad_source = "unknown";
     const char* last = "";  // the last step that was finished (tick_error)
@@ -340,6 +364,7 @@ void tk_begin(int64_t asked)  // the tick has the gate's lock now; asked = when 
         const double gap = tk_ms(asked - g_tkp.t_prev_start);
         g_tkp.gap_sum += gap, g_tkp.gap_max = std::max(g_tkp.gap_max, gap);
         g_tkp.long_gaps += gap > 20.0;
+        g_tkp.picture.add(gap);
     }
     g_tkp.t_prev_start = asked;
     const double w = tk_ms(t - asked);
@@ -354,6 +379,7 @@ void tk_end()
     tk_lap("rest of the tick");
     const double ms = tk_ms(tk_qpc() - g_tkp.t_start);
     g_tkp.last_ms = ms;
+    g_tkp.step.add(ms);
     g_tkp.tick_sum += ms, g_tkp.tick_max = std::max(g_tkp.tick_max, ms);
     g_tkp.long_ticks += ms > 8.0;
     g_tkp.over16 += ms > (1000./60.);
@@ -392,10 +418,17 @@ void tk_game_sample()
             strcmp(part.name,"input and profile") && strcmp(part.name,"people of the world") &&
             strcmp(part.name,"script program") && strcmp(part.name,"body layers") &&
             strcmp(part.name,"menu controls") && strcmp(part.name,"ViceNet") &&
-            strcmp(part.name,"editor: gone, lost, orphans")) continue;
+            strcmp(part.name,"editor: gone, lost, orphans") &&
+            part.sum/g_tkp.ticks<0.02 && part.max<1.0) continue;  // the others when they cost something (0.42.7)
         snprintf(line,sizeof line,"\n  %s avg %.3f max %.2f ms",part.name,part.sum/g_tkp.ticks,part.max);
         tk_game_summary+=line;
     }
+    const TkEven &step = g_tkp.step, &picture = g_tkp.picture;
+    snprintf(line, sizeof line, "\n  from one step to the next %.3f ms on average, at most %.2f ms, %u times over 2 ms"
+             "\n  pictures %.2f ms apart, at most %.1f ms, %u over 20 ms; from one to the next %.3f ms on average, at most %.2f ms, %u times over 2 ms",
+             step.n ? step.sum / step.n : 0., step.max, step.over2, g_tkp.gap_sum / g_tkp.ticks, g_tkp.gap_max, g_tkp.long_gaps,
+             picture.n ? picture.sum / picture.n : 0., picture.max, picture.over2);
+    tk_game_summary+=line;
     const auto& lead = g_tkp.lead;
     snprintf(line, sizeof line, "\n  lead table %u reads (%u failed), avg %.3f max %.3f ms/read, %u complete passes"
              "\n  controller last source %s, %u Windows device searches; %u reads of memory that was gone",
@@ -407,6 +440,7 @@ void tk_game_sample()
 void tk_reset()
 {
     g_tkp.lead = {};
+    g_tkp.step = g_tkp.picture = {};
     g_tkp.pad_start = g_pad_searches.load(std::memory_order_relaxed);
     g_tkp.fault_start = g_read_faults.load(std::memory_order_relaxed);
     g_tkp.pad_source = "unknown";
@@ -628,15 +662,21 @@ bool site_fronted(const Site& s, uintptr_t* to = nullptr)
 const char* g_pool_note = "not checked";
 const char* pool_note() { return g_pool_note; }
 std::string g_pool_found;  // ... and what is there instead: a log then shows whose change it is
+bool g_other_version = false;  // none of the checks fits: not one changed place, another game (0.42.7)
 // This advice never affects validation and never changes the launcher.
 const char* pool_hint()
 {
+    if (g_other_version)
+        return "Nothing that is checked is as in version 1.0.2.1 of the game, which this Modmee is made for: most likely this is another version. "
+               "Look for a newer Modmee. If the game is 1.0.2.1, update the runner and VISE.";
     if (g_leave_found)
         return "Another mod has put its own function in front of this one, so Modmee does not start. lock_leave_front=1 in modmee.ini lets it "
                "start next to that mod after the next start of the game (one player has both running this way). Else only one of the two can run.";
     if (strstr(pool_note(), "mismatch"))
         return "The runner or another mod has changed this part of the game in a way Modmee does not know. Update the runner, VISE and Modmee, "
                "then start once without other mods: that shows which one it is.";
+    if (strstr(pool_note(), "unreadable"))
+        return "This part of the game cannot be read. Update the runner, VISE and Modmee. If that does not help, please send us this file.";
     return "";
 }
 void pool_found(const Site& s)
@@ -1127,7 +1167,7 @@ struct Item {
 };
 bool g_pool_ok = false, g_req_ok = false;
 
-std::vector<Item> coll_items(uint32_t c,bool* complete=nullptr)
+std::vector<Item> coll_items_raw(uint32_t c,bool* complete=nullptr)  // as the game holds it
 {
     if(complete)*complete=false;
     std::vector<Item> out;
@@ -1153,6 +1193,11 @@ std::vector<Item> coll_items(uint32_t c,bool* complete=nullptr)
         }
     }
     leave(lock);
+    return out;
+}
+std::vector<Item> coll_items(uint32_t c,bool* complete=nullptr)
+{
+    auto out=coll_items_raw(c,complete);
 #ifdef MODMEE_LOCAL_GARMENTS
     out.resize(own_eyes::hide(out.data(),uint32_t(out.size())));  // (own_eyes.inc) an eye piece of ours reads as his own one
 #endif
@@ -1475,6 +1520,15 @@ uintptr_t current_program(int& slot)
     return 0;
 }
 uintptr_t g_last_prog = 0;
+// Where a script keeps the type asked for. The scripts that host the tick take turns (players' logs: two to eight of them,
+// mostly about ten changes a second, up to thirty). With one place for all of them every change searched the whole table
+// again: the dearest named part of the step with F5 closed. A place is a hint only, it is checked against the table each time.
+struct ProgPlace {
+    uintptr_t prog;
+    uint32_t row, token;
+};
+constexpr uint32_t PROG_PLACES = 16;
+uint32_t g_prog_places = PROG_PLACES;  // script_places=0: one for all of them, as 0.42.6 (set and read in the tick)
 uint32_t program_token(uintptr_t prog, uint64_t type_hash)
 {
     uintptr_t tab = 0;
@@ -1485,8 +1539,13 @@ uint32_t program_token(uintptr_t prog, uint64_t type_hash)
     constexpr uint32_t STRIDE = 136;
     // Cache a location only. Recheck the table and the hash even when a
     // previously seen program address is reused after a load.
-    static uintptr_t cached_prog = 0;
-    static uint32_t cached_row = 0, cached_token = 0;
+    static ProgPlace places[PROG_PLACES] = {};
+    static uint32_t next = 0;
+    const uint32_t kept = std::clamp(g_prog_places, 1u, PROG_PLACES);
+    ProgPlace* at = nullptr;
+    for (uint32_t i = 0; i < kept && !at; ++i)
+        if (places[i].prog == prog)
+            at = &places[i];
     struct Row {
         uintptr_t mod;
         uint64_t reserved;
@@ -1499,13 +1558,13 @@ uint32_t program_token(uintptr_t prog, uint64_t type_hash)
         return e.mod <= UINTPTR_MAX - 0x38 && rd(e.mod + 0x30, recs) && recs >= 0x10000 &&
                recs <= UINTPTR_MAX - uint64_t(e.end_token - e.base_token) * STRIDE;
     };
-    if (cached_prog == prog && cached_row < count) {
+    if (at && at->row < count) {
         Row e{};
         uintptr_t recs = 0;
-        if (row(cached_row, e, recs) && cached_token >= e.base_token && cached_token < e.end_token) {
+        if (row(at->row, e, recs) && at->token >= e.base_token && at->token < e.end_token) {
             uint64_t h = 0;
-            if (rd(recs + uint64_t(cached_token - e.base_token) * STRIDE + 0x10, h) && h == type_hash)
-                return cached_token;
+            if (rd(recs + uint64_t(at->token - e.base_token) * STRIDE + 0x10, h) && h == type_hash)
+                return at->token;
         }
     }
     for (uint32_t i = 0; i < count; ++i) {
@@ -1517,9 +1576,9 @@ uint32_t program_token(uintptr_t prog, uint64_t type_hash)
             if (!rd(recs + uint64_t(t - e.base_token) * STRIDE + 0x10, h))
                 break;
             if (h == type_hash) {
-                cached_prog = prog;
-                cached_row = i;
-                cached_token = t;
+                if (!at)
+                    at = &places[next % kept], next = (next + 1) % kept;
+                *at = {prog, i, t};
                 return t;
             }
         }
@@ -1574,6 +1633,7 @@ struct SpawnTask {
     double started = 0;
 };
 uint32_t cur_script_key(uintptr_t* thr_out);  // below: the running script thread's id
+std::string outfit_cells(uint64_t model, uint32_t kit, uint64_t (&cell)[2]);  // spawn_outfit.inc: the outfit by its name
 // Returns "" on success or why it could not start.
 std::string spawn_ped(uint64_t model, vise::Vec3 pos, float heading_rad, SpawnTask& t, uint32_t kit=0)
 {
@@ -1585,6 +1645,10 @@ std::string spawn_ped(uint64_t model, vise::Vec3 pos, float heading_rad, SpawnTa
         snprintf(b, sizeof b, "no ped task token yet (tls slot %d)", slot);
         return b;
     }
+    uint64_t outfit[2] = {};
+    if (kit)
+        if (std::string why = outfit_cells(model, kit, outfit); !why.empty())
+            return why;
     vise::NativeCall nc{};
     nc.push_u64(model);
     nc.push_vec3(pos);
@@ -1593,8 +1657,13 @@ std::string spawn_ped(uint64_t model, vise::Vec3 pos, float heading_rad, SpawnTa
     nc.push_u64(0);  // network object
     nc.push_u64(1);  // script host ped
     nc.push_u64(0);  // unread slot
-    nc.push_u64(kit);  // zero preserves the ordinary model default
-    nc.push_u64(static_cast<uint32_t>(-15793149));
+    if (outfit[0]) {
+        nc.push_u64(outfit[0]);
+        nc.push_u64(outfit[1]);
+    } else {
+        nc.push_u64(kit);  // zero preserves the ordinary model default
+        nc.push_u64(static_cast<uint32_t>(-15793149));
+    }
     nc.push_u64(1);  // ground height offset
     nc.push_u64(0);  // meta tags
     nc.push_u64(0);  // callback
@@ -1615,6 +1684,8 @@ std::string spawn_ped(uint64_t model, vise::Vec3 pos, float heading_rad, SpawnTa
     t.key = cur_script_key(nullptr);
     t.active = true;
     t.started = g_now;
+    if (outfit[0])
+        logf("spawn: model %016llx is asked for in outfit %08x of set %08x (%08x)", (unsigned long long)model, kit, uint32_t(outfit[0] >> 32), uint32_t(outfit[1]));
     return {};
 }
 // 0 = still running, 1 = done (out has the ped), -1 = failed / refused / timed out.
@@ -1831,10 +1902,11 @@ std::vector<ProgStat> g_progs;
 double g_prog_win = 0;
 float g_prog_best = 0, g_prog_cur = 0;
 bool g_prog_can = false;
+uintptr_t g_prog_here = 0;  // the script of this turn
 void prog_note()
 {
     int slot = -1;
-    const uintptr_t p = current_program(slot);
+    const uintptr_t p = g_prog_here = current_program(slot);
     g_prog_cur = 0;
     g_prog_can = false;
     if (p) {
@@ -2278,14 +2350,65 @@ struct Config {
     // (0.42.6) a saved look and Copy clothes in the cut for the body that wears them (wear.inc wd_own_cuts, creator.inc lc_put)
     bool saved_cut = true;
     bool notes_beside = true;  // 0.42.6: orig.inc's file and the note of garment_picture.inc go to the file lane
-    bool group_people = false;  // off since the game test of 24 December 2026: the game made none of the other people of a group
-    // (own_eyes.inc) the copy of an eye piece that names the coloured picture: with 2 the colour showed in the game test of
-    // 24 December 2026. 0 = as 0.42.5
-    bool eye_jason = false;
-    int eye_jason_way = 0;  // 1 of his own eyes, 2 of another person's eyes
     bool change_keeps_pick = true;  // 0.42.6: a choice made right before the change of character (dressgate.inc OwedPick)
     bool undo_waits = true;  // 0.42.6: an Undo that cannot be done just now is not done (creator.inc undo_waits)
     bool f5_once = true;  // 0.42.6: one press of the editor's key is one change (core/steady.hpp EditorKey)
+    // 0.42.7, repairs of old faults: one key per repair, 0 = as 0.42.6. What each does: MEND_0427_KEYS below
+    bool hair_other_body = false;  // GUESS, not tried in the game yet (#137, hairshape.inc)
+    bool look_teeth = false;  // GUESS, not tried in the game yet (#137, teeth_fit_game.inc tf_teeth_ref)
+    bool look_waits = false;  // look_waits.inc
+    bool own_stays = true;  // own_stays.inc
+    bool undo_clothes = true;  // seen right in the game on 24 December 2026 (undo_clothes.inc)
+    bool own_clothes_back = true;  // seen right in the game on 25 December 2026 (undo_clothes.inc before_look)
+    bool slots_beside = true;  // saved characters are written beside the game (slots_beside.inc)
+    bool place_loads = false;  // GUESS, seen to help in the game on 25 December 2026 (editor_tools.inc cc_saved_page, thumbs.inc tb_card_keys)
+    bool look_head_kept = true;  // seen right in the game on 24 December 2026 (wear_ui.inc wd_head_guard)
+    bool f5_close_kept = false;  // F5 asked to close closes, whatever changes meanwhile (wear_ui.inc WdCloseWhenFitted)
+    bool save_keeps_look = false;  // a character saved while Jason's look goes on again keeps it (creator.inc cc_look_coming)
+    bool wheel_waits = true;  // GUESS, not tried in the game yet: the small portrait's 32 s wait for the end of a cutscene (orig.inc hud_portrait)
+    bool wheel_again = true;  // GUESS, not tried in the game yet: a portrait the game never sent is asked for again after a minute (the same place)
+    bool outfit_by_name = true;  // a person wanted in a certain outfit is asked for by the outfit's name (spawn_outfit.inc)
+    // group_pick.inc: the other people of a group on the People page. It was group_people in 0.42.6, and off; the name is a new one so that
+    // a settings file of 0.42.6, which says group_people=0, does not keep the rows away
+    bool group_rows = true;
+    bool near_human = true;      // GUESS: an animal is never "the nearest person" (near_people.inc)
+    bool start_note = true;  // a start that stops says why, in modmee.log and in a note over the game (start_note.inc; the loader reads the line itself)
+    bool start_in_place = true;  // no working copy of the core can be made: it runs from its own file (loader.cpp)
+    bool panel_says = true;  // F5 is open and cannot be seen, or does not open: the log and a note over the game say why (panel_says.inc)
+    bool plain_on_wine = true;  // Linux: F5 opened again at once after an unused look comes the plain way (panel_says.inc, #30)
+    bool key_waits = true;  // F5 pressed while the game still gets its controls back from the last visit opens when that is done (creator.inc cc_toggle)
+    bool look_keeps_f5 = true;  // the character Modmee starts with cannot be read: only that look rests, F5 goes on (plugin.cpp look_stops)
+    bool pad_rest = true;  // F5 closed, no controller: the search for one rests (core/pad_rest.hpp)
+    bool script_places = true;  // each script that hosts the tick keeps its own place (program_token)
+    bool menu_look = true;  // no trainer menu: it is asked for by name only (lk_find)
+    bool mirror_beside = true;  // whether the other lead's file changed is asked beside the game (profile_mirror.inc)
+    bool garment_over = true;  // GUESS: an imported garment can be fitted over other clothes (garment_studio/gs_over.hpp)
+    bool other_record = true;  // seen right in the game on 24 December 2026 (#40, orig.inc orig_other_tick)
+    bool face_shared = true;  // seen right in the game on 24 December 2026 (#55, creator.inc, the check handed to fs_tick)
+    bool bed_look = false;  // GUESS, not tried in the game yet (#80 and three players' logs, bed_look.inc)
+    bool hold_again = false;  // GUESS, not tried in the game yet (#80, creator.inc hold_outfit)
+    bool load_picks = true;  // seen right in the game on 24 December 2026 (a player's log, load_picks.inc)
+    bool calm_change = true;  // (#58): the look stays on while the next clothes load (change_cover.inc)
+    bool piece_on_top = false;  // GUESS (#128): a piece the game adds stays on when ours comes in late (piece_on_top.inc)
+    bool wrist_cut = true;  // #128: watches and bracelets made for this body first in F5's list (wear.inc wd_wrist_first)
+    bool one_place = true;  // not dressed again for a piece whose place a later one took (one_place.inc)
+    bool game_outfit_wins = false;  // the game's next outfit goes on, also while F5's clothes still wait to be seen (dressgate.inc)
+    bool f5_best_script = true;
+    bool f5_worst_script = false;  // f5_best_script=2, for a test in the game only: the script that runs least, F5 stands still at once
+    bool f5_follows_script = false;
+    bool f5_says_wait = true;
+    bool wheel_gear_stays = true;  // a hat or glasses from the item wheel stay on with a look of the other sex (wheel_gear.inc)
+    bool keys_kept = true;  // keys_kept.inc
+    bool last_start = false;  // last_start.inc (the loader asks for it: it starts before the core reads the settings)
+    bool log_versions = true;  // runs_on.inc
+    bool may_not_show = true;  // may_not_show.inc
+    bool eyes_in_save = false;  // a saved game that has no eyes for Jason gets his own ones back (own_eyes_save.inc)
+    bool repair_keeps_beard = true;  // seen right in the game on 25 December 2026 (repair_keeps.inc)
+    // own_eyes.inc: the copy of an eye piece that names the coloured picture. It was eye_jason in 0.42.6; the name is a new one so that a
+    // settings file of 0.42.6, which says eye_jason=0, does not decide about it
+    bool jason_eyes = false;
+    int jason_eyes_way = 0;  // the value: 1 of his own eyes, 2 of another person's eyes
+    bool kit_parts = false;  // GUESS: the parts of a makeup from F5 are not Jason's own look coming back (kit_parts.inc)
 };
 struct SmoothKey {
     const char* key;
@@ -2371,7 +2494,8 @@ constexpr MendKey MEND_KEYS[] = {
 // (tests/log_words.py compares the two).
 const char* seen_in_game(std::string_view key)
 {
-    for (const char* k : {"own_cut", "body_keeps_face", "head_copy_stays", "own_head_back", "change_keeps_pick"})
+    for (const char* k : {"own_cut", "body_keeps_face", "head_copy_stays", "own_head_back", "pages_beside", "change_keeps_pick", "shape_goes_too", "undo_waits",
+                          "outfit_by_name", "group_rows"})
         if (key == k)
             return "seen right in the game on 24 December 2026";
     if (key == "panel_plain")
@@ -2382,10 +2506,17 @@ const char* seen_in_game(std::string_view key)
         return "seen right in the game on 23 December 2026 with a saved outfit";
     if (key == "eye_follow")
         return "seen not to help in the game on 24 December 2026";
-    if (key == "group_people")
+    for (const char* k : {"place_loads", "jason_eyes"})
+        if (key == k)
+            return "seen to help in the game on 25 December 2026";
+    for (const char* k : {"own_stays", "undo_clothes", "look_head_kept", "outfit_by_name", "group_rows", "panel_says", "pad_rest", "script_places", "other_record", "face_shared", "load_picks", "calm_change", "one_place", "wheel_gear_stays", "keys_kept", "log_versions"})
+        if (key == k)
+            return "seen right in the game on 24 December 2026";
+    for (const char* k : {"own_clothes_back", "slots_beside", "repair_keeps_beard"})
+        if (key == k)
+            return "seen right in the game on 25 December 2026";
+    if (key == "last_start")
         return "seen wrong in the game on 24 December 2026";
-    if (key == "eye_jason")
-        return "seen to help in the game on 24 December 2026 with the value 2";
     return "not played";
 }
 // 0.42.6, repairs of old faults: one key per repair
@@ -2397,11 +2528,61 @@ constexpr MendKey MEND_0426_KEYS[] = {
     {"undo_keeps_look", &Config::undo_keeps_look, "a look chosen again counts again when the step after it is undone"},
     {"saved_cut", &Config::saved_cut, "a saved character, a saved outfit and Copy clothes use the cut made for the body that wears them, as a click does"},
     {"notes_beside", &Config::notes_beside, "two small files that were still written inside a picture are written beside the game"},
-    {"group_people", &Config::group_people, "the People page shows the other people of a group and puts on the one chosen"},
-    {"eye_jason", &Config::eye_jason, "Jason's own eyes also go on as a copy that is built with the coloured picture"},
     {"change_keeps_pick", &Config::change_keeps_pick, "a choice made right before the change of character goes on when that character is played again"},
     {"undo_waits", &Config::undo_waits, "Undo and Redo keep their step while Jason cannot change his look just now, or a whole look is on its way"},
     {"f5_once", &Config::f5_once, "one press of the editor's key counts once, also when F5 hears it a moment before Windows notes it"},
+};
+// 0.42.7, repairs of old faults: one key per repair
+constexpr MendKey MEND_0427_KEYS[] = {
+    {"f5_best_script", &Config::f5_best_script, "F5's copy is made from the script of the game's story if it has run the mod in the last two seconds, else from the one that has run it most; one that left F5 waiting before counts a third, one that F5 was quick on double"},
+    {"hair_other_body", &Config::hair_other_body, "GUESS: hair rests on the body that is drawn when a whole look of the other sex is worn with body_swap=0"},
+    {"look_teeth", &Config::look_teeth, "GUESS: teeth that came with another person's head are fitted against the head they are made for"},
+    {"look_waits", &Config::look_waits, "Back to the original waits for a look on its way to Jason, and Undo of Surprise me brings back the look worn before it"},
+    {"own_stays", &Config::own_stays, "Jason keeps his beard and tattoos when a look tried on in F5 is undone before F5 closes"},
+    {"undo_clothes", &Config::undo_clothes, "Jason in F5 wears his own clothes again after Undo of a whole look"},
+    {"own_clothes_back", &Config::own_clothes_back, "Back to the original Jason takes the clothes of a whole look off too and gives him back what he wore before it"},
+    {"slots_beside", &Config::slots_beside, "a saved character is written beside the game; what the disk refuses is kept and tried again"},
+    {"place_loads", &Config::place_loads, "GUESS: Enter or a click on a saved look on the Character page puts it on, the mouse takes Lucia's and Jason's card"},
+    {"look_head_kept", &Config::look_head_kept, "a whole look keeps the person's head when a piece is picked over it, also a head that is on no list"},
+    {"f5_close_kept", &Config::f5_close_kept, "F5 that was asked to close while clothes go on closes, whatever is picked meanwhile"},
+    {"save_keeps_look", &Config::save_keeps_look, "a character saved while Jason's look is still going on keeps that look"},
+    {"wheel_waits", &Config::wheel_waits, "GUESS: the small portrait of the character switch is asked for after a long cutscene too, not given up during it"},
+    {"wheel_again", &Config::wheel_again, "GUESS: when the game takes the request for that portrait and sends none, it is asked again after a minute, three times at most"},
+    {"outfit_by_name", &Config::outfit_by_name, "a person wanted in a certain outfit is asked for by the outfit's name, which the game does not refuse"},
+    {"group_rows", &Config::group_rows, "the People page shows the other people of a group and puts on the one chosen"},
+    {"near_human", &Config::near_human, "GUESS: an animal that stands closer than the person meant is not taken for the nearest person"},
+    {"start_note", &Config::start_note, "when Modmee itself does not run, a note over the game says why and what helps"},
+    {"start_in_place", &Config::start_in_place, "when the game's folder cannot be written, Modmee runs all the same and says that it cannot save"},
+    {"panel_says", &Config::panel_says, "F5 is open and cannot be seen, or its key opens nothing: modmee.log and a note over the game say why, and the controls go back"},
+    {"plain_on_wine", &Config::plain_on_wine, "Linux only: an F5 that was closed soon and hardly used is shown the plain way when it is opened again at once (#30)"},
+    {"key_waits", &Config::key_waits, "the editor's key pressed while the game still gets its controls back from the last visit opens F5 when that is done"},
+    {"look_keeps_f5", &Config::look_keeps_f5, "when the character Modmee starts with cannot be read, only that look is missing; F5 and the rest go on"},
+    {"pad_rest", &Config::pad_rest, "with F5 closed and no controller the search for one waits until an input device comes or goes, 30 seconds at most"},
+    {"script_places", &Config::script_places, "each of the game's scripts that Modmee runs in keeps its own place in its list of types, so the list is not searched again when they take turns"},
+    {"menu_look", &Config::menu_look, "without a trainer menu only its name is asked for, twice every three seconds, and no longer everything that is loaded into the game"},
+    {"mirror_beside", &Config::mirror_beside, "whether the file of the one you do not play was changed by hand is asked beside the game, every two seconds"},
+    {"garment_over", &Config::garment_over, "GUESS: the fit page of an imported garment offers to fit it over the imports that are worn, with room for the game's own clothes"},
+    {"other_record", &Config::other_record, "the body the game keeps for the character you are not playing is put right too when it has no face, head, torso and legs"},
+    {"face_shared", &Config::face_shared, "the jaw, chin, cheek, nose and lip sliders stay on while the person whose look or face is worn is there too"},
+    {"bed_look", &Config::bed_look, "GUESS: after a save made in bed is loaded, the look, the copied head and the size go on in bed, not only after getting up"},
+    {"hold_again", &Config::hold_again, "GUESS: after a load or a change of character the person whose head or look is worn is asked for again at once, not after 15 seconds"},
+    {"load_picks", &Config::load_picks, "the hair, beard, make-up, nails and tattoos chosen in F5 go on after a start, a load and a change of character, not only at the next change of clothes"},
+    {"calm_change", &Config::calm_change, "the face, skin and hair you chose stay on while the next clothes load, 0.6 seconds at most (while the game saves: 5)"},
+    {"piece_on_top", &Config::piece_on_top, "GUESS: a watch, a bag or armour the game puts on top of what you wear stays on when the outfit with your look comes in late"},
+    {"wrist_cut", &Config::wrist_cut, "F5 lists the watches and bracelets made for this body first, and says it when one made for the other body goes on"},
+    {"one_place", &Config::one_place, "Lucia is not dressed again for a piece the game does not show because a later one took its place, as a necklace over a body chain"},
+    {"game_outfit_wins", &Config::game_outfit_wins, "an outfit you choose in the game goes on, also when the game left a piece of the clothes chosen in F5 off"},
+    {"f5_follows_script", &Config::f5_follows_script, "GUESS: F5's copy is made again from another game script when its own one has gone to sleep"},
+    {"f5_says_wait", &Config::f5_says_wait, "F5 says so when the game does not let it work for half a second or longer"},
+    {"wheel_gear_stays", &Config::wheel_gear_stays, "a hat, glasses or a mask from the item wheel stay on with a whole look of the other sex, also when F5 is opened"},
+    {"keys_kept", &Config::keys_kept, "a short press of a key counts in F5 also while F5 waits for its game script"},
+    {"last_start", &Config::last_start, "GUESS: modmee.log says at its start how the start before it ended"},
+    {"log_versions", &Config::log_versions, "modmee.log names the runner, the game's version and the other mods' files with their versions"},
+    {"may_not_show", &Config::may_not_show, "GUESS: the card of a piece of clothing that the game may leave off says so before the click"},
+    {"eyes_in_save", &Config::eyes_in_save, "what the game keeps of Jason gets his own eyes back when it has none, or the coloured ones of an earlier start"},
+    {"repair_keeps_beard", &Config::repair_keeps_beard, "Repair body leaves Jason his beard, its colour and his tattoos, and Lucia her tattoos"},
+    {"jason_eyes", &Config::jason_eyes, "GUESS: a colour on Jason's own eyes also goes on as a copy of an eye piece, which no saved game should get"},
+    {"kit_parts", &Config::kit_parts, "GUESS: the parts of a makeup or another choice from F5 are not taken for Jason's own look coming back, so the look he wears is not put on again every 23 seconds"},
 };
 int wd_sex_of_model(uint64_t m);  // wear_ui.inc: the people list's person of that model - 1 a woman, 2 a man, 0 not known
 uint32_t group_kit_of(uint64_t model);  // the outfit of the person chosen from that group (0: nobody is, or the switch is off)
@@ -2416,6 +2597,7 @@ bool look_places_known();              // wear_ui.inc: the places of the game's 
 int skin_mark(uint32_t h);             // wear_ui.inc (#6): 0, or the zone of a freckle, mole or age-spot skin layer (1 face, 2 upper body, 4 legs)
 extern int g_cc_marks;                 // creator.inc (#6): the zones whose freckles and moles of a person's look stay off (the Body page)
 extern bool g_wd_wear_any;            // wear.inc (allow clothes on anyone; modmee.ini wear_any)
+extern bool g_wd_wrist_cut;           // wear.inc (watches and bracelets made for this body first; modmee.ini wrist_cut)
 extern bool g_wd_own_cut;             // wear.inc (an accessory's own cut for each body; modmee.ini own_cut)
 extern bool g_stack_clothes, g_solo_preview;
 // #6: the skin marks of a look's person left off this time (logged when the list changes)
@@ -2820,14 +3002,6 @@ const char* DEFAULT_INI =
     "saved_cut=1\n"
     "# two small files Modmee still wrote inside a picture are written beside the game: what Lucia and Jason wore before the first change, and the note that an imported garment goes on: 1 = yes, 0 = as in 0.42.5\n"
     "notes_beside=1\n"
-    "# New in 0.42.6, and off: 1 = the People page shows the other people of a group and puts on the one you choose. In our game test\n"
-    "# of 24 December 2026 the game made none of them, so it stays off until that is repaired. 0 = as in 0.42.5\n"
-    "group_people=0\n"
-    "# A colour you choose for Jason's own eyes. 0 = as in 0.42.5, it does not show. 2 = he also gets a copy of another person's eyes\n"
-    "# that is built with the coloured picture: in our game test of 24 December 2026 the colour showed. 1 = the same with a copy of his\n"
-    "# own eyes. What a saved game does with such a copy is not proven: do not save the game with 1 or 2, and make a copy of your saved\n"
-    "# games before you try it, because the game also saves by itself\n"
-    "eye_jason=0\n"
     "# 1 = what you chose right before you closed F5 also goes on when you changed the character at once: as soon as you play that\n"
     "# character again. 0 = as in 0.42.5: it was saved, but not put on\n"
     "change_keeps_pick=1\n"
@@ -2836,6 +3010,157 @@ const char* DEFAULT_INI =
     "undo_waits=1\n"
     "# 1 = one press of F5 counts once. 0 = as in 0.42.5: once in a while the press that closed F5 opened it again\n"
     "f5_once=1\n"
+    "# A guess, not tried in the game yet: 1 = with a woman's whole look on Jason, or a man's on Lucia, and body_swap=0, hair rests\n"
+    "# on the body you see. 0 = as in 0.42.6: it rests on the character's own head and shoulders, which are not at the same height\n"
+    "hair_other_body=0\n"
+    "# A guess, not tried in the game yet: 1 = teeth that came with another person's look stay in that person's mouth. 0 = as in 0.42.6:\n"
+    "# they are moved by as much as that head differs from the character's own one\n"
+    "look_teeth=0\n"
+    "# 1 = Back to the original waits while Jason's look is still loading, and Undo of Surprise me brings back the look from before it.\n"
+    "# 0 = as in 0.42.6: it said that it was done, and the look came on all the same\n"
+    "look_waits=0\n"
+    "# 1 = Jason keeps his beard and his tattoos when you try on somebody's look in F5, undo it and close F5. 0 = as in 0.42.6: they\n"
+    "# were gone until the game dressed him again\n"
+    "own_stays=1\n"
+    "# Seen right in the game on 24 December 2026: 1 = after Undo of somebody's whole look Jason wears his own clothes again in F5 too. 0 = as in\n"
+    "# 0.42.6: F5 shows him in the other person's clothes until it closes\n"
+    "undo_clothes=1\n"
+    "# Seen right in the game on 25 December 2026: 1 = Back to the original Jason takes off the clothes that came with somebody's whole look, and\n"
+    "# he wears again what he wore before it. 0 = as in 0.42.6: they stayed on his own body, or he stood there with nothing on\n"
+    "own_clothes_back=1\n"
+    "# 1 = Save current character, Replace and Rename write beside the game: a slow disk does not stop it, and what the disk refuses is\n"
+    "# kept and tried again until the game ends. 0 = as in 0.42.6: the game waits, and what the disk refuses is not saved\n"
+    "slots_beside=1\n"
+    "# A guess, seen to help in the game on 25 December 2026: 1 = Enter or a click on one of the saved looks on the Character page puts\n"
+    "# it on (again: keeps it, Esc: takes it back off), and the mouse takes the cards Lucia and Jason there. 0 = as in 0.42.6: it only\n"
+    "# says to wait, a click on one of these cards does nothing, and saved looks load from the Saved characters page alone\n"
+    "place_loads=0\n"
+    "# Seen right in the game on 24 December 2026: 1 = a whole look whose head Modmee has on no list (Alicia and others) keeps it when a piece\n"
+    "# is picked over it in F5. 0 = as in 0.42.6: Lucia's or Jason's own head could come back, and then their own body\n"
+    "look_head_kept=1\n"
+    "# 1 = F5 closes at the latest a few seconds after it was asked to, also when another piece is picked while it still waits for clothes.\n"
+    "# 0 = as in 0.42.6: then the close was forgotten, and F5 stayed open until it was pressed again\n"
+    "f5_close_kept=0\n"
+    "# 1 = a character saved while another person's look is still going on Jason (after a loading screen, or when F5 just opened) keeps it.\n"
+    "# 0 = as in 0.42.6: the saved character then had his own look\n"
+    "save_keeps_look=0\n"
+    "# A guess, not tried in the game yet: 1 = after a cutscene of more than half a minute the small portrait of the character switch is\n"
+    "# renewed too. 0 = as in 0.42.6: it was given up during the cutscene, and the old one stayed\n"
+    "wheel_waits=1\n"
+    "# A guess, not tried in the game yet: 1 = when the game sends no small portrait although it took the request, Modmee asks again a\n"
+    "# minute later, three times at most. 0 = as in 0.42.6: it asked once, and the old one stayed\n"
+    "wheel_again=1\n"
+    "# 1 = the page NPC variants, a saved person and the other people of a group (group_rows) ask the game for a person in a certain\n"
+    "# outfit the way the game itself does. 0 = as in 0.42.6: the game refused all of them\n"
+    "outfit_by_name=1\n"
+    "# 1 = many entries of Someone's look are a whole group of people with one name: under the entry you pressed last, two rows show\n"
+    "# the others in F5, one after another, and a third one puts on the one you see. It needs outfit_by_name=1. 0.42.6 called it\n"
+    "# group_people and had it off; a line with that name does nothing any more. 0 = every entry is one person\n"
+    "group_rows=1\n"
+    "# 1 = \"the nearest person\" is never an animal. 0 = as in 0.42.6: a bird or a dog that stood closer than the person you meant was\n"
+    "# taken, and F5 said that this person could not be checked as an adult\n"
+    "near_human=1\n"
+    "# 1 = when Modmee itself cannot start (its main file is missing, blocked, damaged or of another version, or VISE does not call it),\n"
+    "# a note over the game says what is wrong and what helps, by itself or when you press F5. 0 = only modmee.log\n"
+    "start_note=1\n"
+    "# 1 = when the plugins folder cannot be written or its drive is full, Modmee runs all the same and says that it cannot save anything.\n"
+    "# 0 = as in 0.42.6: then it did not start at all\n"
+    "start_in_place=1\n"
+    "# 0.42.7: F5 can be open and hold the game's controls while nothing of it is on the screen: another window of the game's program is\n"
+    "# in front, the game's window is smaller than 900 x 500, or Windows does not take the picture. 1: a note over the game says why after\n"
+    "# three seconds, and F5 closes by itself after eight. Also when F5 cannot open because the game does not say who is played. 0: silence.\n"
+    "panel_says=1\n"
+    "# 0.42.7, Linux only (Wine, Proton): on some machines F5 opens and cannot be seen. 1: whoever closes it within 30 seconds, has hardly\n"
+    "# used it and presses the key again within 20 seconds sees it the plain way, as with panel_plain=1. The way F5 is really used is saved:\n"
+    "# panel_plain=1, or plain_on_wine=0 for the usual one. 0: never by itself. On Windows this does nothing.\n"
+    "plain_on_wine=1\n"
+    "# 0.42.7: when F5 closes, the game gets its controls back, which can take a moment (up to 2.5 seconds on some computers). A press in that\n"
+    "# moment was lost. 1: it is remembered for three seconds and F5 opens as soon as it can. 0: lost, as in 0.42.6.\n"
+    "key_waits=1\n"
+    "# 0.42.7: Modmee reads one character of the game at its first start, also when you never use that look. When the game does not make that\n"
+    "# character, F5 stayed closed until the next start. 1: only that look is missing, F5 and everything else work. 0: as in 0.42.6.\n"
+    "look_keeps_f5=1\n"
+    "# 1 = while F5 is closed and no controller is connected, Modmee looks for one when an input device comes or goes, else every\n"
+    "# 30 seconds. 0 = as in 0.42.6: once a second, all session long\n"
+    "pad_rest=1\n"
+    "# 1 = with F5 closed Modmee's steps are more even: it no longer searches a long list again each time another of the game's\n"
+    "# scripts has its turn. 0 = as in 0.42.6\n"
+    "script_places=1\n"
+    "# 1 = as long as there is no trainer menu, Modmee only asks Windows for its name. 0 = as in 0.42.6: twice every three seconds\n"
+    "# it went through everything that is loaded into the game\n"
+    "menu_look=1\n"
+    "# 1 = every two seconds Modmee asks beside the game whether the file of the one you do not play (Lucia or Jason) was changed\n"
+    "# by hand. 0 = as in 0.42.6: the game waits for the disk's answer\n"
+    "mirror_beside=1\n"
+    "# A guess, not tried in the game yet. 1 = on the fit page of Custom clothing a garment can go over other clothes: over the imports that\n"
+    "# are worn, and with room for the game's own. 0 = as in 0.42.6: every garment is fitted alone on the skin\n"
+    "garment_over=1\n"
+    "# Seen right in the game on 24 December 2026: 1 = the body the game keeps for the character you do not play is put right too when it has\n"
+    "# no face, head, torso and legs. 0 = as in 0.42.6: only while you play that character. Needs hollow_fix=1\n"
+    "other_record=1\n"
+    "# Seen right in the game on 24 December 2026: 1 = with somebody's look or a copied face on, the jaw, chin, cheek, nose and lip sliders\n"
+    "# stay on while that person is there too (they show them as well then). 0 = as in 0.42.6: they rest until that person is gone\n"
+    "face_shared=1\n"
+    "# A guess, not tried in the game yet: 1 = a save made in bed starts with the look, the copied head and the height you chose.\n"
+    "# 0 = as in 0.42.6: some of it only comes back after getting up\n"
+    "bed_look=0\n"
+    "# A guess, not tried in the game yet: 1 = a copied head comes back about 10 seconds sooner after a load. 0 = as in 0.42.6\n"
+    "hold_again=0\n"
+    "# Seen right in the game on 24 December 2026: 1 = the hair, beard, make-up, nails and tattoos you chose come back after a start, a load\n"
+    "# and a change of character. 0 = as in 0.42.6: some of them only come back with the next change of clothes\n"
+    "load_picks=1\n"
+    "# New in 0.42.7, seen right in the game on 24 December 2026. 1 = the face, skin, makeup and hair you chose stay on while the next clothes\n"
+    "# load, for 0.6 seconds at most, or until the game has saved. 0 = as in 0.42.6: the game's own head and body showed for a moment at\n"
+    "# many changes of clothes\n"
+    "calm_change=1\n"
+    "# New in 0.42.7, a guess, not tried in the game yet. 1 = one piece the game puts on top of what is worn (a bag, armour, perhaps\n"
+    "# a watch) stays on when the outfit with your look comes in a moment later. 0 = as in 0.42.6: that outfit took it off again\n"
+    "piece_on_top=0\n"
+    "# New in 0.42.7, not tried in the game yet. 1 = F5 lists the watches and bracelets made for this body first, and says it when one\n"
+    "# made for the other body goes on. 0 = as in 0.42.6: all in the order of their names, with only the words on the card\n"
+    "wrist_cut=1\n"
+    "# New in 0.42.7, seen right in the game on 24 December 2026. 1 = Lucia is not dressed three times in a row for a piece the game does not\n"
+    "# show because another one took its place, for example a body chain under a necklace. 0 = as in 0.42.6\n"
+    "one_place=1\n"
+    "# 1 = an outfit that you choose in the game goes on, also when the game left a piece of the clothes chosen in F5 off. 0 = as in\n"
+    "# 0.42.6: then those clothes counted until F5 was opened again, and an outfit saved in the wardrobe with a look on could stay off\n"
+    "game_outfit_wins=0\n"
+    "# 1 = F5's person is made from the part of the game that runs its story or, when that one rests, from the one that runs Modmee\n"
+    "# most often, so that F5 has to wait less. 0 = as in 0.42.6: any part that ran often enough\n"
+    "f5_best_script=1\n"
+    "# 1 = when that part of the game goes to sleep, F5's person is made again from one that runs: gone for a moment, then F5 is\n"
+    "# quick again. A guess, never seen in the game. 0 = as in 0.42.6: F5 stands still for half a second or longer at a time\n"
+    "f5_follows_script=0\n"
+    "# 1 = F5 says so when the game keeps it waiting. 0 = as in 0.42.6\n"
+    "f5_says_wait=1\n"
+    "# 1 = a hat, glasses, a mask, headphones, gloves or a bag that you put on with the item wheel stay on while a whole look of\n"
+    "# the other sex is worn, a woman's on Jason for example. 0 = as in 0.42.6: they came off as soon as F5 was opened\n"
+    "wheel_gear_stays=1\n"
+    "# 1 = a short press of a key counts in F5 also when the game gives F5 only a few turns a second, as shortly after a change of\n"
+    "# character. 0 = as in 0.42.6: Enter, Esc, Ctrl+K or an arrow could then do nothing\n"
+    "keys_kept=1\n"
+    "# 1 = modmee.log says at its start how the last start of the game ended: until when it ran, whether F5 was open or the game was\n"
+    "# loading, and whether the game closed by itself. 0 = as in 0.42.6: the log of a crash looks like the log of a normal close\n"
+    "last_start=0\n"
+    "# 1 = the first lines of modmee.log name the runner, the version of the game and the other mods' files with their versions. These\n"
+    "# lines name files only; other lines of the log name folders on your PC. 0 = as in 0.42.6: the log says nothing about them\n"
+    "log_versions=1\n"
+    "# 1 = the card of a piece of clothing that the game may leave off again says so before the click. Nothing is hidden for it.\n"
+    "# 0 = as in 0.42.6: the piece is offered like any other, and the outfit from before comes back after the click\n"
+    "may_not_show=1\n"
+    "# 1 = when the game has kept Jason without eyes, or with a coloured eye piece of Modmee's, his own eyes go back in, so that he also\n"
+    "# has them in a game without Modmee. 0 = as in 0.42.6: only the Jason you see got them back\n"
+    "eyes_in_save=0\n"
+    "# 1 = Repair body, and the repair Modmee does by itself, leave Jason his beard, its colour and his tattoos, and Lucia her tattoos,\n"
+    "# as the game has them written down. 0 = as in 0.42.6: Jason got the stubble of a new game, and some tattoos went\n"
+    "repair_keeps_beard=1\n"
+    "# A colour you choose for Jason's own eyes (eye_jason in 0.42.6; a line with that name does nothing any more). 0 = as in 0.42.6: it\n"
+    "# does not show. 2 = he gets a coloured copy of another pair of the game's eyes, which did show in a game test; 1 = the same with\n"
+    "# his own eyes. Modmee tries to keep the copy out of your saved games, not confirmed in the game yet: make a copy of them first\n"
+    "jason_eyes=0\n"
+    "# New in 0.42.7, a guess, not tried in the game yet. 1 = with somebody's look on Jason, a makeup you chose in F5 is not taken for his\n"
+    "# own look coming back, so the look is not put on again every 23 seconds. 0 = as in 0.42.6\n"
+    "kit_parts=0\n"
     "f5_face_hold=1\n"
     "f5_slider_ms=85\n"
     "f5_reveal=1\n"
@@ -3070,10 +3395,14 @@ void load_cfg(bool force)
         for (const MendKey& s : MEND_0426_KEYS)
             if (k == s.key)
                 c.*s.at = on;
-        if (k == "eye_jason") {  // 0, 1 or 2
+        for (const MendKey& s : MEND_0427_KEYS)
+            if (k == s.key)
+                c.*s.at = on;
+        if (k == "f5_best_script") c.f5_worst_script = v == "2", c.f5_best_script = on || c.f5_worst_script;  // 0, 1 or 2
+        if (k == "jason_eyes") {  // 0, 1 or 2
             const int way = std::clamp(atoi(v.c_str()), 0, 2);
-            c.eye_jason_way = on ? std::max(way, 1) : way;
-            c.eye_jason = c.eye_jason_way != 0;
+            c.jason_eyes_way = on ? std::max(way, 1) : way;
+            c.jason_eyes = c.jason_eyes_way != 0;
         }
     }
     if (!c.picked_seen && (c.enabled || c.source_model))
@@ -3101,6 +3430,7 @@ void load_cfg(bool force)
     g_cfg = std::move(c);
     g_wd_wear_any = g_cfg.wear_any;
     g_wd_own_cut = g_cfg.own_cut;
+    g_wd_wrist_cut = g_cfg.wrist_cut;
     g_log_limit.most(uint64_t(g_cfg.log_limit) * 1024 * 1024);
     g_stack_clothes = g_cfg.layered_clothing == 1;
     g_solo_preview = g_cfg.layered_clothing == 2;
@@ -3168,10 +3498,14 @@ void load_cfg(bool force)
     for (const QuietKey& s : QUIET_KEYS)
         quiet += std::string(" ") + s.key + (g_cfg.*s.at ? "=1" : "=0");
     logf("config: 0.42.5, no stop of the game by Modmee (each 0 = as 0.42.4):%s", quiet.c_str());
-    if (g_cfg.eye_jason)
-        logf("config: eye_jason is on with the value %d", g_cfg.eye_jason_way);
+    if (g_cfg.jason_eyes)
+        logf("config: jason_eyes is on with the value %d", g_cfg.jason_eyes_way);
     for (const MendKey& k : MEND_0426_KEYS)
         logf("config: %s=%d (0.42.6, %s: %s; 0 = as 0.42.5)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
+    for (const MendKey& k : MEND_0427_KEYS)
+        logf("config: %s=%d (0.42.7, %s: %s; 0 = as 0.42.6)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
+    if (g_cfg.f5_worst_script)
+        logf("config: f5_best_script is on with the value 2, for a test: F5's copy is made from the game script that runs the mod least");
     if (!bad_key.empty())
         logf("config: editor_key=%s cannot open the editor - F5 stays. Use F1 to F24, INSERT, HOME, END, PAUSE, SCROLLLOCK or a virtual-key code such as 0x7A; not a "
              "key the editor uses itself (arrows, Enter, Esc, Delete ...), one that types in its search box, or F4 (the trainer menu's)",
@@ -3455,7 +3789,8 @@ bool lucia_shape_load()
         unsigned id;
         float v;
         while (fscanf(f, "%x %f", &id, &v) == 2 && r.size() < 2000)
-            r.emplace_back(id, v);
+            if (v >= -100.f && v <= 100.f)  // beyond every body (the game's own lie between -1 and 2), or no number
+                r.emplace_back(id, v);
         fclose(f);
     }
     if (!valid_story_controls(r))
@@ -3470,8 +3805,9 @@ void load_shape()
     if (FILE* f = _wfopen(shape_file().c_str(), L"rb")) {
         unsigned id;
         float v;
-        while (fscanf(f, "%x %f", &id, &v) == 2)
-            g_src_dofs.emplace_back(id, v);
+        while (fscanf(f, "%x %f", &id, &v) == 2 && g_src_dofs.size() < 2000)
+            if (v >= -100.f && v <= 100.f)  // (as in lucia_shape_load)
+                g_src_dofs.emplace_back(id, v);
         fclose(f);
     }
     if (!g_src_dofs.empty())
@@ -3736,6 +4072,7 @@ std::vector<Item> retain_layers(uint32_t who, std::vector<Item> look, const std:
                                 const std::vector<Item>* pending = nullptr);
 bool wd_main_set_piece(uint32_t h, uint32_t who);  // wear_ui.inc: a piece of the wardrobe set wd_on_main lays over the look
 bool wd_main_set_kind(uint32_t h, uint32_t who);   // wear_ui.inc: a worn piece in one of the kinds that set picks or takes off
+namespace kit_parts { bool of_a_pick(uint32_t h, uint32_t who); }  // kit_parts.inc: a worn piece that a choice in F5 brought
 bool un_manual_on();  // naked.inc: Naked is on for the played one
 // A man's look on Lucia (src_cross): what she wore of her own when it went on - her clothes and the look pieces she
 // chose in the game - is kept here and in modmee_owncloth.txt, with that man's pieces. When her look is no longer a
@@ -4187,18 +4524,26 @@ void noshow_note(uint64_t model, int body, const std::vector<Item>& missing)
     if (!g_noshow_loaded)
         noshow_load();
     size_t added = 0;
+    std::string which;
     for (const auto& m : missing) {
         if (!noshow_ok(m.h))
             continue;
         auto& v = g_noshow[{model, body}];
-        if (v.size() < 48 && std::find(v.begin(), v.end(), m.h) == v.end())
+        if (v.size() < 48 && std::find(v.begin(), v.end(), m.h) == v.end()) {
             v.push_back(m.h), ++added;
+            char b[16];
+            snprintf(b, sizeof b, " %08x", m.h);
+            which += b;
+        }
     }
     if (added) {
-        logf("look: %zu pieces of this look do not show on %s - kept in modmee_noshow.txt, she is not dressed again for them", added, body ? "her copy" : "her");
+        logf("look: %zu pieces of this look do not show on %s:%s - kept in modmee_noshow.txt, she is not dressed again for them", added, body ? "her copy" : "her",
+             which.c_str());
         noshow_save();
     }
 }
+
+#include "one_place.inc"
 
 // Converged: every wanted look/extra item is worn and none of the dropped Lucia items is.
 // keeper: her look machine's own check. While her own wardrobe stays, clothing is the wardrobe's business - also a piece
@@ -5472,6 +5817,10 @@ const lk_ext_v1* lk_find()
     std::lock_guard<std::mutex> lk(g_lkfan.mx);
     if (!g_lkfan.exts.empty())
         return &g_lkfan_ext;
+    // menu_look (0.42.7): one question by name first. Without a trainer menu this comes twice every three seconds, all
+    // session long, and up to 0.42.6 each time went through the file names of everything loaded into the game.
+    if (g_cfg.menu_look && !GetModuleHandleW(L"vise-menu.asi"))
+        return nullptr;
     HMODULE mods[1024];
     DWORD need = 0;
     if (!EnumProcessModules(GetCurrentProcess(), mods, sizeof(mods), &need))
@@ -5516,13 +5865,17 @@ bool ini_put(const std::map<std::string, std::string>& keys, std::string& text) 
     const auto path = g_dir / MM_BASE L".ini";
     std::vector<std::string> lines;
     if (FILE* f = _wfopen(path.c_str(), L"rb")) {
-        char line[8192];
-        while (fgets(line, sizeof line, f))
-            lines.emplace_back(line);
+        std::string whole;
+        char b[8192];
+        for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;)
+            whole.append(b, n);
         const bool all = !ferror(f);
         fclose(f);
         if (!all)
             return false;
+        modmee::settings_text(whole);  // (a line saved as UTF-16 or with a zero byte in it: up to 0.42.6 everything behind it was lost here)
+        for (size_t at = 0, end; at < whole.size(); at = end)
+            end = std::min(whole.find('\n', at), whole.size() - 1) + 1, lines.push_back(whole.substr(at, end - at));
     } else if (const DWORD e = GetLastError(); e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND)
         return false;
     for (const auto& [key, value] : keys) {
@@ -5639,23 +5992,31 @@ void ini_beside()
     auto job = std::make_shared<IniWrite>();
     job->keys = g_ini_wait;
     job->nr = ++g_ini_jobs;
-    const auto work = [job] {
+    // Six tries, 20 ms apart, as for a character (cc_save_place): a virus scanner or a cloud folder lets go of the file within
+    // a moment as a rule. The next try of the script thread is a second away, and a game that is closed before it hardly ever
+    // gets to ini_settle: the setting chosen last was the old one again at the next start (up to 0.42.6).
+    const auto work = [job](int tries) {
         struct Done {
             IniWrite& w;
             ~Done() { w.done.store(true, std::memory_order_release); }
         } over{*job};
         const auto path = g_dir / MM_BASE L".ini";
         WIN32_FILE_ATTRIBUTE_DATA fa{};
-        if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa))
-            job->before = fa.ftLastWriteTime;
-        job->ok = ini_put(job->keys, job->text);
-        job->error = job->ok ? 0 : GetLastError();
+        for (;;) {
+            if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa))
+                job->before = fa.ftLastWriteTime;  // (anew for each try: the other program may have written the file)
+            job->ok = ini_put(job->keys, job->text);
+            job->error = job->ok ? 0 : GetLastError();
+            if (job->ok || --tries <= 0)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
         if (job->ok && GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa))
             job->after = fa.ftLastWriteTime;
     };
     g_ini_job = job;
-    if (!g_disk.give(work))
-        work();
+    if (!g_disk.give([work] { work(6); }))
+        work(1);  // (on the game's own thread: no pause)
 }
 // Everything chosen so far is in the file when it returns, or cannot be written now: before the DLL goes, and for a
 // setting whose file is read right after it was set.
@@ -5777,7 +6138,7 @@ uint32_t street_read(const PersonRead& r)
         add(i.h), add(i.v);
     return n ? n : 1;
 }
-// One model can be many people (0.42.6, #51, group_people). Its record above is one of them, whoever was read last. A
+// One model can be many people (0.42.6, #51, group_rows). Its record above is one of them, whoever was read last. A
 // person chosen from the group (group_pick.inc) has a file of their own, the one a saved nearest person has as well, and
 // that file stands for the model until another person of it is picked. Nobody chosen: one record per model, as 0.42.5.
 struct GroupRead {
@@ -5938,7 +6299,7 @@ bool person_load(uint64_t model, PersonRead& r, std::string* why_out = nullptr, 
             r.model = m, r.stature = x, r.frame = y;
         else if (sscanf(line, "item %x %x", &a, &b) == 2 && r.items.size() < 400)
             r.items.push_back({a, b});
-        else if (sscanf(line, "dof %x %f", &a, &x) == 2 && r.dofs.size() < 2000)
+        else if (sscanf(line, "dof %x %f", &a, &x) == 2 && x >= -100.f && x <= 100.f && r.dofs.size() < 2000)
             r.dofs.emplace_back(a, x);
         else if (sscanf(line, "kit %x", &a) == 1)
             r.kit = a;
@@ -5976,9 +6337,9 @@ uint64_t g_src_active = 0;       // the model the look in use was read from
 void group_switch()  // every tick, before anybody's record is asked for
 {
     static int was = 0;
-    if (was == int(g_cfg.group_people))
+    if (was == int(g_cfg.group_rows))
         return;
-    was = g_cfg.group_people;
+    was = g_cfg.group_rows;
     if (was)
         group_list_read();
     else
@@ -5993,6 +6354,7 @@ struct SrcBack {
     uint32_t kit = 0;
 } g_src_back;
 void live_begin(bool jason, bool editor);
+bool live_picking();  // exact_pick.inc: the nearest person was taken and is being checked
 void live_cancel();
 uint16_t g_old_word = 0;         // the look used before stays in memory until the new one is on her
 uint32_t g_old_hold = 0xFFFFFFFF;
@@ -6109,6 +6471,7 @@ void source_reset()
     g_next = g_now;
 }
 
+#include "near_people.inc"  // who of the game's list is no person at all
 // The person nearest to the player, within 4 m.
 std::vector<uintptr_t> g_near_skip;  // the editor's pick: never the stand-in, and not the ones already refused
 uint64_t g_near_skip_model = 0;  // ... and never the other main character
@@ -6137,7 +6500,7 @@ bool nearest_person(vise::NativeHandle player, uintptr_t& p_out, vise::NativeHan
             continue;  // Lucia, or a copy of her
         if ((g_near_skip_model && m == g_near_skip_model) || std::find(g_near_skip.begin(), g_near_skip.end(), p) != g_near_skip.end())
             continue;
-        if (const auto it = g_editor_peds.find(p); g_cfg.group_people && it != g_editor_peds.end() && (it->second <= 0 || g_now < it->second))
+        if (const auto it = g_editor_peds.find(p); g_cfg.group_rows && it != g_editor_peds.end() && (it->second <= 0 || g_now < it->second))
             continue;  // a copy F5 made: nobody of the world
         const auto g = entity_guid(p);
         if (!g.valid() || (g.lo == player.lo && g.hi == player.hi) || !exists(g))
@@ -6146,7 +6509,7 @@ bool nearest_person(vise::NativeHandle player, uintptr_t& p_out, vise::NativeHan
         if (c.x == 0 && c.y == 0 && c.z == 0)
             continue;
         const float d = std::sqrt((c.x - me.x) * (c.x - me.x) + (c.y - me.y) * (c.y - me.y) + (c.z - me.z) * (c.z - me.z));
-        if (d < best) {
+        if (d < best && !near_animal(player, g, m, d)) {
             best = d;
             p_out = p, g_out = g, m_out = m, d_out = d;
             any = true;
@@ -6503,6 +6866,7 @@ void menu_shutdown()
 #include "fit.inc"
 #include "clothmesh.inc"
 #include "snapshot_files.inc"
+#include "spawn_outfit.inc"  // 0.42.7: a person in a certain outfit is asked for by the outfit's name
 #include "other_look.inc"
 #include "haircol.inc"
 #include "dress_v2.inc"  // dress2 (modmee.ini dress_v2): the one composer's core and the baked places (people_slots.inc)
@@ -6518,6 +6882,7 @@ LookBackend1021::Key LookBackend1021::current() const
 #include "exact_pick.inc"
 #include "skin.inc"
 #include "haircol_game.inc"
+#include "bed_look.inc"
 #include "dressgate.inc"
 #include "hairhit.inc"
 #include "hooks_start.inc"
@@ -6528,10 +6893,12 @@ LookBackend1021::Key LookBackend1021::current() const
 #endif
 #include "dress_v2_game.inc"  // dress2: the composer's glue to the gate, the copy, the wardrobe (nothing while dress_v2=0)
 #include "rig_actor.inc"
+#include "hairshape_game.inc"
 #include "rigcheck.inc"
 #include "orig.inc"  // back to the original Lucia or Jason (issue #14)
 #include "garment.inc"
 #include "story_repair.inc"
+#include "repair_keeps.inc"  // "Repair body" leaves the leads their beard and tattoos
 #include "visibility_records.inc"
 #include "body_presets.inc"
 #include "bed_body.inc"
@@ -6539,6 +6906,7 @@ LookBackend1021::Key LookBackend1021::current() const
 #include "thumbs.inc"  // ui2 build B
 #include "twin.inc"  // SMOOTH-c: the editor's twin copy (edit_twin): when the card pictures and portraits are taken (thumbcap.cpp takes them)
 #include "impex.inc"  // 12-11: share characters - export / import of saved characters and people of the world
+#include "slots_beside.inc"  // 0.42.7: saved characters are written beside the game
 #include "vn.inc"
 // teeth_fit_game.inc (12-15): does the played body wear a head other than its own story head (a Copy -> Head)? Read off the
 // ped (at most once a second, from tf_tick); the router of the face meshes only knows the story heads' kind.
@@ -6549,6 +6917,18 @@ static const bool g_tf_worn_foreign_set = [] {
             return false;
         const auto s = story_body::inspect(capture(ped));
         return s.h.h && s.h.h != (w ? 0x1ffa54dcu : 0x144e6ee3u);
+    };
+    return true;
+}();
+// look_teeth (0.42.7): whose teeth that body wears (a whole look brings its own along).
+static const bool g_tf_worn_teeth_set = [] {
+    g_tf_worn_teeth = []() -> int {
+        const auto ped = real_player_ped();
+        if (ped.valid() && exists(ped))
+            for (const Item& p : capture(ped))
+                if (const int t = tf_teeth_piece(p.h, story_body::place(p.h)); t != TF_TEETH_NONE)
+                    return t;
+        return TF_TEETH_NONE;
     };
     return true;
 }();
@@ -6719,12 +7099,27 @@ void recover_old_garments(){
 #include "garment_studio.inc"  // F5 -> Clothes -> Custom clothing (Garment Studio)
 #include "vise_wardrobe.inc"  // the imported clothes in the game's own wardrobe (VISE 0.9.5; game_wardrobe, off)
 #include "ink_pair.inc"
-#include "own_eyes.inc"  // eye_jason, off: a colour on Jason's own eyes as a piece of its own (GUESS)
+#include "own_eyes.inc"  // jason_eyes, off: a colour on Jason's own eyes as a piece of its own (GUESS)
 #include "furrvi_workshop.inc"  // FurrVI Studio's projects and VicePeds characters in the importer
 #endif
 #endif
 #include "photonote.inc"  // #126: two lines in modmee.log after a pause (photo mode), nothing else
 #include "watchnote.inc"  // #128: lines in modmee.log when a watch comes on or goes off, nothing else
+// 0.42.7, look_keeps_f5: the person Modmee starts with is read once for every player, also for one who never wanted that look. When
+// that failed for good, F5 was dead until the next start and only modmee.log said something. The look rests now, the rest goes on: the
+// same as for a player who has "own look" chosen. GUESS: the four cases are read from the code (five sessions in players' logs, all
+// before 0.42.0, all with a changed game).
+bool look_rests() { return g_cfg.look_keeps_f5 && g_pool_ok && src_default(); }
+void look_stops(const char* why)
+{
+    g_stage = Stage::Broken;
+    if (!look_rests())
+        return;
+    logf("look: %s. The character Modmee starts with is not put on; F5 and everything else go on (modmee.ini look_keeps_f5=0: F5 stays closed)", why);
+    if (g_cfg.enabled)
+        g_cc_later_note = "The chosen character could not be read. Choose somebody else or Lucia's own look.";
+}
+#include "runs_on.inc"    // 0.42.7: the runner, the game and the other mods with their versions, once at the start of modmee.log
 #include "offnote.inc"    // #127: Modmee stays off next to another mod: the first press of its key says so on the screen
 bool clothing_rgb::busy()
 {
@@ -6857,7 +7252,10 @@ void tick_steps(double dt)
     if (dt > 0 && dt < 5)
         g_now += dt;
     STEADY("hooks", hooks_watch(););
-    STEADY("F5 window", cc_ui_watch(););  // creator.inc: an error ended its thread
+    STEADY("F5 window", {
+        cc_ui_watch();  // creator.inc: an error ended its thread
+        panel_says::tick(g_cc.open);  // it is open and cannot be seen
+    });
     STEADY("notes for the log", {
         pn_tick();  // photonote.inc: what a pause with photo mode found (#126)
         wn_tick();  // watchnote.inc: is a watch that is on there to be seen (#128)
@@ -6880,8 +7278,10 @@ void tick_steps(double dt)
             wc_at = g_now;
         }
     }
+    g_prog_places = g_cfg.script_places ? PROG_PLACES : 1;  // program_token
     tk_lap("tick setup");
     STEADY("script program", prog_note(););
+    STEADY("script turns", script_moves::note(););
     tk_lap("script program");
 #ifdef MODMEE_ANATOMY
     // bare.inc / anatomy.inc (inside the gate's lock: the gate's callback builds outfits with the same state)
@@ -6922,12 +7322,16 @@ void tick_steps(double dt)
             wait_said = false, waited = 0;
         } else {
             ++waited;
+            keys_kept::note();  // F5 reads its keys only in that script
             if (!wait_said && g_now - g_subj.seen > 0.5) {
                 wait_said = true;
                 int slot = -1;
+                const uintptr_t here = current_program(slot);
+                script_moves::left_waiting(g_subj.owner);
                 logf("stand-in: its script (game script %p) has not run the mod for %.2f s while other scripts did (this one %p) - the editor waits for it "
-                     "(the copy can only be touched from there); back on the played one only after 10 s",
-                     reinterpret_cast<void*>(g_subj.owner), g_now - g_subj.seen, reinterpret_cast<void*>(current_program(slot)));
+                     "(the copy can only be touched from there); back on the played one only after 10 s (their numbers %08x and %08x, wait %d for this one since the game started)",
+                     reinterpret_cast<void*>(g_subj.owner), g_now - g_subj.seen, reinterpret_cast<void*>(here),
+                     script_moves::number(g_subj.owner), script_moves::number(here), script_moves::g_left.times(g_subj.owner));
             }
             cc_cam_lamp();
             return;
@@ -6959,7 +7363,7 @@ void tick_steps(double dt)
         else if ((g_cfg.src_model != g_src_active || g_cfg.head_model != g_head_active || g_src_force) && !in_load())
             source_reset();
     }
-    if (g_stage == Stage::Broken) {
+    if (g_stage == Stage::Broken && !look_rests()) {
         cc_failed_look();
         hh_clear_targets();
         return;
@@ -6967,10 +7371,7 @@ void tick_steps(double dt)
 
     if (g_stage == Stage::Init) {
         if (!find_image()) {
-            if (static bool said = false; g_now > 30 && !said) {
-                said = true;
-                logf("the game's image is not found yet (no program image of the game's size in the process) - still looking");
-            }
+            offnote::no_game();
             return;
         }
         g_pool_ok = editor_pool_ok();
@@ -6983,6 +7384,7 @@ void tick_steps(double dt)
         logf("ped spawn %s", g_spawn_ok ? "ok" : "MISMATCH");
         logf("game image at %p (found by %s); outfit pool %s, outfit request %s, body controls %s, handle->entity %s", reinterpret_cast<void*>(g_base), image_how(),
              g_pool_ok ? "ok" : "MISMATCH", g_req_ok ? "ok" : "MISMATCH", g_shape_ok ? "ok" : "MISMATCH", site_ok(S_HANDLE_TO_ENTITY) ? "ok" : "MISMATCH");
+        runs_on::game(g_base);
         if (uint8_t now[16]; g_pool_ok && safe_read(g_base + S_LOCK_ENTER.rva, now, sizeof now) && lock_jump(now, S_LOCK_ENTER, g_base, 5))
             logf("another mod's function stands in front of the game's lock-enter (GUESS, 0.42.1, #129: Modmee starts next to it)");
         g_lucia_model = vise::game::model_hash64("player_lucia");
@@ -6993,9 +7395,11 @@ void tick_steps(double dt)
                 g_copy_models.push_back(m);
         }
         logf("player_lucia model hash %016llx, source model %016llx", (unsigned long long)g_lucia_model, (unsigned long long)g_cfg.src_model);
+        g_other_version = !g_pool_ok && !g_req_ok && !g_shape_ok && !g_wear_ok && !g_spawn_ok && !site_ok(S_HANDLE_TO_ENTITY);
         if (!g_pool_ok) {
             logf("outfit pool validation failed (%s) - stopping before editor input: %s", pool_note(), g_pool_found.c_str());
-            if (*pool_hint()) logf("%s", pool_hint());
+            logf("NOT STARTED: Modmee stays off and its keys do nothing. Why and what helps:");
+            logf("%s", pool_hint());
             cc_local_report();
             g_stage = Stage::Broken;
             return;
@@ -7061,6 +7465,7 @@ void tick_steps(double dt)
     if (bs_hold) {
         surface::pause(); rig::stop();
         cc_tick_part();  // the editor's keys (the story body takes the controls back first) and the people of the world; its parts for the played one hold still
+        hs_clear();
         if (g_subj.on || g_pe.on) hair_hit_part();
         else hh_clear_targets();
         return;
@@ -7112,6 +7517,12 @@ void tick_steps(double dt)
             rig::stop();
     }
     tk_lap("rig fit");
+    {
+        static steady::Part shapes{"hair shapes"};
+        if (!steady_part(shapes, [] { hs_tick(); }))
+            hs_clear();
+    }
+    tk_lap("hair shapes");
     if (!activity_holds_target(g_who_played)) STEADY("whole look", ol_tick(););  // Jason: a person's whole look
     tk_lap("whole look");
     STEADY("skin finish", surface::tick(););
@@ -7161,9 +7572,13 @@ void tick_steps(double dt)
         if (hp && hp == g_frame_ped)
             frame_apply(hp);
     }
+    // Two names of their own in the timing lines: up to 0.42.2 the held size was the dearest part of the step for some players
+    // (1 to 4 ms in every picture, #94, #135, #137), and the log only called it "rest of the tick".
+    tk_lap("body and size held");
     if (activity_holds_target(g_who_played)) {  // no street outfit on an active sleep or shower body
         rest_played();
-        return;
+        if (!bed_look::step())  // GUESS bed_look: the look goes on coming into memory
+            return;
     }
     // (12-10) Copies of Lucia - a cutscene's, a mirror's, her own body while Jason is played - are looked at four times a
     // second between the rounds as well (once a round before: a new copy showed her own head for a second or two, and
@@ -7176,6 +7591,7 @@ void tick_steps(double dt)
                 dress_copies(cp);
         }
     }
+    tk_lap("copies of the leads");
     if (g_now < g_next && !coll_valid(g_pending))
         return;
     g_shape_hold = 0;
@@ -7360,7 +7776,7 @@ void tick_steps(double dt)
             }
             if (!g_spawn_ok) {
                 logf("spawn code differs from 1.0.2.1 - cannot read the person's look");
-                g_stage = Stage::Broken;
+                look_stops("the game does not make a person for Modmee the way it knows");
                 return;
             }
             auto pos = coords_of(ped);
@@ -7396,7 +7812,7 @@ void tick_steps(double dt)
                 }
                 if (++g_build_tries > 20000) {
                     logf("could not spawn the person - stopping");
-                    g_stage = Stage::Broken;
+                    look_stops("no script of the game could make the person");
                 }
                 return;
             }
@@ -7420,7 +7836,7 @@ void tick_steps(double dt)
                 g_next = g_now + 3.0;
                 if (++g_spawn_fails >= 3) {
                     logf("spawn failed 3 times - stopping");
-                    g_stage = Stage::Broken;
+                    look_stops("the game did not make the person, three times");
                 }
                 return;
             }
@@ -7545,7 +7961,7 @@ void tick_steps(double dt)
                 g_build = Build::Find;
                 g_next = g_now + 5.0;
                 if (++g_spawn_fails >= 3)
-                    g_stage = Stage::Broken;
+                    look_stops("the person showed no clothes, three times");
                 return;
             }
             uint32_t hold = ca;
@@ -7570,12 +7986,13 @@ void tick_steps(double dt)
         return;
     }
 
-    // ---- Ready
+    // ---- Ready (or look_keeps_f5: the look rests, and only what does not need it goes on)
     g_next = g_now + g_cfg.period;
-    keep_src();
+    const bool rests = g_stage != Stage::Ready;
+    if (!rests) keep_src();
     if (src_lost_fresh())
         g_next = std::min(g_next, g_now + 0.1);  // the person's model just left memory: back within a tenth of a second or two
-    if (g_cfg.enabled)
+    if (g_cfg.enabled && !rests)
         dress_copies(ped);  // cutscene / NPC copies of Lucia, also while playing Jason
     if (!is_lucia) {
         // Another story character (Jason): the creator's body sliders on top of his own body, never Lucia's or the look's.
@@ -7595,7 +8012,8 @@ void tick_steps(double dt)
                     unsigned id;
                     float v;
                     while (fscanf(f, "%x %f", &id, &v) == 2 && other.size() < 2000)
-                        other.emplace_back(id, v);
+                        if (v >= -100.f && v <= 100.f)
+                            other.emplace_back(id, v);
                     fclose(f);
                 }
                 if (who == PERSCHAR_JASON && !valid_story_controls(other)) other.clear();
@@ -7701,8 +8119,11 @@ void tick_steps(double dt)
         return;
     }
 
+    if (rests && g_cfg.enabled)
+        return;  // her look is wanted, and there is none
     // shape capture: wear the person's whole kit for a moment and read the body controls it brings
-    if (g_cap != Cap::None || (g_cfg.capture_shape != g_capture_done && g_shape_ok) || (g_src_dofs.empty() && g_shape_ok && g_cfg.shape && !g_shape_tried)) {
+    if (rests) {
+    } else if (g_cap != Cap::None || (g_cfg.capture_shape != g_capture_done && g_shape_ok) || (g_src_dofs.empty() && g_shape_ok && g_cfg.shape && !g_shape_tried)) {
         switch (g_cap) {
         case Cap::None: {
             if (!lucia_defaults(pptr)) return;
@@ -7893,6 +8314,7 @@ void tick_steps(double dt)
 #ifdef MODMEE_ANATOMY
     in_place = in_place || bn_lies_covered(want, missing, extra);
 #endif
+    in_place = in_place || one_place::covered(now, want, missing, extra);
     if (!in_place || redress) {
         // The same pieces can arrive in a different order at each game swap.
         // Group retry history by content. Preserve live order for dressing.
@@ -8053,6 +8475,11 @@ extern "C" __declspec(dllexport) int core_init(const vise_host_api_v1* host, con
         logf("files of an earlier version (lucia_mandy*): %d taken over under the new names, %d left alone (the new one exists), %d could not be renamed",
              g_adopted[0], g_adopted[1], g_adopted[2]);
     g_adopted[0] = g_adopted[1] = g_adopted[2] = 0;
+    if (!g_log) {  // 0.42.7: the plugins folder cannot be written. The loader's lines are in the same place then (log_place.hpp)
+        g_log = modmee::open_elsewhere(MM_BASE L".log", false);
+        g_log_limit.opened(modmee::log_elsewhere(MM_BASE L".log"));
+        logf("---- " MM_NAME " core %s loaded; " MM_NAME ".log cannot be written in the plugins folder, so it is here", CORE_VERSION);
+    }
     // Read once, before ticks or card creation. Neither file is part of the plugin.
     static const bool observations = [] {
         wchar_t home[32768];
@@ -8066,6 +8493,7 @@ extern "C" __declspec(dllexport) int core_init(const vise_host_api_v1* host, con
     }();
     if (!observations) logf("Local observations disabled, no local app data directory");
     load_cfg(true);
+    runs_on::say();
     return 0;
 }
 

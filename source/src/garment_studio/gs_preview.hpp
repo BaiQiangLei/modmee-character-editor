@@ -17,8 +17,14 @@ struct View {
     int highlight = -1;  // a region drawn with a light outline tint, -1 none
 };
 
+// So many pixels are looked at for one picture, all triangles together. In F5 the picture is drawn on the game's thread, and a
+// model of tens of thousands of triangles as large as the garment (a broken one, or one made for it) held the game up for
+// many seconds. A garment as people make them needs a few millions; past this only the triangles go in that still fit.
+inline constexpr uint64_t MOST_PIXELS = 100'000'000;
+
 inline void render(const Fitted& f, const std::vector<V3>& garment_pos, const View& view, Image& out, int w = 320, int h = 400)
 {
+    uint64_t left = MOST_PIXELS;
     out.w = w, out.h = h;
     out.bgra.assign(size_t(w) * h, 0);
     std::vector<float> depth(size_t(w) * h, std::numeric_limits<float>::max());
@@ -65,6 +71,10 @@ inline void render(const Fitted& f, const std::vector<V3>& garment_pos, const Vi
         auto clampy = [&](float v) { return std::isfinite(v) ? std::clamp(v, -1.f, float(h)) : -1.f; };
         const int x0 = std::max(0, int(std::floor(clampx(std::min({x[0], x[1], x[2]}))))), x1 = std::min(w - 1, int(std::ceil(clampx(std::max({x[0], x[1], x[2]})))));
         const int y0 = std::max(0, int(std::floor(clampy(std::min({y[0], y[1], y[2]}))))), y1 = std::min(h - 1, int(std::ceil(clampy(std::max({y[0], y[1], y[2]})))));
+        const uint64_t pixels = x1 < x0 || y1 < y0 ? 0 : uint64_t(x1 - x0 + 1) * uint64_t(y1 - y0 + 1);
+        if (pixels > left)
+            return;
+        left -= pixels;
         for (int py = y0; py <= y1; ++py)
             for (int px = x0; px <= x1; ++px) {
                 const float fx = float(px) + 0.5f, fy = float(py) + 0.5f;

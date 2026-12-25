@@ -15,7 +15,7 @@ from export import FLAGS, HERE
 VERSION='1.0.2.1'
 ZIP_SHA='36a96062dab211be48014c49b712222072d278d3fbecabab1d8099e87ab1b74e'
 SLOTS=set('top full bottom feet hat helmet mask glasses ears neck watch bracelet ring gloves bag outer hair beard other'.split())
-SCRIPTS='install_cards.py previews.py inputs.py generate.py bundle.py export.py wardrobe.py npc.py npc_style.py decals.py tints.py serve.mjs browser_lifecycle.mjs render.mjs'.split()
+SCRIPTS='install_cards.py previews.py inputs.py generate.py bundle.py export.py wardrobe.py npc.py npc_style.py decals.py tints.py serve.mjs browser_lifecycle.mjs render.mjs reuse.py'.split()
 
 
 def local(path):
@@ -118,11 +118,14 @@ def game_key(a):
     return digest(encode([str(a.game),VERSION,ZIP_SHA,a.strict,records]))
 
 
-def tool_key(a,include_catalog=True):
-    import PIL
-    paths=[HERE/p for p in SCRIPTS]+[a.three,a.node,*a.browsers]
-    if include_catalog:paths.extend(a.catalog)
-    return digest(encode([PIL.__version__,sys.version,[(p.name,filehash(p)) for p in paths]]))
+def texthash(path):
+    return digest(path.read_bytes().replace(b'\r\n',b'\n'))
+
+
+def tool_key(a):
+    # What a finished pack depends on besides the game's files. Python, Pillow, Node and the browser do not belong to it: they change
+    # no picture, and Edge and Chrome update themselves, in the middle of a run too. The key of a single picture is in reuse.py.
+    return digest(encode([[(p.name,texthash(p)) for p in [HERE/n for n in SCRIPTS]+a.catalog],filehash(a.three)]))
 
 
 def setup(a):

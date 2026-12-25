@@ -1080,6 +1080,8 @@ void walk_copy_person(const CcRow& r, bool with_look)
 {
     if (!walk::here())
         return;
+    if (with_look && r.act == A_NEAREST && !live_picking())
+        return;  // the nearest person was not taken (exact_pick.inc): their walk stays off as well, and F5 keeps the words that say why
     walk::Pick k;
     const std::string why = walk::pick_of(r.act == A_NEAREST ? walk::A_NEAREST : walk::A_PERSON, r.arg, k);
     if (!why.empty()) {

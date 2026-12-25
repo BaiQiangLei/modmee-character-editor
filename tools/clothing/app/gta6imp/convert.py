@@ -38,7 +38,10 @@ MAX_NTRI = 65535    # geometry holder triangle count is u16
 # ------------------------------------------------------------------ loading
 
 def glb_json(path):
-    """The JSON chunk of a .glb/.vrm (or a .gltf file's JSON). Pure parsing, no code from the file runs."""
+    """The JSON chunk of a .glb/.vrm (or a .gltf file's JSON). Pure parsing, no code from the file runs.
+    A chunk that is longer than the rest of the file is refused: whoever reads it (we here, trimesh 5 for every chunk) asks for all
+    of its memory first, and a few stray bytes behind the last chunk can say 4 GB."""
+    size = os.path.getsize(path)
     with open(path, 'rb') as f:
         head = f.read(12)
         if head[:4] != b'glTF':
@@ -47,6 +50,13 @@ def glb_json(path):
         n, kind = struct.unpack('<II', f.read(8))
         if kind != 0x4E4F534A:
             raise ValueError('first GLB chunk is not JSON')
+        start = end = 20 + n
+        while end + 8 <= size and end - start < struct.unpack('<I', head[8:])[0]:  # (as far as trimesh looks)
+            f.seek(end)
+            end += 8 + struct.unpack('<I', f.read(4))[0]
+        if end > size:
+            raise ValueError('the file ends in the middle of one of its parts')
+        f.seek(20)
         return json.loads(f.read(n).decode('utf-8'))
 
 
@@ -64,9 +74,10 @@ def fbx_to_glb(path, out_dir):
     return out
 
 
-def load_model(path, fmt=None, work_dir=None, part=None, gta5_front='-y'):
+def load_model(path, fmt=None, work_dir=None, part=None, gta5_front='-y', most=None):
     """-> dict(V Nx3 glTF space (Y up, front +Z), F Mx3, N Nx3, UV Nx2 or None, meta).
-    GTA V add-on clothes (.ydd/.ydr/.yft, RSC7) go through gta5.py: part picks the drawable (name, hash, 'all')."""
+    GTA V add-on clothes (.ydd/.ydr/.yft, RSC7) go through gta5.py: part picks the drawable (name, hash, 'all').
+    most = (vertices, faces): past it the loading stops. One mesh may hang on any number of nodes, and each gets its copy."""
     fmt = (fmt or os.path.splitext(path)[1][1:]).lower()
     if fmt in ('ydd', 'ydr', 'yft'):
         from . import gta5
@@ -99,6 +110,8 @@ def load_model(path, fmt=None, work_dir=None, part=None, gta5_front='-y'):
         m = scene.geometry.get(gname)
         if m is None or not hasattr(m, 'faces') or len(m.faces) == 0:
             continue
+        if most and (nbase + len(m.vertices) > most[0] or sum(map(len, Fs)) + len(m.faces) > most[1]):
+            raise ValueError('invalid or excessive geometry')
         V = np.asarray(m.vertices, dtype=np.float64)
         V = V @ T[:3, :3].T + T[:3, 3]
         N = np.asarray(m.vertex_normals, dtype=np.float64)

@@ -90,7 +90,7 @@ struct Snapshot {
                 if (cmd==(look?"dof":"ctl")) {
                     float x=0;
                     if (staged.controls.size()>=2000 || !scalar(value,x)) return false;
-                    staged.controls.emplace_back(h,x);
+                    if (x >= -100.f && x <= 100.f) staged.controls.emplace_back(h,x);  // (one beyond every body: left out, the rest counts)
                 } else {
                     if (!h || !number(value,v)) return false;
                     auto append=[&](auto& list,size_t cap) {

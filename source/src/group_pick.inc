@@ -1,4 +1,5 @@
-// The other people of one group (0.42.6, #51, modmee.ini group_people). Off: SEEN WRONG in the game on 24 December 2026 (it made none of them).
+// The other people of one group (#51, modmee.ini group_rows; 0.42.6 had them as group_people, and off: the game made none of them).
+// Seen right in the game on 24 December 2026, since they are asked for by the outfit's name (spawn_outfit.inc).
 // A model of the People list is often many people. The game keeps a list of numbered outfits for it (model_outfits), and
 // each number is a whole person: head, hair, body and clothes. The list entry stands for one of them, whoever was read
 // last. Here the others are looked at one after another, without meeting them in the street: a copy is made in the outfit
@@ -137,7 +138,7 @@ void group_keep_tick()
             said = true;
         }
     }
-    if (!g_group_dirty || g_group_was_on || g_now < next || !g_cfg.group_people)
+    if (!g_group_dirty || g_group_was_on || g_now < next || !g_cfg.group_rows)
         return;
     next = g_now + 1.0;
     group_list_give();
@@ -156,7 +157,7 @@ bool group_line(const std::string& l, uint64_t& model, uint32_t& read)
 // Only a part of a saved character is taken. Is its person of this group somebody else than the one who stands for it now?
 bool group_saved_other(const std::vector<std::string>& lines, uint64_t model)
 {
-    if (!g_cfg.group_people || !model)
+    if (!g_cfg.group_rows || !model)
         return false;
     uint32_t kept = 0;
     for (const std::string& l : lines) {
@@ -218,6 +219,7 @@ struct State {
     int walked = 0, refused = 0, failed = 0;  // since the last press
     int left_out = 0;                         // people the check refused, since it began
     SpawnTask task;
+    std::string no;  // why the last request could not be made, for the log
     Body made, shown;      // the one on its way, the one in sight
     int shown_at = -1;
     PersonRead who;        // the one in sight, as read: this is who is put on
@@ -443,8 +445,8 @@ std::string cannot()
 // Something it stood on is gone: it ends (null: it goes on)
 const char* over()
 {
-    if (!g_cfg.group_people)
-        return "group_people is 0";
+    if (!g_cfg.group_rows)
+        return "group_rows is 0";
     if (!g_cc.open)
         return "F5 closed";
     if (g_load_now || g_load_screen || g.load != g_load_over_gen)
@@ -539,7 +541,7 @@ void fail(const char* why)
 void look(int index, int dir)
 {
     const uint64_t model = model_at(index);
-    if (!g_cfg.group_people || !model)
+    if (!g_cfg.group_rows || !model)
         return;
     if (g.step != Step::Off && (g.index != index || g.model != model))
         stop("another group was chosen");
@@ -706,12 +708,12 @@ void step()
             g.made.model = g.model, g.made.kit = kit, g.made.ours = !hold_known(g.model, kit);
         if (!hold_outfit(g.model, kit))  // (8 s at most, then it is tried all the same)
             return;
-        g.step = Step::Ask, g.since = g_now;
+        g.step = Step::Ask, g.since = g_now, g.no.clear();
         [[fallthrough]];
     case Step::Ask: {
         hold_outfit(g.model, kit);
         if (g_now - g.since > ASKED)
-            return fail("the game did not take the request");
+            return fail(g.no.empty() ? "the game did not take the request" : g.no.c_str());
         if (!script || crowded())
             return;
         if (!g_key_ok) {
@@ -727,7 +729,7 @@ void step()
         if (pos.x == 0 && pos.y == 0 && pos.z == 0)
             return;
         pos.z -= 1.f;  // a copy is set down a metre above the place asked for
-        if (!spawn_ped(g.model, pos, 0.f, g.task, kit).empty())
+        if (g.no = spawn_ped(g.model, pos, 0.f, g.task, kit); !g.no.empty())
             return;  // (asked again in the next tick)
         g.step = Step::Wait, g.since = g_now;
         return;
@@ -774,13 +776,13 @@ void tick()  // cc_tick, F5 open or closed
         else
             step();
     }
-    if (!g_cc.open || !on_page() || !g_cfg.group_people)
+    if (!g_cc.open || !on_page() || !g_cfg.group_rows)
         page = {};
     unhide();
 }
 void shutdown()  // the mod goes: nothing of it stays (MODMEE_GROUP_LIVE tells the next load what still stands)
 {
-    if (g_group_dirty && !(g_group_was_on && group_picking()) && g_cfg.group_people)
+    if (g_group_dirty && !(g_group_was_on && group_picking()) && g_cfg.group_rows)
         group_list_give();  // a choice of the last second (g_disk ends after this and does what it was given)
     for (Body* b : {&g.made, &g.shown})
         if (here(*b) && exists(b->h)) {

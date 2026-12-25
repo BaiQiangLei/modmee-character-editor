@@ -9,6 +9,8 @@ creator = (src / "creator.inc").read_text()
 lock = cut(creator, "struct CcLock {\n", "// Both runners map keyboard keys to gameplay actions")
 pad = cut(creator, "void cc_pad_toggle()\n", "void cc_toggle()\n")
 head = cut(creator, "void cc_toggle()\n", "    if (!g_cc.open && bs_editor_wait())")
+waits = (src / "core/panel_seen.hpp").is_file()       # 0.42.7: a press while the controls go back is remembered (key_waits)
+story = cut(creator, "modmee::panel::KeyWaits g_key_waits;" if waits else "struct StoryOpen {\n", "\n// ---- the pad (owner 12-09")
 
 program = faults + r"""
 double g_now=100;
@@ -16,7 +18,7 @@ uint64_t clock_ms=100000;
 uint64_t GetTickCount64(){return clock_ms;}
 std::vector<std::string> lines;
 void logf(const char* f,...){char b[700];va_list v;va_start(v,f);vsnprintf(b,sizeof b,f,v);va_end(v);lines.push_back(b);if(getenv("SHOW"))puts(b);}
-struct{bool pad_lock=true,f5_thread_release=true,close_unfreeze=true,f5_lock_free=true;}g_cfg;
+struct{bool pad_lock=true,f5_thread_release=true,close_unfreeze=true,f5_lock_free=true,key_waits=true;int editor_vk=0x74;}g_cfg;
 struct{bool open=false;}g_cc;
 struct{bool running(){return false;}void cancel(){}}importSwitch;
 namespace vise{struct NativeCall{std::vector<uint32_t> in;int out=0;void push_i32(int v){in.push_back(static_cast<uint32_t>(v));}void push_u32(uint32_t v){in.push_back(v);}int return_i32(){return out;}};}
@@ -50,7 +52,15 @@ bool cc_unfreeze_now(const char*){return true;}
 """
 if new:
     program += '#include "core/steady.hpp"\n'
-program += lock + pad + head + r"""
+if waits:
+    program += '#include "core/panel_seen.hpp"\nnamespace panel_says{void nobody(bool){}}\n'
+program += r"""
+using DWORD=uint32_t;using HWND=int;                     // the editor's key while the game says who is played
+HWND GetForegroundWindow(){return 1;}DWORD GetCurrentProcessId(){return 7;}DWORD GetWindowThreadProcessId(HWND,DWORD* p){*p=7;return 1;}
+int g_story_key=0;bool cc_key(int,int,bool){return false;}
+struct{bool on=false;}g_subj;bool g_bs_on=false;uint32_t g_cc_who=1,g_who_played=1;bool who_fresh(){return true;}
+bool in_front=true;bool cc_front(){return in_front;}
+""" + story + lock + pad + head + r"""
     g_cc.open=!g_cc.open;
     cc_pad_toggle();
 }
@@ -58,6 +68,7 @@ program += lock + pad + head + r"""
 void tick(uint32_t on){script=on;clock_ms+=16;g_now+=.016;if(!loading)cc_release_tick();}
 void go(uint32_t on,int ms){for(const uint64_t end=clock_ms+static_cast<uint64_t>(ms);clock_ms<end;)tick(on);}
 void press(uint32_t on){script=on;cc_toggle();}
+void play(uint32_t on,int ms){for(const uint64_t end=clock_ms+static_cast<uint64_t>(ms);clock_ms<end;){tick(on);if(g_story_open.take()&&in_front)press(on);}}   // with the key read, as cc_tick does
 #define SAY(ok,text) do{if(!(ok)){printf("FAIL %s\n",text);return 1;}}while(0)
 int gone(){         // the script that opened it never runs again
     go(1,1000);press(1);SAY(g_cc.open && held_by(1),"it does not open");
@@ -97,6 +108,19 @@ int same(){         // the usual case: the same script opens and closes
     puts("PASS on one script the controls are back in the tick of the close");
     return 0;
 }
+int early(){        // F5 again while the controls are still on their way back (39 such presses in four players' logs)
+    const auto closing=[]{play(1,1000);if(!g_cc.open)press(1);play(2,1000);press(2);return !g_cc.open && held_by(1);};   // the release waits for script 1
+    SAY(closing(),"it does not close");play(2,500);press(2);
+    play(2,300);SAY(!g_cc.open,"it opens while the game still gets its controls back");
+    play(1,100);SAY(g_cc.open,"F5 pressed right after a close does nothing at all");
+    play(1,5000);SAY(g_cc.open,"and closes again by itself");
+    SAY(closing(),"?");press(2);press(2);press(2);play(1,1000);SAY(g_cc.open,"three presses are not one opening");
+    SAY(closing(),"?");press(2);play(2,3500);play(1,500);SAY(!g_cc.open,"a press more than three seconds old opens it by itself");
+    SAY(closing(),"?");press(2);play(2,200);in_front=false;play(2,100);in_front=true;play(1,500);SAY(!g_cc.open,"the player went to another program, and it opens by itself");
+    g_cfg.key_waits=false;SAY(closing(),"?");press(2);play(1,5000);SAY(!g_cc.open,"key_waits=0 is not the old way");
+    puts("PASS a press while the controls go back opens F5 when they are back, within three seconds");
+    return 0;
+}
 int old(){
     g_cfg.f5_lock_free=false;
     go(1,1000);press(1);go(2,1000);press(2);
@@ -105,8 +129,8 @@ int old(){
     return 0;
 }
 int main(int,char** v){
-    const std::map<std::string,int(*)()> t={{"gone",gone},{"rare",rare},{"load",load},{"same",same},{"old",old}};
+    const std::map<std::string,int(*)()> t={{"gone",gone},{"rare",rare},{"load",load},{"same",same},{"early",early},{"old",old}};
     return t.at(v[1])();
 }
 """
-run({"release": (program, [(n,) for n in ("gone", "rare", "load", "same", "old")])})
+run({"release": (program, [(n,) for n in ("gone", "rare", "load", "same", "early", "old")])})

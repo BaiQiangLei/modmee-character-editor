@@ -105,14 +105,14 @@ void wd_press(int act,int arg,int chip){
 }
 ''' + part('wear_ui.inc', 'uint32_t wd_worn_choice(', '// Offer an explicit try-on.') + part(
     'creator.inc', 'bool g_su_preview = true;', '// The game can dress the player independently') + part('creator.inc','void su_wd_touched()', '// shop logic: a wardrobe page'
-) + part('creator.inc', '// shop-ui: a reset waiting for its second press', '#include "finder.inc"') + r'''
+) + part('creator.inc', '// shop-ui: a reset waiting for its second press', '#include "keys_kept.inc"') + r'''
 // ---- the game around the Surprise: the look machines, the editor's copy, the view cover ----
 namespace vise::game {
 uint64_t model_hash64(const char* s){uint64_t h=1469598103934665603ull;while(*s)h=(h^uint8_t(*s++))*1099511628211ull;return h;}
 }
 std::vector<std::pair<std::string,std::string>> g_people={{"test_person_a","Person A"},{"test_person_b","Person B"},{"test_mascot_fan","Mascot Fan"}};
 struct { struct { bool valid() const { return false; } } src; bool ours=false; uint64_t model=0; } g_ol;
-struct { bool enabled=true; } g_cfg;
+struct { bool enabled=true, look_waits=true; } g_cfg;
 std::atomic<int> g_bc_want{-1};
 enum class Stage { Idle, WaitModel, BuildSrc };
 Stage g_stage=Stage::Idle;
@@ -123,6 +123,7 @@ bool hv_on(){return false;}
 bool ol_busy(){return cc_other() && look_pending>=0;}
 bool ol_on(){return cc_other() && look_now>=0;}
 int cc_look_now(){return look_now;}
+int look_before_press(){return cc_look_now();}  // (look_waits.inc: tests/look_waits.py runs it)
 void cc_pick_person(int k){  // as creator.inc: Jason through his look machine (ol_ask), Lucia through her body build
     look_pending=k, look_until=g_now+look_delay;
     if(cc_other()) g_ol.model=vise::game::model_hash64(g_people[k].first.c_str());
@@ -150,7 +151,7 @@ float cc_size_base(){return 1.f;}
 float g_cc_size=0;
 int g_cc_warmth=0, g_cc_skin=0, g_cc_undo_key=0;
 uint32_t g_full_model=0;
-struct Step { bool look_ok=false; };
+struct Step { bool look_ok=false; int look=-1; };
 std::vector<Step> g_cc_undo;
 bool cc_mark(int){g_cc_undo.push_back({});return true;}
 void cc_random_face(){g_cc_undo.push_back({});}

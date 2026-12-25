@@ -25,6 +25,15 @@ def check_catalogue(path):
     raise ValueError("Empty character catalogue (modmee_people.txt)")
 
 
+def check_plugins(root):
+    """The folder an import goes into is the one Modmee's setup filled. A folder above or beside it got no reason at all."""
+    if (root / "modmee.asi").is_file():
+        return
+    require(not (root / "plugins" / "modmee.asi").is_file(),
+            "modmee.asi is one folder deeper. Give --plugins the folder named plugins inside this one")
+    require(False, "There is no modmee.asi in this folder. Give --plugins the plugins folder that Modmee's setup filled")
+
+
 def verify_assets(slot, profile):
     """Check the exact meshes and texture bank the runtime will open."""
     root = slot / "kits/additem-arm3-f"
@@ -77,6 +86,7 @@ def verify_assets(slot, profile):
 
 def verify_slot(slot, profile):
     # A standalone conversion has no game catalogue. A playable slot needs it.
+    require(slot.is_dir(), f"Slot {profile['i']} is empty: no character was imported there")
     check_catalogue(slot / "modmee_people.txt")
     verify_assets(slot, profile)
 

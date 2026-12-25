@@ -6,14 +6,17 @@ kept only "look ?" of them: F5 called it "?", and choosing it said "Base look un
 The production code runs here over small stand-ins: the save (cc_save_to), the list (cc_slots_take), the load (cc_slot_load),
 the record of a person with its adult check (person_save, person_load, src_adult) and the request for Lucia (become_tick).
 The file builds on a tree without the repair too and then tells what is missing there. That the game dresses the character
-in what is asked for here can only be seen in the game."""
+in what is asked for here can only be seen in the game.
+
+A game that ends inside the copy of a record leaves no half record under its name: a second process makes the save and is
+ended by its file-size limit in the middle of the copy. (0.42.5 and 0.42.6 left one, and never copied it again.)"""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 
 from _street import base, src
 
-code = base + r"""
+code = "#include <sys/resource.h>\n#include <sys/wait.h>\n#include <unistd.h>\n" + base + r"""
 // ---- the script
 int failed = 0;
 void check(bool ok, const std::string& what) { std::printf("  %s: %s\n", ok ? "ok" : "FAILED", what.c_str()); failed += !ok; }
@@ -62,6 +65,23 @@ void fresh(uint32_t who) {
     g_cc_note.clear();
 }
 void place(int n, const std::string& rows) { std::ofstream(cc_slot_file(n)) << "# Modmee profile 2\n" << rows << "size 1.0000\n# End Modmee profile 2\n"; cc_slots_scan(); }
+fs::path kept_copy() {  // the copy of a record that belongs to a saved place, under its final name
+    for (auto& e : fs::directory_iterator(g_dir / "modmee_people"))
+        if (e.path().extension() == ".txt" && e.path().filename().string().starts_with("modmee_street_")) return e.path();
+    return {};
+}
+bool ended_inside(uintmax_t bytes, void (*save)()) {  // the game ends while the first file that gets longer is written
+    const pid_t p = fork();
+    if (!p) {
+        rlimit none{0, 0}, cut{bytes, bytes};
+        setrlimit(RLIMIT_CORE, &none);
+        setrlimit(RLIMIT_FSIZE, &cut);
+        save();
+        _exit(0);
+    }
+    int end = 0;
+    return p > 0 && waitpid(p, &end, 0) == p && WIFSIGNALED(end);
+}
 int main(int, char** v) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     g_dir = v[1];
@@ -123,6 +143,29 @@ int main(int, char** v) {
         unknown_model = STREET;
         choose(1);
         check(nobody() && says("does not know them"), w + "a model this game does not have: nobody asked for (" + g_cc_note + ")");
+
+        // Half a copy.
+        fresh(who);
+        take(ANNE);
+        const auto whole = fs::file_size(person_file(STREET));
+        check(ended_inside(whole / 2, [] { cc_slot_new(); }), w + "(the test itself: the second process was ended inside the copy)");
+        check(kept_copy().empty(), w + "the game ends inside the copy of the record: no half record under its name");
+        cc_slot_new();
+        check(!kept_copy().empty() && fs::file_size(kept_copy()) == whole, w + "saved again at the next start: the copy is whole");
+        person_save(BELL);  // somebody else of that model is read since
+        own();
+        choose(1);
+        check(worn() == ANNE.items, w + "and the person comes back (" + g_cc_note + ")");
+        fresh(who);
+        take(ANNE);
+        cc_slot_new();
+        fs::resize_file(kept_copy(), whole / 2);  // as 0.42.5 and 0.42.6 could leave it
+        cc_slot_new();
+        check(fs::file_size(kept_copy()) == whole, w + "half a copy from before: the next save makes it whole");
+        person_save(BELL);
+        own();
+        choose(1);
+        check(worn() == ANNE.items, w + "and the place saved before brings the person back as well (" + g_cc_note + ")");
 
         // Adults only: the record is checked at the save and at the load, a kept copy like any other.
         fresh(who);

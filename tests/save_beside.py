@@ -10,6 +10,7 @@ import re
 import subprocess
 
 import _in_time
+import _slots
 
 root = Path(__file__).resolve().parents[1]
 src = root / "source" / "src"
@@ -47,6 +48,7 @@ stand_in = r"""
 #include "core/body_finish.hpp"
 #include "core/document.hpp"
 """ + ('#include "core/file_lane.hpp"\n' if new else "") + r"""
+""" + _slots.IDLE + r"""
 namespace finish = modmee::finish;
 namespace fs = std::filesystem;
 using DWORD = unsigned long;

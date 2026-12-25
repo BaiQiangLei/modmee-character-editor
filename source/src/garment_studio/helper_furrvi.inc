@@ -64,10 +64,11 @@ int furrvi_first(const Args& a, const fs::path& plugins, const fs::path& jobdir,
         log_line("furrvi: the model of a VicePeds character was taken out of its file");
         return -1;
     }
-    const fs::path python = tool_path("MODMEE_MODEL_PYTHON"), pack = tool_path("MODMEE_CHARACTER_PACK"), rig = tool_path("MODMEE_FR1_RIG");
+    const tools::Found set = tools::find(plugins, tool_path("MODMEE_MODEL_PYTHON"), tool_path("MODMEE_CHARACTER_PACK"), tool_path("MODMEE_FR1_RIG"));
+    const fs::path &python = set.python, &pack = set.pack, &rig = set.rig;
     std::error_code ec;
-    if (a.get("--rig-mode") != "skin" || ext != ".glb" || !src.is_absolute() || !jobdir.is_absolute() || !plugins.is_absolute() || is_link(plugins) || !python.is_absolute() ||
-        !fs::is_regular_file(python, ec) || !rig.is_absolute() || is_link(rig) || !fs::is_directory(rig, ec) || !pack_takes(pack, "--finished"))
+    if (a.get("--rig-mode") != "skin" || ext != ".glb" || !src.is_absolute() || !jobdir.is_absolute() || !plugins.is_absolute() || is_link(plugins) || !set.wrong.empty() ||
+        !fs::is_regular_file(python, ec) || !fs::is_directory(rig, ec) || is_link(rig) || !pack_takes(pack, "--finished"))
         return -1;
     uint64_t size = 0;
     if (pipe::file_sha256(src, size) != a.get("--sha"))

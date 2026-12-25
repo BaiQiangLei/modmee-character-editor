@@ -5,7 +5,7 @@ import json
 import os
 import uuid
 
-from bundle import digest, filehash, validate, LIMIT
+from bundle import digest, filehash, patient, validate, LIMIT
 from inputs import local, safe_path
 from previews import check, processes
 
@@ -89,7 +89,7 @@ def write_pack(plugins,data,entry,snapshot,partial):
                         os.fsync(out.fileno())
                     if filehash(part)!=before:
                         raise IOError('Backup verification failed')
-                    part.rename(backup)
+                    patient(part.rename,backup)
                 finally:
                     part.unlink(missing_ok=True)
             if filehash(backup)!=before:
@@ -98,7 +98,7 @@ def write_pack(plugins,data,entry,snapshot,partial):
         if (filehash(target) if target.exists() else None)!=before:
             raise IOError('Local pictures changed. Try again.')
         check(snapshot,set())
-        os.replace(tmp,target)
+        patient(tmp.replace,target)
     finally:
         tmp.unlink(missing_ok=True)
     print('Preview checkpoint' if partial else 'Installed',entry['count'],'local pictures. Open F5 on your next launch.')

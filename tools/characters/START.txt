@@ -1,5 +1,5 @@
-Modmee character tools 0.42.6
-Windows x64   |   for Modmee Character Editor 0.42.6   |   GPL-3.0
+Modmee character tools 0.42.7
+Windows x64   |   for Modmee Character Editor 0.42.7   |   GPL-3.0
 
 What this is for
 
@@ -11,25 +11,31 @@ this download. Characters that you already imported keep working too.
 
 What you need
 
-* Modmee 0.42.6, installed with its own setup.
+* Modmee 0.42.7, installed with its own setup.
 * 64-bit Python 3.12 with NumPy, SciPy and Pillow.
-* Six decoded files of your own game, version 1.0.2.1. They are listed in
-  tools\characters\README.md. No game files come with Modmee.
+* Six files of your own game, version 1.0.2.1. Modmee reads them out of the
+  game with your vicerpf.exe, see step 3. No game files come with Modmee.
 
 Set up
 
 1. Unpack this whole ZIP into a new folder of its own, for example
    D:\ModmeeCharacterTools. Copy nothing of it into the game or the VISE
    folder: the tools take the character.bin of their own folder.
-2. Install the Python packages:
-   py -3.12 -m pip install "numpy>=2" "scipy>=1.13" "Pillow>=12"
-3. For F5, set these three user environment variables to full paths. Then
-   start the launcher again.
-   MODMEE_MODEL_PYTHON    the python.exe with these packages
+2. Give the tools a Python environment of their own. Packages in your user
+   folder do not count.
+   py -3.12 -m venv D:\ModmeePython
+   D:\ModmeePython\Scripts\python.exe -m pip install "numpy>=2" "scipy>=1.13" "Pillow>=12"
+3. In F5 open Clothes > Custom clothing > Game files and choose "Read them
+   with my vicerpf.exe", once. The six files are then in the plugins folder,
+   in modmee_garments\reference.
+4. For F5, set these user environment variables to full paths. Then start
+   the launcher again. When one of them is wrong, F5 says which.
+   MODMEE_MODEL_PYTHON    D:\ModmeePython\Scripts\python.exe
    MODMEE_CHARACTER_PACK  tools\characters\pack.py in this folder
-   MODMEE_FR1_RIG         the folder with the six decoded files
-4. Or run the tools by hand. This looks at a model and changes nothing:
-   py -3.12 -IB tools\characters\pack.py hero.glb --rig D:\Models\FR1 --check
+   MODMEE_FR1_RIG         only for a folder of your own with the six files.
+                          An older Modmee needs it: the folder of step 3
+5. Or run the tools by hand. This looks at a model and changes nothing:
+   D:\ModmeePython\Scripts\python.exe -IB tools\characters\pack.py hero.glb --rig D:\Games\VISE\plugins\modmee_garments\reference --check
 
 tools\characters\README.md has all commands. Imports are experimental. Back
 up your saves and your VISE folder before the first one.
@@ -52,4 +58,4 @@ https://github.com/Modmee/modmee-character-editor/issues/116
 
 SHA256SUMS.txt lists the checksum of every file in this ZIP. License texts
 are under Licenses. The source of this version:
-https://github.com/Modmee/modmee-character-editor/tree/v0.42.6
+https://github.com/Modmee/modmee-character-editor/tree/v0.42.7

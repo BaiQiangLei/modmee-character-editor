@@ -3,6 +3,7 @@
 #include "catalog.hpp"
 #include "delivery.hpp"
 #include "gltfzip.hpp"
+#include "store_room.hpp"
 #include "../garment_studio/gs_pipeline.hpp"
 
 namespace mgs::models {
@@ -72,7 +73,7 @@ inline gtafits::Picture renderAvatar(const std::vector<uint8_t>& data,const Job&
 }
 inline fs::path cacheFile(const fs::path& plugins,const string& sha){
     if(!lib::hex64s(sha))fail("Invalid download hash.");
-    return lib::root(plugins)/"sketchfab"/sha/"model.glb";
+    return storeOf(plugins)/sha/"model.glb";
 }
 inline string saveSketchfab(const fs::path& plugins,const Card& c,const std::vector<uint8_t>& data,const Job& job){
     if(!c.block.empty()||!ident(c.id,false)||plugins.empty())fail("Not eligible for import.");
@@ -85,9 +86,16 @@ inline string saveSketchfab(const fs::path& plugins,const Card& c,const std::vec
         if(p!=dir)fs::create_directories(p);
     }
     string notice="Provided by Sketchfab\n"+c.credit()+"\n"+c.conditions+"\nSHA-256 "+sha+"\n";
+    // 0.42.7: a folder that has lost its model gets it again. Until 0.42.6 it refused this very model for good.
+    const bool lost=fs::is_directory(dir)&&!is_link(dest)&&!fs::exists(dest);
+    if(lost){
+        needRoom(plugins,data.size());
+        write_file_atomic(dest,data);
+    }
     if(fs::exists(dir)){
         if(is_link(dest)||sha256_hex(read_file(dest,MaxModel))!=sha)
             fail("Cached model changed. Check the matching Sketchfab hash folder.");
+        if(const auto first=dir/"CREDIT.txt";lost&&!is_link(first)&&!fs::exists(first))write_text_atomic(first,notice);
         // Preserve the first notice. Other listings or updated terms can refer to identical bytes.
         if(read_text(dir/"CREDIT.txt",4096)!=notice){
             auto extra=dir/("CREDIT-"+c.fingerprint()+".txt");
@@ -98,23 +106,16 @@ inline string saveSketchfab(const fs::path& plugins,const Card& c,const std::vec
         }
         return sha;
     }
-    size_t count=0;
-    uint64_t bytes=data.size();
-    for(auto& x:fs::directory_iterator(cache)){
-        if(is_link(x.path()))fail("Move linked entries out of the Sketchfab cache.");
-        if(x.is_regular_file()||u8(x.path().filename()).starts_with("incoming-"))continue;
-        if(!x.is_directory()||!lib::hex64s(u8(x.path().filename())))fail("Unexpected folder in Sketchfab cache.");
-        if(++count>63)fail("Check the Sketchfab cache (64 entries max).");
-        auto file=x.path()/"model.glb";
-        if(is_link(file)||!fs::is_regular_file(file)||fs::file_size(file)>MaxModel)fail("Invalid cache entry.");
-        bytes+=fs::file_size(file);
-    }
-    if(bytes>1024ull*1024*1024)fail("Sketchfab cache full (1 GiB). Move unused models first.");
-    auto stage=cache.parent_path()/("incoming-sketchfab-"+lib::stamp());
+    needRoom(plugins,data.size());
+    auto stage=cache.parent_path()/(lib::INCOMING+lib::stamp());
     if(!fs::create_directory(stage))fail("Cannot stage the model.");
     write_text_atomic(stage/"CREDIT.txt",notice);
     write_file_atomic(stage/"model.glb",data);
-    fs::rename(stage,dir);
+    if(!putInPlace(stage,dir)){
+        std::error_code ec;
+        fs::remove_all(stage,ec);  // (what cannot go now goes with the first look of a later session: lib::clean_incoming)
+        fail(StoreHeld);
+    }
     return sha;
 }
 template<class Hub> Page browse(Transport& net,Hub hub,const string& query,int filter,const string& cursor,const Job& job){

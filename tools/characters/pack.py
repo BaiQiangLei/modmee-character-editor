@@ -5,6 +5,9 @@ if __name__=='__main__' and '--browser-job' in sys.argv and sys.version_info<(3,
     raise SystemExit('Import failed - Use 64-bit Python 3.12 with NumPy, SciPy and Pillow')
 ROOT=Path(__file__).resolve().parent
 sys.path[:0]=[str(ROOT),str(ROOT.parent)]
+if __name__=='__main__':
+    import needs
+    needs.check('--browser-job' in sys.argv)
 from gta6imp import writer as W, wctexture as T
 from gta6imp.name64 import name64
 from tools import wholechar, custom_rig, simplify, verify_wholechar, model_palette
@@ -195,7 +198,7 @@ def joint_map(items):
 
 
 def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None,clothes=(),smooth_weights=False,legacy_layout=False,finished=False):
-    from material_colours import apply
+    from material_colours import apply,no_material
     from prepare_character import read,write
     require(model.suffix.lower() in ('.glb','.gltf','.vrm'),'Choose a GLB, glTF or VRM')
     require(not (edits and png),'A replacement atlas covers all material edits')
@@ -205,7 +208,7 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None
         if pending:
             doc,buf=read(source)
             available=model_palette.catalog(doc,custom_rig.scene_graph(doc)[2])
-            require(pending.keys()<=available.keys(),'Unknown material')
+            require(pending.keys()<=available.keys(),no_material(pending,{k:(v['colour'],v['name']) for k,v in available.items()}))
             changes={int(k):v for k,v in pending.items() if available[k]['texture']}
             if changes:
                 apply(doc,buf,changes)
@@ -324,11 +327,11 @@ def check_duplicate(folder,credit):
         raise ValueError(f'Already imported in slot {i}. Use Imported characters after restarting')
 
 def preflight_rig(rig):
-    from gta6imp.autofit import REFERENCES
+    from gta6imp.autofit import REFERENCES,absent,other_version
     for name,(_,digest) in REFERENCES.items():
         ref=next((d/(name+'.zdd') for d in (rig,rig/'bodysrc-fr1') if (d/(name+'.zdd')).is_file()),None)
-        require(ref is not None and not ref.is_symlink() and ref.stat().st_size<=2<<20 and
-                sha(ref.read_bytes()).upper()==digest,'Missing or incompatible decoded FR1 reference '+name+'.zdd')
+        require(ref is not None and not ref.is_symlink(),absent(name,True))
+        require(ref.stat().st_size<=2<<20 and sha(ref.read_bytes()).upper()==digest,other_version(name))
 
 def main():
     if not __debug__:raise ValueError('Run without -O to enable verification')
@@ -389,6 +392,7 @@ def main():
         if not args.plugins or any(v for k,v in vars(args).items() if k not in ('plugins','refresh_slot')) or args.select is not None:
             parser.error('Use --refresh-slot with --plugins only')
         root=args.plugins.resolve(strict=True)
+        installation.check_plugins(root)
         backup=installation.refresh_slot(root/'modmee_characters',slots()[args.refresh_slot],module_template(root))
         print('Updated module. Backup saved at',backup) if backup else print('Module already current.')
         return
@@ -436,9 +440,12 @@ def main():
         require(args.select is None,'Choose check or select')
         with tempfile.TemporaryDirectory() as tmp:
             convert(prepare_source(Path(tmp),None),args.rig,Path(tmp),slots()[0],args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights,args.legacy_layout,args.finished)
+        if not (ROOT.parent.parent/'character.bin').is_file():
+            print('Note: these tools have no character.bin. An import needs it: unpack their whole download once more into a new folder.')
         return
     if not args.plugins:parser.error('Supply --plugins for installation or selection')
     root=args.plugins.resolve(strict=True)
+    installation.check_plugins(root)
     folder=root/'modmee_characters'
     if args.select is not None:
         require(not args.model,'Choose import or select')

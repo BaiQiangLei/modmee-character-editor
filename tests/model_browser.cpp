@@ -619,6 +619,43 @@ int main(int argc,char** argv){
         reach(1);reply.file={};turn();assert(!b.busy&&b.message=="Incomplete browser response."&&forgotten.empty());
         reach(3);reply.cards[0].title="Another";turn();assert(!b.busy&&b.message=="The selection changed. Search again."&&b.open&&forgotten.size()==1);
         reach(3);reply.sha="../x";turn();assert(!b.busy&&b.message=="No checked GLB was returned."&&b.open&&forgotten.size()==1);
+        // 0.42.7: the file is there and checked, only the last step was refused. Retry does that step again with the same folder: no
+        // sign-in, no listing, no address, no download. It works as often as needed, and then the folder goes.
+        {
+            const string held=mb::StoreHeld;
+            const auto refusedStep=[&]{
+                status=2;failure=held;turn();
+                assert(!b.busy&&b.kept&&b.message==held&&shows(held)&&position(Retry)>=0&&position(Load)>=0&&b.selected==0&&b.part==Part::None&&forgotten.empty());
+            };
+            reach(3);const auto folder=b.folder;const auto asked=lastArgs;
+            for(int again=0;again<2;++again){
+                refusedStep();
+                jobs.clear();programs=0;lastArgs.clear();status=0;
+                const auto signedIn=std::exchange(b.expiry,0);click(Retry);b.expiry=signedIn;  // (the sign-in may have run out meanwhile)
+                assert(b.busy&&!b.kept&&b.part==Part::Unpack&&!b.inside&&programs==1&&jobs.empty()&&lastArgs==asked&&b.folder==folder&&forgotten.empty()&&b.message.empty());
+                assert(position(Stop)>=0&&position(Retry)<0);
+            }
+            status=1;failure="models";turn();
+            assert(!b.open&&g_studio.run==ui::Run::Inspect&&forgotten==std::vector<fs::path>{folder});
+            // Another end of the second try is an end like any other.
+            reach(3);refusedStep();status=0;click(Retry);status=2;failure="Listing changed. Search again to review.";turn();
+            assert(!b.busy&&!b.kept&&b.message==failure&&position(Retry)<0&&forgotten.size()==1);
+            reach(3);refusedStep();status=0;click(Retry);runner.cancelled=false;click(Stop);assert(runner.cancelled);status=1;turn();
+            assert(!b.busy&&!b.kept&&b.message=="Cancelled."&&forgotten.size()==1);
+            reach(3);refusedStep();noProgram=true;click(Retry);noProgram=false;
+            assert(!b.busy&&!b.kept&&!b.message.empty()&&b.message!=held&&position(Retry)<0&&position(Load)>=0&&forgotten.size()==1);
+            // Nobody waits for the file any more: another press, the import from its start, F5 closed.
+            reach(3);refusedStep();click(Back);assert(!b.kept&&forgotten.size()==1&&b.selected<0);
+            reach(3);refusedStep();const auto left=b.folder;status=1;jobs.clear();click(Load);
+            assert(b.busy&&!b.kept&&b.part==Part::Listing&&jobs.size()==1&&forgotten==std::vector<fs::path>{left});
+            reach(3);refusedStep();g_cc.open=false;turn();assert(!b.open&&forgotten.size()==1);
+            // The same words from another part keep nothing, and a cancelled last step keeps nothing either.
+            reach(2);status=2;failure=held;turn();assert(!b.busy&&!b.kept&&position(Retry)<0&&forgotten.size()==1);
+            reach(3);click(Stop);status=2;failure=held;turn();assert(!b.busy&&!b.kept&&b.message=="Cancelled."&&forgotten.size()==1);
+        }
+        // The listing and the file are asked for with the place of the store and the model, so that room is asked for first.
+        reach(0);assert(jobs[0].ask.plugins==root&&jobs[0].ask.id==c.id);
+        reach(2);assert(jobs[0].ask.what==mb::inside::Ask::File&&jobs[0].ask.plugins==root&&jobs[0].ask.id==c.id);
         // Four requests nobody waits for any more hold a download up as well.
         fresh();turn();
         {

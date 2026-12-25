@@ -8,13 +8,27 @@ On Windows the browser can hand off from its first process to another one. The r
 
 The installer processes watches, necklaces, earrings, bracelets and rings before the remaining story wardrobe. The catalogue pictures represent the item and colour. Different wear states may share one image. Hair uses a neutral head. Some NPC-only items, tattoos and other unsupported styles keep their labels. Geometry, lighting, patterns and colour can differ from the game.
 
-**Pause** stops the worker. Run **Build pictures** again to reuse verified checkpoints. A game or runner detected by executable name also stops the worker. A renamed executable may go undetected. Keep the launcher closed. A partial run may leave scratch files under `%LOCALAPPDATA%\Modmee\LocalCards`. The cache includes private game-derived data. Do not share that folder or a generated picture pack.
+**Pause** stops the worker. Run **Build pictures** again to reuse verified checkpoints. A game or runner detected by executable name also stops the worker. A renamed executable may go undetected. Keep the launcher closed. A stopped run leaves scratch files under `%LOCALAPPDATA%\Modmee\LocalCards`; the next run deletes them. The cache includes private game-derived data. Do not share that folder or a generated picture pack.
 
 On success, the tool publishes a checked pack to `plugins\modmee_thumbs\stock.msc` beside the installed editor. A previous pack is preserved as `stock-<sha256>.bak`. The installer’s plugin Undo leaves user-generated files alone. To restore an older pack, close the game, preserve the current file and copy the selected backup to `stock.msc`. Start the game and open F5. **Settings → Pictures → Local item pictures** controls display. The default `stock_cards=2` uses stock cards first. Use 1 for older body pictures first or 0 to ignore stock cards.
 
+## What is used again
+
+Every picture lies in the private cache with its checksum. Its key holds what changes the picture and nothing else: the game's files, Three.js, the way it is drawn, and its item with colour and mesh. An update of setup, Edge, Chrome, Node or Python draws nothing again, and neither does a better name for an item.
+
+The first build after 0.42.6 looks for the pictures of 0.37.1 to 0.42.6. It takes over each one that still matches its checksum and is a whole picture. The old folders stay as they are. When the browser was updated in between, the name of an old folder no longer shows which game its pictures belong to. Then they are only taken when the cache knows one game folder and the pictures are not older than the index of that game.
+
+A damaged or missing picture is drawn again, alone. When the game's files change or you move them, the index and all pictures are made again.
+
+A build that stopped inside the index goes on with the step it was in. The unfinished files of that step move to a folder `index\unused-...` in the cache. The 20 GiB of free space are only needed while the index is made. Drawing needs 8 GiB.
+
+When a build is finished, the tool deletes index files it had put aside and the packs of other versions. Such a pack can be put together again from the pictures. The pictures themselves stay, and so does the index of another game folder.
+
+To draw all pictures again, close setup and delete `cards` and `packs` in the cache.
+
 ## If rendering stops
 
-Preview fix 1 retries the same exported batch in software mode, then tries another detected browser if available. The next batch starts with the last working choice. An explicit `--browser` restricts retries to that executable. Browser profiles are temporary. If rendering still stops, record the browser, mode and first error shown in the installer. Keep your local cache. Updated scripts can cause pictures to rebuild while retaining the verified game index.
+Preview fix 1 retries the same exported batch in software mode, then tries another detected browser if available. The next batch starts with the last working choice. An explicit `--browser` restricts retries to that executable. Browser profiles are temporary. If rendering still stops, record the browser, mode and first error shown in the installer. Keep your local cache: finished pictures are used again.
 
 ## If a download stops
 

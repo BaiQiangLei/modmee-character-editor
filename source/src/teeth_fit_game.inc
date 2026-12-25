@@ -13,6 +13,10 @@
 //  - headmesh (12-15, head_mesh=1): a head the finder does not list (NPC heads: test22/23) is read off the body itself
 //    (facemesh.inc fm_worn_head, tf_worn_mesh) and measured like a listed one; only while (or when) it cannot be read does
 //    the story head of its sex stand in (T-HB5). head_mesh=2: the model-space variant (T-HM2b); teeth_tuck (T-HM4).
+//  - 0.42.7 (look_teeth=1, off, GUESS T-HB7, issue #137): a whole look of the other sex brings its own teeth along with its
+//    head. Those are made for her head and not for Jason's: they are fitted against the story head they were made for
+//    (tf_teeth_ref), and stay where they are while that one has not been measured. With 0 every head is measured against
+//    the wearer's own one, whoever the teeth are from.
 // Also: facecopy::g_head_keys (face_copy.inc) follows head_bones - Lucia's head size, ear and teeth sliders rest under
 // a copied head and come back with her own (the copy's "before").
 // ------------------------------------------------------------------------------------------------
@@ -43,6 +47,8 @@ struct TfState {
                                 // as tries, every 5 s, at most TF_MESH_WAITS
     double mesh_next = 0;
     std::string mesh_why;       // the last read's "not found" reason
+    int teeth = -1;             // look_teeth: whose teeth the played body wears (TF_TEETH_..., read once a second)
+    double teeth_next = 0;
 } g_tf;
 constexpr int TF_MESH_TRIES = 12;  // headmesh: once a second for 5 s, then every 5 s (about 40 s), then the stand-in stays
 constexpr int TF_MESH_WAITS = 60;  // headmesh: while only the own head is on the body, every 5 s for 5 minutes
@@ -50,6 +56,29 @@ constexpr int TF_MESH_WAITS = 60;  // headmesh: while only the own head is on th
 // head's mesh and the fit waited forever without a word. Set by plugin.cpp (null in the offline harness): whether the played
 // body wears a head that is not its own story head.
 bool (*g_tf_worn_foreign)(int w) = nullptr;
+// look_teeth (0.42.7): whose teeth the played body wears, read off its pieces. Set by plugin.cpp (null in the offline
+// harness: nobody's, the wearer's own head stays the measure).
+constexpr int TF_TEETH_NONE = -1, TF_TEETH_LUCIA = 0, TF_TEETH_JASON = 1, TF_TEETH_OTHER = 2;
+int (*g_tf_worn_teeth)() = nullptr;
+int tf_teeth_piece(uint32_t h, uint32_t place)
+{
+    return h == 0x9a20772d ? TF_TEETH_LUCIA : h == 0x9bb292b4 ? TF_TEETH_JASON : h && place == facecopy::P_TEETH ? TF_TEETH_OTHER : TF_TEETH_NONE;
+}
+// The story head (0 Lucia's, 1 Jason's) whose mouth the worn teeth are made for: the wearer's own (w) while they wear their
+// own teeth, or while nobody can say; the other one's for the other one's teeth; for teeth of neither, the story head of the
+// look's sex (1 a woman's, 2 a man's).
+int tf_teeth_ref(int w, int sex)
+{
+    if (!g_cfg.look_teeth || !g_tf_worn_teeth)
+        return w;
+    if (g_now >= g_tf.teeth_next) {
+        g_tf.teeth_next = g_now + 1.0;
+        g_tf.teeth = g_tf_worn_teeth();
+    }
+    if (g_tf.teeth == TF_TEETH_LUCIA || g_tf.teeth == TF_TEETH_JASON)
+        return g_tf.teeth;
+    return g_tf.teeth == TF_TEETH_OTHER && (sex == 1 || sex == 2) ? sex - 1 : w;
+}
 // headmesh (12-15): the bodies whose head is read (the body in the editor, then the played one: player_ptr, real_player_ptr)
 uintptr_t player_ptr();
 uintptr_t real_player_ptr();
@@ -246,6 +275,7 @@ void tf_tick()
         g_tf.key_at = g_now, g_tf.foreign = false, g_tf.foreign_next = 0;
         g_tf.worn_at = 0;
         g_tf.mesh = false, g_tf.mesh_tries = 0, g_tf.mesh_waits = 0, g_tf.mesh_next = g_now + 2.0, g_tf.mesh_why.clear();
+        g_tf.teeth = TF_TEETH_NONE, g_tf.teeth_next = 0;
         if (key.empty())
             tf_off(whoName + "'s own head again - the teeth back where the game puts them");
     }
@@ -267,6 +297,17 @@ void tf_tick()
         }
         b = nullptr;  // the body wears the copied head, but its mesh is not one the finder knows: as a head not in memory (below)
     }
+    // look_teeth (0.42.7): the story head the worn teeth are made for - the wearer's own (r == w), but for a whole look that
+    // brought its own teeth
+    const int r = tf_teeth_ref(w, sex);
+    const std::string refName = FM_WHO[r];
+    if (r != w && !g_tf.own[r].ok) {
+        tf_off(name + "'s teeth came with the head and are made for a " + (r ? "man's" : "woman's") + " head; " + refName +
+               "'s own has not been in memory since the game started, so there is nothing to measure them against - they stay where "
+               "the game puts them (GUESS T-HB7, look_teeth=1)");
+        g_tf.note = "Teeth: " + name + "'s own came with the head - they sit where the game puts them.";
+        return;
+    }
     // headmesh: a head the finder does not list is read off the body itself (g_tf.worn, g_tf.mesh) and fitted below like a
     // listed head; until (or unless) it is, the search and the stand-in below
     if (!b && !tf_worn_mesh(w, name, whoName)) {
@@ -282,8 +323,8 @@ void tf_tick()
         // GUESS (T-HB5): until (or unless) that head can be measured, the story head of its sex stands in for it - Jason's
         // for a man's head, Lucia's for a woman's (heads of one sex are closer to each other than to the other's)
         const int sw = sex == 2 ? 1 : sex == 1 ? 0 : -1;
-        if (sw >= 0 && g_tf.own[sw].ok && g_tf.own[w].ok && (!g_tf.on || g_tf.proxy || g_tf.head != name)) {
-            teethfit::Fit f = sw == w ? teethfit::Fit{} : teethfit::fit(g_tf.own[w], g_tf.own[sw]);
+        if (sw >= 0 && g_tf.own[sw].ok && g_tf.own[r].ok && (!g_tf.on || g_tf.proxy || g_tf.head != name)) {
+            teethfit::Fit f = sw == r ? teethfit::Fit{} : teethfit::fit(g_tf.own[r], g_tf.own[sw]);
             if (g_cfg.teeth_tuck == 2)  // test29: teeth_tuck=2 tucks them in for a head that is not measured too (GUESS T-HM4)
                 teethfit::tuck(f, 2);
             if (!g_tf.on || !f.close_to(g_tf.fit) || g_tf.head != name) {
@@ -291,7 +332,7 @@ void tf_tick()
                 g_fs_dirty = true;
                 ++g_tf_gen;
                 tf_say(name + "'s head is not measurable yet - " + std::string(FM_WHO[sw]) + "'s head stands in for a " + (sex == 2 ? "man's" : "woman's") +
-                       " head (GUESS T-HB5): " + teethfit::describe(FM_WHO[sw], whoName, f));
+                       " head (GUESS T-HB5): " + teethfit::describe(FM_WHO[sw], refName, f));
             }
         }
         if (g_tf.scans >= 4 && g_now >= g_tf.next_scan && (!g_cfg.head_mesh || g_tf.mesh_tries >= TF_MESH_TRIES))
@@ -314,14 +355,14 @@ void tf_tick()
         g_tf.note = "Teeth: " + name + "'s head could not be measured - use the sliders.";
         return;
     }
-    if (!g_tf.own[w].ok) {
+    if (!g_tf.own[r].ok) {
         tf_off(whoName + "'s own head has not been in memory since the game started - nothing to measure the mouth against yet; the teeth stay "
                          "(GUESS T-HB1: put " + whoName + "'s own head on once, then the copy again)");
         g_tf.note = "Teeth: " + whoName + "'s own head is not measured yet - put it on once (Undo), then the copy again.";
         return;
     }
     // head_mesh=2 (GUESS T-HM2b): where the worn head's mouth sits in the body's model space; else from the eye lines (T-HB2)
-    teethfit::Fit f = g_cfg.head_mesh == 2 ? teethfit::fit_abs(g_tf.own[w], g_tf.worn) : teethfit::fit(g_tf.own[w], g_tf.worn);
+    teethfit::Fit f = g_cfg.head_mesh == 2 ? teethfit::fit_abs(g_tf.own[r], g_tf.worn) : teethfit::fit(g_tf.own[r], g_tf.worn);
     teethfit::tuck(f, g_cfg.teeth_tuck);  // GUESS T-HM4 (teeth_tuck=0: never)
     if (!g_tf.on || g_tf.proxy || !f.close_to(g_tf.fit) || g_tf.head != name) {
         g_tf.fit = f, g_tf.on = true, g_tf.head = name, g_tf.proxy = false;
@@ -329,17 +370,19 @@ void tf_tick()
         ++g_tf_gen;
         std::string how = g_cfg.head_mesh == 2 ? "GUESS T-HM2b: where the two mouths sit in the body's model space" : "GUESS T-HB2: eye line to mouth";
         how += g_tf.mesh ? ", T-HM1: measured from the mesh the body wears" : ", measured from the two head meshes";
-        std::string line = teethfit::describe(name, whoName, f) + " (" + how + ")";
+        if (r != w)
+            how += ", GUESS T-HB7: the teeth came with the head, so " + refName + "'s head is the measure and not " + whoName + "'s";
+        std::string line = teethfit::describe(name, refName, f) + " (" + how + ")";
         if (g_cfg.head_mesh == 2)  // (describe says "from the eye line": not this variant's way)
             if (const size_t at = line.find(" (from the eye line)"); at != std::string::npos)
                 line.replace(at, 20, " (where they sit)");
         tf_say(line);
         if (f.capped && f.tuck == 0)
-            tf_say(name + "'s mouth is more than 15 mm from where " + whoName + "'s teeth can follow - they may still show (teeth_tuck=1 in modmee.ini "
+            tf_say(name + "'s mouth is more than 15 mm from where " + refName + "'s teeth can follow - they may still show (teeth_tuck=1 in modmee.ini "
                    "makes them smaller inside the closed mouth then, GUESS T-HM4; or the Teeth sliders)");
     }
     const std::string from = g_tf.mesh ? ", measured on the head worn" : "";
     g_tf.note = f.on() ? "Teeth: Auto fits them to " + name + "'s mouth (" + teethfit::say_move(0.5f * (f.top_up + f.bot_up), 0.5f * (f.top_fwd + f.bot_fwd)) +
-                             " than " + whoName + "'s own" + from + ")." + (f.tuck != 0 ? " Tucked in smaller (teeth_tuck)." : "")
-                       : "Teeth: " + name + "'s mouth is where " + whoName + "'s is - nothing to move" + from + ".";
+                             " than " + refName + "'s own" + from + ")." + (f.tuck != 0 ? " Tucked in smaller (teeth_tuck)." : "")
+                       : "Teeth: " + name + "'s mouth is where " + refName + "'s is - nothing to move" + from + ".";
 }

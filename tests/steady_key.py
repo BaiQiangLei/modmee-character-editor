@@ -44,6 +44,8 @@ void cc_ev(int,int){}
 """
 if new:
     program += '#include "core/steady.hpp"\n'
+if (src / "core/panel_seen.hpp").is_file():
+    program += '#include "core/panel_seen.hpp"\nnamespace panel_says{void nobody(bool){}}\nbool cc_release_pending(){return false;}\n'
 program += keys + front + hook + r"""
 void cc_tick(){
 """ + press + r"""

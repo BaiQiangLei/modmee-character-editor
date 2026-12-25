@@ -1,6 +1,6 @@
-// Jason's own eyes with a chosen colour: a private eye piece that names the coloured picture itself (0.42.6, modmee.ini
-// eye_jason, GUESS: not seen in the game yet). Memory layout and rules only: no address of the game and no engine call in
-// here, every read goes through the caller's Mem. tests/own_eyes.py runs it on a table of its own. The game side: own_eyes.inc.
+// Jason's own eyes with a chosen colour: a private eye piece that names the coloured picture itself (modmee.ini jason_eyes, which
+// was eye_jason in 0.42.6). Memory layout and rules only: no address of the game and no engine call in here, every read goes
+// through the caller's Mem. tests/own_eyes.py runs it on a table of its own. The game side: own_eyes.inc.
 //
 // Why: Modmee puts a chosen colour on the material of the eyes that are drawn. On Lucia, and on Jason with a copied head,
 // that shows. On Jason's own eyes it never did, in no picture, although the game notes that it draws with that material and
@@ -38,11 +38,11 @@ constexpr uint32_t plain(uint32_t h) { return ours(h) ? OWN : h; }
 
 // A list as the game holds it -> as Modmee knows it: his own eye item in the place of ours, once. Returns the new length.
 template <class T>
-uint32_t hide(T* list, uint32_t n)
+uint32_t hide(T* list, uint32_t n, uint32_t eyes = OWN)
 {
     bool own = false;
     for (uint32_t i = 0; i < n; ++i)
-        own |= list[i].h == OWN;
+        own |= list[i].h == eyes;
     uint32_t w = 0;
     for (uint32_t i = 0; i < n; ++i) {
         T x = list[i];
@@ -50,7 +50,7 @@ uint32_t hide(T* list, uint32_t n)
             if (own)
                 continue;
             own = true;
-            x.h = OWN, x.v = BASE;
+            x.h = eyes, x.v = BASE;
         }
         list[w++] = x;
     }

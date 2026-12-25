@@ -39,7 +39,9 @@
 . They rest while a person nearby wears the same head, so nobody else's face changes.	。附近有人佩戴同一个头部时，它们会暂停，这样别人的脸就不会改变。
 0 matches in this feed. Clear the search or choose another feed.	此列表中没有匹配项。清除搜索或选择其他列表。
 1 s after the close he is still frozen	关闭 1 秒后他仍然僵住
+100% fits the game's window. Smaller leaves more of the picture free, larger is easier to read.	100% 适合游戏窗口。调小可露出更多画面，调大更容易阅读。
 16 iris pools this session already (restart the game for more colours)	本次已用 16 个虹膜颜色池（重启游戏可获得更多颜色）
+64 downloaded models are the most Modmee keeps. Move one you no longer need out of plugins\modmee_garments\sketchfab, then try again.	Modmee 最多保留 64 个已下载的模型。请把不再需要的模型移出 plugins\modmee_garments\sketchfab，然后重试。
 64 tattoo layers selected. Remove a design before adding another.	已选择 64 个纹身图层。添加另一个前请先移除一个图案。
 : NOT composed, the list's base differs - the tick puts it on after	：未组合，列表的基础项不同——tick 之后会套用
 : a slot was taken by the game during the swap (given back)	：交换期间游戏占用了某个存档位（已归还）
@@ -63,6 +65,9 @@ A person's look brings their clothes along now.	现在借用他人外观时会�
 A person's look comes without their clothes now.	现在借用他人外观时不带其衣服。
 A person's look goes onto Lucia and Jason only.	他人外观只能用在 Lucia 和 Jason 身上。
 A person's outfit puts on the clothes they wear that are their own (not in the shops). The rest stays as worn: None on the Clothes page takes a piece off.	他人服装只会穿上此人自有的衣服（商店里没有的）。其余保持现状：在衣服页选「无」可脱下单件。
+A random body (again for another; Undo goes back).	随机身体（再按可换另一个；撤销可返回）。
+A random face shape (again for another; Undo goes back).	随机脸型（再按可换另一个；撤销可返回）。
+A second way to import models, without the sign-in window.	导入模型的第二种方式，无需登录窗口。
 A walking style goes onto Lucia and Jason only.	走路姿势只能用在 Lucia 和 Jason 身上。
 A woman's goes on women, a man's on men.	女性的用于女性，男性的用于男性。
 A-Z	A-Z
@@ -85,6 +90,7 @@ Accessories	配件
 Active GTA collection unavailable. Equip a story outfit first.	当前 GTA 服装集不可用。请先穿上一套故事服装。
 Add	添加
 Add the current clothes and accessories to a free slot. Existing outfits stay untouched.	把当前的衣服和配饰添加到一个空存档位。现有服装保持不变。
+Add your API token first.	请先添加你的 API 令牌。
 Added, but the game did not put it on. Try again from My imports.	已添加，但游戏没有穿上。请从“我的导入”再试一次。
 Adjust	调整
 Adjust colour and choose Preview colour	调整颜色后选择「预览颜色」
@@ -100,7 +106,11 @@ All hair	全部头发
 All mask fits are shown. Search Mascot for animal heads. Fit varies by body.	显示所有面具版型。搜索 Mascot 可找动物头套。贴合度因身体而异。
 All pieces	全部单品
 All saved looks	全部已保存的外观
+All sections locked. Change locks on Saved.	所有部分已锁定。可在“已保存”中更改锁定。
+All sections unlocked.	所有部分已解锁。
+Already in the GTA wardrobe.	已在 GTA 衣柜中。
 Already selected.	已选择。
+An import is still on its way: one at a time.	仍有一项导入正在进行：一次只能导入一项。
 An outfit is what the Clothes and the Jewellery and accessories pages show: save it once, put it on again any time, on anyone with the same body (a woman's or a man's).	服装就是「衣服」和「首饰与配件」页显示的内容：保存一次，随时可以再穿到任何体型相同（女性或男性）的人身上。
 Anatomy	身体结构
 Ankle	脚踝
@@ -109,6 +119,7 @@ Ankle, left outer	脚踝，左外侧
 Ankle, right outer	脚踝，右外侧
 Another character: this one has their own settings.	另一个角色：此角色有自己的设置。
 Another person's look goes onto Lucia and Jason only.	其他人的外观只能用在 Lucia 和 Jason 身上。
+Another program holds your saved settings. Saving is tried again in five seconds.	另一个程序正占用你保存的设置。五秒后会再次尝试保存。
 Any age	任意年龄
 Any person	任意人物
 Any skin	任意肤色
@@ -131,6 +142,7 @@ Auburn	赤褐色
 Auto	自动
 Auto-fit layers up to 4 extra pieces. More layers can lower FPS.	自动贴合最多 4 件额外衣层。更多衣层可能降低帧率。
 Auto-rig unskinned	自动绑定未蒙皮部分
+Avatar preview unavailable.	头像预览不可用。
 BACK	返回
 BAG	包
 BAGS	包袋
@@ -168,6 +180,7 @@ Backup failed. Draft kept in memory. Check modmee_saved and retry Save.	备份�
 Backup still unavailable. Check space and write access.	备份仍不可用。请检查空间和写入权限。
 Backups written. Open Recovery copies.	备份已写入。请打开「恢复副本」。
 Bag	包
+Bare skin	皮肤
 Base	基础
 Base and visible clothes differ. Finish dressing or try a stock outfit.	基础服装与可见服装不一致。请完成换装，或试试原版服装。
 Base colour	基础颜色
@@ -195,11 +208,15 @@ Body	身体
 Body dots are on: grab a dot and drag. Hold Shift for a dot's other controls. Right-click resets a dot.	身体控制点已开启：抓住一个点拖动。按住 Shift 可使用该点的其他控制。右键重置该点。
 Body fat (all parts together)	体脂（所有部位一起）
 Body preset or head unavailable. Current character unchanged.	身体预设或头部不可用。当前角色未改变。
+Body preset unavailable.	身体预设不可用。
 Body preset: rollback unverified. Check your outfit.	身体预设：无法确认已回滚。请检查你的服装。
 Body presets	身体预设
 Body repair queued. Close the editor and wait in free roam before saving in a new slot.	已排队修复身体。请关闭编辑器，在自由活动中稍等，再保存到新的存档位。
 Body request interrupted by an outfit change or timed out	身体请求被服装更换打断或已超时
 Body selected. Ctrl+Z to undo.	已选择身体。按 Ctrl+Z 撤销。
+Body swap for the other sex	异性外观的身体切换
+Body swap is off. Your character keeps their own body.	身体切换已关闭。角色保持自己的身体。
+Body swap is on. It takes effect when you close F5.	身体切换已开启。关闭 F5 后生效。
 Body to head	身体配合头部
 Bodysuit	连体衣
 Both leads	两位主角
@@ -282,9 +299,11 @@ Can be put back this session	本次会话中可以放回
 Cancel	取消
 Cancel character switch	取消切换角色
 Cancel preview	取消预览
+Cancelled the face preview.	已取消面部预览。
 Cancelled.	已取消。
 Cannot back up previous world preset. Apply cancelled.	无法备份之前的世界预设。已取消应用。
 Cannot copy	无法复制
+Cannot export an incomplete character.	无法导出不完整的角色。
 Cannot identify active GTA outfits. Equip a story outfit first.	无法识别当前 GTA 服装。请先穿上故事服装。
 Cannot import legacy NPC. Check file, adult eligibility and local storage.	无法导入旧版 NPC。请检查文件、成年人资格和本地存储。
 Cannot make recovery copy. Check free space and modmee_saved permissions. Nothing replaced.	无法创建恢复副本。请检查磁盘空间和 modmee_saved 权限。未替换任何内容。
@@ -294,6 +313,8 @@ Cannot measure now: the body's skeleton did not open.	现在无法测量：身�
 Cannot measure now: the bones' names did not read.	现在无法测量：未能读取骨骼名称。
 Cannot open shared folder. Use Ctrl+V to import a local file.	无法打开共享文件夹。请用 Ctrl+V 导入本地文件。
 Cannot read game texture pools. Check folder access and retry Preview.	无法读取游戏贴图池。请检查文件夹权限后重试预览。
+Cannot read shape folder. Previous list kept.	无法读取体型文件夹。保留之前的列表。
+Cannot rename an incomplete character.	无法重命名不完整的角色。
 Cannot save private copy. Check adult eligibility, space and modmee_saved access. Source kept.	无法保存私有副本。请检查成年人资格、空间和 modmee_saved 访问权限。源文件已保留。
 Cannot verify the active outfit. Wait for story clothing to load.	无法验证当前服装。请等待故事服装加载完成。
 Cannot verify this person's outfit. Nothing changed.	无法验证此人的服装。未做任何更改。
@@ -304,6 +325,7 @@ Change	更改
 Character	角色
 Character module unavailable. Check your installation.	角色模块不可用。请检查安装。
 Character or preview changed. Review again.	角色或预览已变化。请重新检查。
+Character save failed. Retrying in five seconds.	角色保存失败。五秒后重试。
 Character unavailable. Check the import module and log.	角色不可用。请检查导入模块和日志。
 Check the live and stored body. Backs up damaged appearance before repair.	检查当前和已保存的身体。修复前会备份损坏的外观。
 Check your GTA wardrobe. Another save is blocked after an unverified write.	请检查你的 GTA 衣柜。一次未验证的写入后，另一次保存已被阻止。
@@ -352,6 +374,7 @@ Choose all but bodies	选择除身体外的全部
 Choose an outfit to review   Enter select   Undo reverts a try-on	选择要审核的服装   Enter 选择   撤销可还原试穿
 Choose at least one mesh.	请至少选择一个网格。
 Choose nearby adult	选择附近的成年人
+Choose somebody with Next or Previous first.	请先用“下一个”或“上一个”选择一个人。
 Choose someone else from the list	从列表中选择其他人
 Choose the game folder	选择游戏文件夹
 Choose what to load in 'Load from saved character', then Enter on	在“从已保存角色加载”中选择要加载的内容，然后按 Enter
@@ -362,6 +385,10 @@ Cleavage	乳沟
 Cleavage: less	乳沟：更浅
 Cleavage: more	乳沟：更深
 Click	点击
+Click a person: Jason gets their head and body. Jason's hair, makeup and clothes stay.	点击一个人：Jason 获得其头部和身体。Jason 的头发、妆容和服装保持不变。
+Click a person: Jason gets their head, body and height. Jason's hair, makeup and clothes stay.	点击一个人：Jason 获得其头部、身体和身高。Jason 的头发、妆容和服装保持不变。
+Click a person: Lucia gets their head and body. Lucia's hair, makeup and clothes stay.	点击一个人：Lucia 获得其头部和身体。Lucia 的头发、妆容和服装保持不变。
+Click a person: Lucia gets their head, body and height. Lucia's hair, makeup and clothes stay.	点击一个人：Lucia 获得其头部、身体和身高。Lucia 的头发、妆容和服装保持不变。
 Click to try on. Click again or press Enter to keep. Close F5 to apply.	点击试穿。再点一次或按 Enter 保留。关闭 F5 即可应用。
 Click to try on. Click again to keep. One item per category.	点击试穿。再点一次保留。每个分类一个单品。
 Close	关闭
@@ -395,9 +422,13 @@ Confirm within 6 seconds. Changing the outfit cancels. Custom dyes and body edit
 Confirm you may adapt this whole model for gameplay. Existing slots stay intact.	请确认你有权将此整个模型改编用于游戏。现有槽位不受影响。
 Confirmation expired or changed. Check the slot again.	确认已过期或已更改。请再次检查存档位。
 Conflicting or unavailable garments. Current clothes kept.	服装冲突或不可用。保留当前衣服。
+Controller	手柄
 Copied	已复制
 Copper	铜色
 Copy	复制
+Copy body brings the person's height too.	复制身体会连同对方的身高。
+Copy body leaves the height as it is.	复制身体不改变身高。
+Copy body: clicking a person puts on their body and height only.	复制身体：点击一个人，只套用其身体和身高。
 Copy body: clicking a person puts on their body only.	复制身体：点击一个人，只套用其身体。
 Copy clothes	复制衣服
 Copy clothes: clicking a person puts on their clothes and accessories only.	复制衣服：点击一个人，只穿上其衣服和配件。
@@ -408,6 +439,9 @@ Copy face is for Lucia and Jason. A person of the world keeps their own face.	�
 Copy face takes only the face: the head piece (face, ears, scalp, top of the neck) and the face shape. Hair, brows,	复制面部只取面部：头部部件（脸、耳朵、头皮、颈部上方）和脸型。头发、眉毛、
 Copy face works on Lucia and Jason only.	复制面部只适用于 Lucia 和 Jason。
 Copy hair: clicking a person puts on their hairstyle, hair colour, beard and eyebrows only.	复制头发：点击一个人，只套用其发型、发色、胡须和眉毛。
+Copy head brings the head only.	复制头部只带来头部。
+Copy head brings the person's body too.	复制头部会连同对方的身体。
+Copy head: clicking a person puts on their head and body only.	复制头部：点击一个人，只套用其头部和身体。
 Copy head: clicking a person puts on their head and face only.	复制头部：点击一个人，只套用其头部和面部。
 Copy https://gtafits.com/outfit/ followed by digits only.	复制 https://gtafits.com/outfit/ 后只接数字。
 Copy made	已复制
@@ -423,17 +457,28 @@ Copying a body needs body meshes (modmee.ini body_meshes=1).	复制身体需要�
 Copying a part of a person goes onto Lucia and Jason only.	复制他人的某个部分只能用在 Lucia 和 Jason 身上。
 Could not apply this body. Previous choice kept.	无法应用这个身体。已保留之前的选择。
 Could not check GTA save status. Try again in story mode.	无法检查 GTA 保存状态。请在故事模式中重试。
+Could not complete the request.	无法完成请求。
 Could not confirm that person. Stand beside them and try again.	无法确认那个人。请站到其旁边再试。
 Could not confirm the new look. Your previous edits were kept.	无法确认新外观。已保留你之前的修改。
 Could not export. Check the GLB session.	无法导出。请检查 GLB 会话。
+Could not reach Sketchfab. Check your network, and that no firewall blocks the game.	无法连接 Sketchfab。请检查网络，并确认没有防火墙阻止游戏。
 Could not read the complete character. Nothing changed.	无法读取完整角色。未做任何更改。
+Could not read your starred outfits. modmee_gtafits_stars.txt stays as it is.	无法读取你的星标服装。modmee_gtafits_stars.txt 保持不变。
 Could not rename. The original file is unchanged.	无法重命名。原文件未改变。
 Could not save	无法保存
+Could not save diagnostics.	无法保存诊断信息。
+Could not save favorites. Your list is unchanged.	无法保存收藏。你的列表未更改。
 Could not save modmee_iris.tsv.	无法保存 modmee_iris.tsv。
 Could not save picture settings.	无法保存图片设置。
+Could not save the body swap setting.	无法保存身体切换设置。
 Could not save the clothing filter.	无法保存服装筛选设置。
+Could not save the clothing mode.	无法保存服装模式。
+Could not save the controller setting.	无法保存手柄设置。
 Could not save the language setting.	无法保存语言设置。
+Could not save the menu size.	无法保存菜单大小。
 Could not save this character.	无法保存此角色。
+Could not save your starred outfits. The list is unchanged.	无法保存你的星标服装。列表未更改。
+Could not start the request. Try again.	无法开始请求。请再试一次。
 Could not verify the player and F5 copy. Reopen F5 on the played character.	无法验证玩家和 F5 副本。请在当前游玩角色上重新打开 F5。
 Couple outfit. Pieces tagged for this character are selected. Choose shared pieces.	情侣套装。已选中为此角色标记的单品。请选择要共享的单品。
 Coverall	连体工作服
@@ -458,6 +503,7 @@ Del	Del
 Delete	删除
 Destination unavailable. Nothing activated.	目标不可用。未激活任何内容。
 Done	完成
+Downloaded models may take 1 GiB together. Move one you no longer need out of plugins\modmee_garments\sketchfab, then try again.	已下载的模型合计最多可占 1 GiB。请把不再需要的模型移出 plugins\modmee_garments\sketchfab，然后重试。
 Draft cannot be captured safely. Wait for a stable preview or restore the original.	无法安全捕捉草稿。请等待预览稳定，或恢复原始形象。
 Drag	拖动
 Dress	连衣裙
@@ -501,6 +547,7 @@ Everything	全部
 Everything is back at the base look (Undo brings it back).	已全部恢复为基础外观（撤销可还原）。
 Everything|Clothes|Body|Head|Hair|Makeup & tattoos|Walk	全部|衣服|身体|头部|头发|妆容与纹身|步态
 Experimental - head from another person	实验性 - 头部取自另一个人
+Experimental. Modmee cannot measure clothes of the game: give more room when a shirt or a sweater still shows through.	实验性功能。Modmee 无法测量游戏自带的衣服：如果里面的衬衫或毛衣仍然穿出来，请增加空间。
 Export	导出
 Export colours	导出颜色
 Export uses an applied NPC record. Save as a character for a private copy.	导出使用已应用的 NPC 记录。另存为角色可保留私人副本。
@@ -513,6 +560,8 @@ Eyebrows	眉毛
 Eyes	眼睛
 Eyes apart	两眼间距
 F5 closed	F5 已关闭
+F5 is drawn the plain way now, for Linux. Was it fine before? Set panel_plain=0 and plain_on_wine=0 in modmee.ini.	为适应 Linux，F5 现在以简单方式显示。如果之前显示正常，请在 modmee.ini 中设置 panel_plain=0 和 plain_on_wine=0。
+F5 is still getting the character ready. Try again in a moment.	F5 仍在准备角色。请稍后再试。
 F5 outfit has not settled. Wait on Outfits, then check again.	F5 服装尚未稳定。请在“服装”页等待后再检查。
 F5 returns to Lucia.	F5 会回到 Lucia。
 FABRIC COLOURS	面料颜色
@@ -551,6 +600,7 @@ Fit to head	贴合头部
 Fit, naked and motion	贴合、裸体与动作
 Fits body	适合身体
 Fits body lists matching cuts. All clothes also allows other cuts that may clip. The outfit you are wearing stays on.	「适合身体」列出匹配的版型。「全部衣服」还允许其他可能穿模的版型。当前所穿服装保持不变。
+Fitting layers. More layers can lower FPS.	正在贴合衣层。更多衣层可能降低帧率。
 Follow game hairstyle	跟随游戏发型
 Foot	脚
 Foot, left	脚，左
@@ -566,12 +616,14 @@ Forearms fat	前臂脂肪
 Forearms fat: less	前臂脂肪：更少
 Forearms fat: more	前臂脂肪：更多
 Forearms muscle	前臂肌肉
+Forgets it now	立即清除
 Freckles and moles: face	雀斑和痣：面部
 Freckles and moles: legs	雀斑和痣：腿部
 Freckles and moles: upper body	雀斑和痣：上半身
 Frees this slot, then imports	先释放此槽位，再导入
 Freeze needs a ready editor preview with a supported skeleton.	定格需要一个已就绪、骨架受支持的编辑器预览。
 Freeze pose	定格姿势
+From the clipboard	从剪贴板
 Front of the thigh	大腿前侧
 Full VRM avatar. Choose a character slot or select only separate clothing meshes you may modify.	完整 VRM 形象。选择一个角色槽位，或只选择你有权修改的独立服装网格。
 Full length	全长
@@ -588,7 +640,9 @@ GROUP 3	第 3 组
 GROUP 4	第 4 组
 GTA WARDROBE	GTA 衣柜
 GTA could not allocate a temporary outfit. Try again later.	GTA 无法分配临时服装。请稍后再试。
+GTA outfit changed. Check the slot again.	GTA 服装已更改。请再次检查存档位。
 GTA refused the staged clothes. Try another outfit.	GTA 拒绝了暂存的衣服。请换一套服装试试。
+GTA slot changed. Nothing written.	GTA 存档位已更改。未写入任何内容。
 GTA slot shares the active collection. Change outfits first.	GTA 存档位共享当前服装集。请先更换服装。
 GTA wardrobe write not verified. Check the slot. No automatic retry.	GTA 衣柜写入未验证。请检查存档位。不会自动重试。
 GTAFITS	GTAFITS
@@ -612,6 +666,7 @@ Getting the next pieces ready	正在准备下一批单品
 Give it a name	起个名字
 Glasses	眼镜
 Gloves	手套
+Goes over	叠穿于
 Green	绿色
 Grill	牙套
 Groin	腹股沟
@@ -702,9 +757,11 @@ Imported legacy NPC. Enter loads a partial private preview.	已导入旧版 NPC�
 Imported models need VISE 0.5.2 or newer with hooks.	导入的模型需要带 hooks 的 VISE 0.5.2 或更新版本。
 Imported original and edits. Enter loads a partial private preview.	已导入原始形象和修改。按 Enter 加载部分私有预览。
 Imported outfit changed	导入的服装已更改
+Imports read again.	已重新读取导入项。
 In the editor now - a person of the world	当前在编辑器中 - 世界中的人
 In the game	游戏中佩戴的
 Including your AutoFit converter's data	包括你的 AutoFit 转换器的数据
+Incomplete browser response.	浏览器的响应不完整。
 Incomplete outfit. Previous outfit restored.	服装不完整。已恢复之前的服装。
 Incomplete saved character. Current character unchanged.	已保存角色不完整。当前角色未改变。
 Install AutoFit first. See tools/clothing/README.md in the ZIP.	请先安装 AutoFit。参见 ZIP 中的 tools/clothing/README.md。
@@ -726,6 +783,7 @@ Jason is on the screen.	Jason 正在画面中。
 Jason needs the updated slot module. Refresh this slot with the game closed.	Jason 需要更新过的存档位模块。请在游戏关闭时刷新此存档位。
 Jason or a man's look	Jason 或男性外观
 Jason's own	Jason 自己的
+Jason's own head and body are going back on. Undo (Ctrl+Z) goes back.	正在恢复 Jason 自己的头部和身体。撤销（Ctrl+Z）可返回。
 Jason, the one you play.	Jason，你正在操控的角色。
 Jason: what you choose here is his. You stay Lucia.	Jason：你在这里的选择属于他。你仍然是 Lucia。
 Jaw	下颌
@@ -752,6 +810,7 @@ LARGE	大
 LATEST	最新
 LATIN	拉丁裔
 LAYERED	叠穿
+LB + Right	LB + 右
 LBRB	LBRB
 LEFT	左
 LESS	更少
@@ -763,6 +822,7 @@ LOW POLY	低多边形
 LOWER	下部
 Language	语言
 Latin	拉丁裔
+Layer fitted.	衣层已贴合。
 Layered clothing	分层穿衣
 Layering off. Classic uses the game's clothing slots.	分层关闭。经典模式使用游戏的服装槽位。
 Leave out the parts that are not the garment, such as a mannequin.	去掉不属于服装的部分，比如人体模型。
@@ -783,12 +843,15 @@ Lip fullness	嘴唇饱满度
 Lips	嘴唇
 Live colour	实时颜色
 Live colour   Drag the wheel or RGB sliders   Done returns to the wardrobe	实时颜色   拖动色轮或 RGB 滑块   「完成」返回衣柜
+Load a section on the character's regular body.	请在角色平常的身体上加载单个部分。
 Load from saved character	从已保存角色加载
 Load from saved character All|Face|Body|Hair|Clothes|Accessories|Cosmetics	从已保存角色加载 全部|面部|身体|头发|衣服|配饰|妆容
 Load only a part	只加载一部分
 Load paused. Cannot back up current appearance. Finish previews and check modmee_saved.	加载已暂停。无法备份当前外观。请完成预览并检查 modmee_saved。
 Load shape library	加载体型库
 Load this legacy NPC and save a new named copy.	加载此旧版 NPC 并保存为新的命名副本。
+Loaded without the person: the game does not know them.	已载入，但不含该人物：游戏不认识此人。
+Loaded without the person: this game does not know them.	已载入，但不含该人物：此游戏不认识此人。
 Loading	加载中
 Loading GTAFits...	正在加载 GTAFits…
 Loading one private copy. Waiting for outfit readback.	正在加载一个私有副本。等待套装回读。
@@ -797,9 +860,12 @@ Loading preview...	正在加载预览...
 Loading private NPC preview. World unchanged.	正在加载私有 NPC 预览。世界未改变。
 Local item pictures	本地物品图片
 Local pictures   Run Build pictures in the installer with the game closed   Insert stars a style	本地图片   请在游戏关闭时运行安装器中的“生成图片”   Insert 可为款式加星标
+Locked for Surprise me. Change locks on Saved.	已锁定，“随机来一个”不会更改。可在“已保存”中更改锁定。
 Look	外观
 Look again	重新查找
 Look applied, but saving failed. The previous file is unchanged.	外观已应用，但保存失败。之前的文件未改变。
+Look changed or incomplete. Pick it again.	外观已更改或不完整。请重新选择。
+Look for language packs again	重新查找语言包
 Look put on	已套用外观
 Looking at that folder...	正在检查该文件夹...
 Looking at the folders...	正在检查文件夹...
@@ -807,6 +873,7 @@ Looking for the clothes worn now ...	正在查找当前穿着的衣服 ...
 Looking for the game folder...	正在查找游戏文件夹...
 Looking for your Documents folder...	正在查找你的“文档”文件夹...
 Looking for your folders and drives...	正在查找你的文件夹和驱动器...
+Looks read again.	已重新读取外观。
 Love handles	腰间赘肉
 Love handles fat	腰间赘肉脂肪
 Love handles fat: less	腰间赘肉脂肪：更少
@@ -832,6 +899,7 @@ Lucia is on the screen.	Lucia 正在画面中。
 Lucia or a woman's look	Lucia 或女性外观
 Lucia's own	Lucia 自己的
 Lucia's own hair	Lucia 自己的头发
+Lucia's own head and body are going back on. Undo (Ctrl+Z) goes back.	正在恢复 Lucia 自己的头部和身体。撤销（Ctrl+Z）可返回。
 Lucia's own look.	Lucia 自己的外观。
 Lucia, the one you play.	Lucia，你正在操控的角色。
 Lucia: what you choose here is hers. You stay Jason.	Lucia：你在这里的选择属于她。你仍然是 Jason。
@@ -862,6 +930,7 @@ Matching cuts are preferred. Other cuts may clip.	优先使用匹配的版型。
 Matching fit	匹配贴合
 Matching pieces cannot be separated.	匹配的单品不能拆开。
 Material changed during preview.	预览期间材质已更改。
+May not show	可能不显示
 Measure the body sliders	测量身体滑块
 Measure works on Lucia or Jason, not on a person of the world.	测量只适用于 Lucia 或 Jason，不适用于世界中的人。
 Measured, but the list could not be written next to the mod.	已测量，但无法把列表写到模组旁边。
@@ -871,6 +940,8 @@ Measuring the body sliders - stand still.	正在测量身体滑块 - 请站着�
 Memory only until exit	仅保留在内存中，退出后消失
 Men	男性
 Men's cut	男式版型
+Menu	菜单
+Menu size	菜单大小
 Meshes and type	网格和类型
 Middle Eastern	中东裔
 Middle of the back	背部中间
@@ -883,6 +954,7 @@ Modmee Import folder	Modmee 导入文件夹
 Modmee could not find the game folder (the one with packs.rpf; with Vodka it is the folder Vodka runs the game from). Choose it once with Choose the game folder.	Modmee 找不到游戏文件夹（包含 packs.rpf 的那个；使用 Vodka 时，是 Vodka 运行游戏的文件夹）。请通过「选择游戏文件夹」设置一次。
 Modmee folder and AutoFit data	Modmee 文件夹和 AutoFit 数据
 Modmee garment colours 1	Modmee 服装颜色 1
+Modmee keeps it in memory until the game ends, never on disk, and sends it to api.sketchfab.com only.	Modmee 只在游戏结束前将其保存在内存中，绝不写入磁盘，并且只发送到 api.sketchfab.com。
 Modmee presets are shareable files in modmee_saved. Use them on characters with the same body type.	Modmee 预设是 modmee_saved 中可共享的文件。请在体型相同的角色上使用。
 Modmee shared RGB 1	Modmee 共享 RGB 1
 Modmee's folder is still being read. Try again in a moment.	仍在读取 Modmee 的文件夹。请稍后再试。
@@ -896,6 +968,7 @@ More: the body controls without a page of their own, by body area from head to f
 Motion	动作
 Mouth width	嘴巴宽度
 Move within 4 m of a person first.	请先移动到某人 4 米范围内。
+Movement preview unavailable.	动作预览不可用。
 Moves nothing visible	没有可见效果
 Much more	多很多
 Mullet fit	鲻鱼头贴合
@@ -939,9 +1012,12 @@ Next garment	下一件服装
 Next imported character	下一个导入的角色
 Next material	下一个材质
 Next page	下一页
+Next person of this group	此组的下一个人
 No available character data. Check missing content.	没有可用的角色数据。请检查缺失的内容。
 No changes	没有更改
+No checked GLB was returned.	未返回通过检查的 GLB。
 No checked appearance for this character in this load.	本次加载中没有此角色已验证的外观。
+No clothes or accessories are selected, so there is nothing to keep as an outfit.	未选择任何衣服或配饰，因此没有可保存为服装的内容。
 No compatible records. Use Read everyone once in Saved characters.	没有兼容的记录。请在「已保存的角色」中使用「读取所有人一次」。
 No confirmed free GTA wardrobe slot. Nothing replaced.	没有确认空闲的 GTA 衣柜存档位。未替换任何内容。
 No destinations found	未找到目标
@@ -952,6 +1028,7 @@ No estimate - check neck	无估算 - 请检查颈部
 No folders or model files here.	此处没有文件夹或模型文件。
 No free character slot. Existing characters stay intact. Remove one under Models > Your imported characters to import this one.	没有空闲角色槽位。现有角色不受影响。要导入此角色，请在 Models > 你导入的角色 下移除一个。
 No hairstyle pick to clear.	没有可清除的发型选择。
+No import is worn that it could go over, so only the room below counts. Two garments of one type cannot be worn together.	当前没有穿着可以垫在里面的导入衣物，所以只有下面的空间有效。同一类型的两件衣物不能同时穿。
 No local measurements. Check neck and adjust skin manually.	没有本地测量数据。请检查颈部并手动调整肤色。
 No matching bodies.	没有匹配的身体。
 No matching clothes to save. Choose catalogue clothing first.	没有可保存的匹配衣服。请先选择目录中的服装。
@@ -977,7 +1054,10 @@ No stable, eligible adult within 4 m. No other person substituted.	4 米内没�
 No story slots for this character yet. Save current character or import a copied file.	此角色还没有剧情槽位。请保存当前角色或导入复制的文件。
 No top or bottom for this body was found, so the clothes were left as they are.	找不到适合此身体的上衣或下装，因此衣服保持原样。
 No usable bones: it is fitted by its size and place.	没有可用的骨骼：将按大小和位置适配。
+No usable data.	没有可用数据。
+No window needed	无需窗口
 Nobody close to you: stand near the person first, then press this again.	你身边没有人：请先站到那个人附近，再按一次。
+Nobody else of this group can be shown.	此组没有其他可显示的人。
 Nobody fits. Clear the search box or choose 'Any age' and 'Any skin'.	没有符合的人。请清空搜索框，或选择「任意年龄」和「任意肤色」。
 Nobody fits. Clear the search box or choose 'Everyone', 'Any age' and 'Any skin' on the People page.	没有符合的人。请清空搜索框，或在人物页面选择「所有人」「任意年龄」和「任意肤色」。
 Nobody fits. Clear the search box or choose 'Everyone', 'Any age' and 'Any skin'.	没有符合的人。请清空搜索框，或选择「所有人」「任意年龄」和「任意肤色」。
@@ -985,6 +1065,7 @@ Nobody here fits '	这里没有符合的人 '
 Nobody near you can be edited (adults only). Stand next to the person, then press this again.	你附近没有可编辑的人（仅限成年人）。请站到那个人旁边，再按一次。
 Nobody of that name.	没有叫这个名字的人。
 None	无
+None of these pieces can go on now. Nothing changed.	这些单品现在都无法穿上。没有任何更改。
 Nose	鼻子
 Nose bridge	鼻梁
 Nose length (shorter)	鼻子长度（更短）
@@ -996,6 +1077,7 @@ Not worn: Clothing fit is not Layered. Choose Layered on the Clothes page, then 
 Not worn: the game loaded or the player changed. Choose Wear again.	未穿上：游戏加载了或玩家变了。请再次选择“穿上”。
 Nothing fits the search. Clear the search box to see them all.	没有符合搜索的内容。清空搜索框可查看全部。
 Nothing here moves a visible part of this body. Show all controls lists the rest; Measure names them anew.	这里的控制都不会改变此身体的可见部位。「显示所有控制」会列出其余控制；「测量」会重新命名它们。
+Nothing more goes into the game's wardrobe.	不再向游戏衣柜添加内容。
 Nothing on this page fits the search. Clear the search box to see them all.	此页没有符合搜索的内容。清空搜索框可查看全部。
 Nothing saved yet. What is on now is kept anyway: it comes back after every load and restart.	还没有保存任何内容。当前的样子无论如何都会保留：每次读档和重启后都会恢复。
 Nothing to choose here.	此处没有可选择的内容。
@@ -1003,6 +1085,7 @@ Nothing to redo.	没有可重做的操作。
 Nothing to save yet: pick clothes on the Clothes page first.	还没有可保存的内容：请先在衣服页选择衣服。
 Nothing to set here in this build.	此版本在这里没有可设置项。
 Nothing to undo.	没有可撤销的操作。
+Nothing was put on.	没有套用任何内容。
 Now pick the person whose head goes on. The list shows people of the same skin type (	现在选择要套用其头部的人。列表只显示相同肤色类型的人（
 Now pick the person whose head goes on. This body's skin type is not known: pick someone of a similar skin tone.	现在选择要套用其头部的人。此身体的肤质未知：请选择肤色相近的人。
 OFF	关
@@ -1018,8 +1101,10 @@ Off uses the game's clothing slots and keeps saved picks. Experimental layers ma
 Off: a person's look goes on without its freckles, moles and age spots there. Lucia's and Jason's own are not touched.	关：套用他人外观时不带其雀斑、痣和老年斑。Lucia 和 Jason 自己的不受影响。
 Older	老年
 On	开
+On: a whole look of the other sex plays on that person's own body; hair and clothes sit as made. Turn it off for missions: the story does not know that body. Takes effect when you close F5.	开：异性的整套外观使用对方自己的身体，头发和服装会按原样贴合。做任务时请关闭：剧情不认识那个身体。关闭 F5 后生效。
 On: the character wears the look of the person you picked (page Someone's look). Off: their own look.	开：角色使用你所选之人的外观（见「他人外观」页）。关：使用自己的外观。
 One click or Enter switches. What you changed on the one in the editor stays on them.	点击一次或按 Enter 即可切换。你在编辑器中对当前角色的修改会保留在其身上。
+One per category. An extra layer may lower FPS.	每个分类一件。额外衣层可能降低帧率。
 Only adults' faces can be copied.	只能复制成年人的面部。
 Only for the character you play now.	仅限你当前操控的角色。
 Only matching cuts are shown. Changing the filter keeps your current outfit.	只显示匹配的版型。更改筛选不会改变当前服装。
@@ -1028,7 +1113,9 @@ Open Any person and choose the NPC, then preview the file from the shared folder
 Open F5 on the played story character and wait for the copy to appear.	请在当前游玩的故事角色上打开 F5，等待副本出现。
 Open Models on the regular Lucia or Jason in free roam.	请在自由漫游中使用普通的 Lucia 或 Jason 打开“模型”。
 Open shared folder	打开共享文件夹
+Open sketchfab.com/settings/password in your browser and copy your API token there.	在浏览器中打开 sketchfab.com/settings/password，并在那里复制你的 API 令牌。
 Open this on Lucia or Jason in free roam.	在自由活动中以 Lucia 或 Jason 打开此界面。
+Open with a controller	用手柄打开
 Original	原始
 Original cut	原始发型
 Original eyes in the editor only	仅在编辑器中使用原始眼睛
@@ -1037,6 +1124,7 @@ Original look previewed.	正在预览原始外观。
 Original pieces not confirmed. Retry Load when the outfit is available.	原始单品未确认。等服装可用时重试加载。
 Original preset requested.	已请求原始预设。
 Other	其他
+Other clothes	其他衣服
 Other places	其他部位
 Outfit	服装
 Outfit IDs select clothes. Save a preview to freeze readable appearance.	套装 ID 用于选择服装。保存预览可固定可读取的外观。
@@ -1073,6 +1161,7 @@ Part by part: Chest, Belly and the other parts in the strip at the top.	逐个�
 Partial appearance. Colours, height and hidden details may differ. F2 saves a named copy.	外观不完整。颜色、高度和隐藏细节可能不同。F2 保存命名副本。
 Partial load. Base look unavailable. Check the people list.	部分加载。基础外观不可用。请检查人物列表。
 Partial only. Some fields unavailable or different.	仅部分内容。有些字段不可用或不同。
+Paste API token	粘贴 API 令牌
 Paste outfit link	粘贴服装链接
 Pelvis	骨盆
 Penis	阴茎
@@ -1104,6 +1193,7 @@ Platinum	铂金色
 Platinum Undercut Mullet can float on this head. Fit uses Choppy Mullet for this session and keeps your saved cut.	Platinum Undercut Mullet 在这个头上可能悬空。本次游戏中贴合将使用 Choppy Mullet，并保留你保存的发型。
 Play as needs VISE ABI 1.6 with hooks, script tick and game natives. Check the host before importing.	「以此游玩」需要带 hooks、脚本 tick 和游戏原生的 VISE ABI 1.6。导入前请检查宿主。
 Play imported character	使用导入的角色
+Player or clothes changed. Check the slot again.	玩家或服装已更改。请再次检查存档位。
 Player or outfit changed. Check the free slot again.	玩家或服装已更改。请再次检查空位。
 Pose	姿势
 Pose held. You can still move the camera and adjust sliders.	姿势已定格。你仍可移动镜头并调整滑块。
@@ -1118,6 +1208,7 @@ Preview colour	预览颜色
 Preview disabled for this session.	本次游戏已禁用预览。
 Preview garment colour	预览服装颜色
 Preview interrupted or timed out. Previous choice kept.	预览被打断或超时。已保留之前的选择。
+Preview model unavailable.	预览模型不可用。
 Preview motion	预览动作
 Preview movement resumed.	预览动作已恢复。
 Preview on Modmee's approximate body	在 Modmee 的近似体型上预览
@@ -1128,12 +1219,14 @@ Preview only. Closing discards this colour.	仅预览。关闭后会丢弃此颜
 Preview only. Save a character under Saved characters, or use Apply to all to update every	仅供预览。请在“已保存角色”中保存角色，或使用“应用到全部”更新所有
 Preview original body	预览原始身体
 Preview ready. Apply to keep it or Cancel to go back.	预览就绪。选择「应用」保留，或「取消」返回。
+Preview rotation unavailable.	预览旋转不可用。
 Preview unavailable. Try again in free roam.	无法预览。请在自由活动时再试。
 Preview unavailable. You are editing Jason directly.	无法预览。你正在直接编辑 Jason。
 Preview unavailable. You are editing Lucia directly.	无法预览。你正在直接编辑 Lucia。
 Previewing	预览中
 Previous garment	上一件服装
 Previous material	上一个材质
+Previous one	上一个
 Previous page	上一页
 Previous saved outfits	之前保存的服装
 Private NPC copy	私有 NPC 副本
@@ -1143,6 +1236,7 @@ Private preview	私人预览
 Profile changed or busy. Check the file.	配置已更改或被占用。请检查文件。
 Profile saved. Apply before launching again.	配置已保存。请在再次启动前应用。
 Profile unreadable. Autosave paused. Save to a new slot.	配置不可读。自动保存已暂停。请保存到新存档位。
+Projects read again.	已重新读取项目。
 Proportions and skin	比例与肤色
 Provided by Sketchfab	由 Sketchfab 提供
 Pupil size	瞳孔大小
@@ -1151,9 +1245,11 @@ Put a person's look on Lucia first: the head goes onto that body.	请先给 Luci
 Put back the last deleted	放回最后删除的
 Put on	穿上
 Put the outfit on first (it changed or the list moved).	请先穿上这套服装（它已更改或列表已移动）。
+Put this one on	套用此人
 Putting	正在穿上
 Putting the look on	正在套用外观
 RANDOM	随机
+RB + Right	RB + 右
 READY	就绪
 RECENT	最近
 RECOVERY / ENTER RESTORES A COPY	恢复副本 / 按 ENTER 还原
@@ -1186,11 +1282,13 @@ Reading your saved characters...	正在读取你保存的角色...
 Reading your saved looks...	正在读取你保存的外观...
 Reads plugins/modmee_language.*.tsv again, for a pack added or edited while the game runs.	重新读取 plugins/modmee_language.*.tsv，用于游戏运行期间添加或编辑的语言包。
 Ready	就绪
+Recent wardrobe picks this session.	本次游戏中最近选择的衣柜单品。
 Record changed while loading. Previous choice kept.	加载期间记录已更改。已保留之前的选择。
 Recovery / Enter restores a copy	恢复副本 / 按 Enter 还原
 Recovery copies	恢复副本
 Red	红色
 Redone.	已重做。
+Redone. Only the look stays: the one before is of somebody who is not on the list.	已重做。只有外观保持不变：之前的外观属于不在列表中的人。
 Reduce the whole model to 65,535 triangles and 128 MiB or less before converting.	转换前请将整个模型减至 65,535 个三角形和 128 MiB 以内。
 Refresh outfits	刷新套装
 Refresh shape library	刷新体型库
@@ -1199,6 +1297,7 @@ Regional fat	分区体脂
 Regional muscle	分区肌肉
 Release the wheel or select Preview RGB. Apply saves the colour for when F5 closes.	松开色轮或选择「预览 RGB」。「应用」会保存颜色，在关闭 F5 后生效。
 Remove	移除
+Remove API token	移除 API 令牌
 Rename	重命名
 Repair	修复
 Repair needs the played story character. Finish the current change and switch Naked off.	修复需要当前操控的剧情角色。请完成当前修改并关闭裸体。
@@ -1235,6 +1334,7 @@ Ribs, left	肋部，左
 Ribs, right	肋部，右
 Right click	右键
 Ring	戒指
+Room for the game's clothes	给游戏衣服留的空间
 Roots	发根
 Rose	玫瑰色
 Rotate	旋转
@@ -1292,7 +1392,11 @@ Saved characters	已保存的角色
 Saved copy changed. Cancel and select it again.	已保存的副本已变化。请取消并重新选择。
 Saved in modmee.ini by the editor	由编辑器保存在 modmee.ini 中
 Saved outfits	已保存的服装
+Saved plugins/modmee_diagnostics.txt locally.	已将 plugins/modmee_diagnostics.txt 保存在本机。
 Saved private NPC. Original in Recovery copies. Partial appearance. Enter saves name, Esc keeps copy.	已保存私有 NPC。原件在「恢复副本」中。仅部分外观。按 Enter 保存名称，按 Esc 保留副本。
+Saved. Type a name or paste with Ctrl+V. Enter saves. Esc cancels.	已保存。输入名称或按 Ctrl+V 粘贴。Enter 保存，Esc 取消。
+Saving the character...	正在保存角色...
+Saving the name...	正在保存名称...
 Scan again	再次扫描
 Search	搜索
 Search adult bodies by name or skin tag	按名称或肤色标签搜索成年人体型
@@ -1313,10 +1417,12 @@ Selected person read.	已读取所选的人。
 Selection changed. Entry cancelled.	选择已变化。输入已取消。
 Separate tips	发梢单独
 Session colour limit reached.	已达到本次游戏的颜色上限。
+Session expired. Sign in again.	登录已过期。请重新登录。
 Set up	设置
 Settings	设置
 Several layers match. Select a single piece to colour.	有多个图层匹配。请选择单件单品来上色。
 Shape of the clothes	衣服的形状
+Shape refresh interrupted. Previous list kept.	体型刷新被中断。保留之前的列表。
 Share	共享
 Share failed. Local save kept. Check free space and write access:	共享失败。本地保存已保留。请检查可用空间和写入权限：
 Shared characters	共享的角色
@@ -1339,13 +1445,25 @@ Show	显示
 Show all controls	显示所有控制项
 Show last export	显示上次导出
 Show pieces	显示单品
+Showing all items.	正在显示全部物品。
 Showing clothes for this body.	正在显示适合此身体的衣服。
+Showing favorites. Choose All to see every item.	正在显示收藏。选择“全部”可查看所有物品。
 Showing your original Platinum Undercut Mullet.	正在显示你原来的 Platinum Undercut Mullet 发型。
 Side of the back	背部侧面
 Side of the neck	颈部侧面
+Sign in first.	请先登录。
+Sign-in failed. Try again.	登录失败。请再试一次。
+Signed in for this Windows session.	已登录，本次 Windows 会话内有效。
+Signed in with an older version	在旧版本中登录
+Signed out on this PC.	已在此电脑上退出登录。
 Silver	银色
+Six-second preview. Stop returns to idle.	六秒预览。停止后恢复站立。
 Skeleton	骨架
+Sketchfab API token	Sketchfab API 令牌
 Sketchfab downloads	Sketchfab 下载
+Sketchfab gives this file to its own page only. Download its GLB there, then use Import local file.	Sketchfab 只在自己的页面提供此文件。请在那里下载 GLB，然后使用“导入本地文件”。
+Sketchfab gives this file to its own page only. Use Sign in with Sketchfab for this model.	Sketchfab 只在自己的页面提供此文件。请为此模型使用 Sketchfab 登录。
+Sketchfab has not answered the last requests yet. Try again in a moment.	Sketchfab 尚未回应之前的请求。请稍后再试。
 Skin	皮肤
 Skin Any skin|White|Latin|Black|East Asian|Middle Eastern|South Asian	肤色 任何肤色|白人|拉丁裔|黑人|东亚裔|中东裔|南亚裔
 Skin match	肤色匹配
@@ -1366,6 +1484,7 @@ Skirt	裙子
 Snapshot in modmee_variants/	快照位于 modmee_variants/
 Snapshot invalid or could not be written. Existing presets kept.	快照无效或无法写入。现有预设已保留。
 Socks	袜子
+Solo preview hides outer layers while browsing.	单独预览会在浏览时隐藏外层衣物。
 Some clothing could not be indexed. See Saved characters for diagnostics.	部分服装无法编入索引。诊断信息见「已保存角色」。
 Someone's look	他人外观
 Sort existing presets by colour name. Select a preset below to wear it.	按颜色名称排列现有预设。选择下方的预设即可穿上。
@@ -1380,12 +1499,14 @@ Still loading the look. Try again in a moment.	仍在加载外观。请稍后再
 Still loading the previous look. Try again in a moment.	仍在加载上一个外观。请稍后再试。
 Still putting the last look on: try again in a moment.	仍在套用上一个外观：请稍后再试。
 Still reading	仍在读取
+Still reading everyone. Wait for it, or stop it on this page.	仍在读取所有人。请稍候，或在此页停止。
 Still reading the game's wardrobe: import again in a moment.	仍在读取游戏衣柜：请稍后再导入。
 Still waiting for 3 meshes. Your character is unchanged.	仍在等待 3 个网格。你的角色未改变。
 Still waiting for the outfit or save. Try Custom again.	仍在等待服装或存档。请再试一次「自定义」。
 Stock hair colour IDs checked only. Independent palette overrides unavailable.	仅检查自带发色 ID。独立调色板覆盖不可用。
 Stomach	肚子
 Stomach, centre	肚子，中间
+Stop looking	停止查看
 Stop reading everyone	停止读取所有人
 Story backups appear on their own character. Restore keeps current edits.	剧情备份显示在其所属角色下。恢复会保留当前修改。
 Story character	剧情角色
@@ -1434,6 +1555,7 @@ Teeth	牙齿
 Teeth size	牙齿大小
 Temple, right	太阳穴，右
 Thanks to the WorldSmith contributors	感谢 WorldSmith 的贡献者
+That body is from another person of its group than the one in use. Select All to load it.	该身体来自同组的另一个人，与当前使用的不同。请选择“全部”来载入。
 That body needs its saved base look. Select All to switch looks.	那个身体需要它保存的基础外观。请选择“全部”来切换外观。
 That file is gone from the folder.	那个文件已不在文件夹中。
 That is Lucia or Jason: use their own button.	那是 Lucia 或 Jason：请使用他们自己的按钮。
@@ -1446,24 +1568,34 @@ That person cannot be edited: adults only.	无法编辑那个人：仅限成年�
 That piece is back as made (Undo brings the shape back).	那件单品已恢复原样（撤销可还原形状）。
 That saved character is gone.	那个已保存的角色不见了。
 That walk is not in the list any more.	那个走路姿势已不在列表中。
+That walk is unavailable on the preview.	预览中无法使用该走路姿势。
 That walking style is not in the game's data any more.	那个走路姿势已不在游戏数据中。
 The Characters folder is a link to somewhere else: Modmee reads only a real folder there.	Characters 文件夹是指向其他位置的链接：Modmee 只读取真实的文件夹。
 The Import folder is a link to somewhere else: Modmee reads only a real folder there.	Import 文件夹是指向别处的链接：Modmee 只读取那里的真实文件夹。
 The body is back at the base look (Undo brings it back).	身体已恢复为基础外观（撤销可还原）。
+The buttons that open and close the editor: hold the first, then press the second. Off if another mod needs them.	打开和关闭编辑器的按键：先按住第一个，再按第二个。如果其他模组需要这些按键，请选择“关”。
 The character could not be read in: nothing changed.	无法读入角色：未做任何更改。
 The character could not be written into modmee_saved.	无法把角色写入 modmee_saved。
+The character's own body takes over first; the editor opens in a moment.	先恢复角色自己的身体；编辑器稍后打开。
+The chosen character could not be read. Choose somebody else or Lucia's own look.	无法读取所选角色。请选择其他人或 Lucia 自己的外观。
 The current outfit doesn't match the active character. Wait for the outfit to finish loading.	当前服装与活动角色不匹配。请等待服装加载完成。
+The download is complete, but another program has the file open, so Windows did not let Modmee store it. Retry does not download it again.	下载已完成，但另一个程序正打开着该文件，因此 Windows 不允许 Modmee 保存它。点击“重试”会直接保存，不会重新下载。
 The face shape is back at the game's own (Undo brings it back).	脸型已恢复为游戏自带的（撤销可还原）。
 The game could not draw the extra garment. The original stays on.	游戏无法绘制额外的衣服。原来的仍然穿着。
 The game did not take these pieces just now: nothing was put on	游戏刚才没有接受这些单品：没有穿上任何东西
 The game dropped a tattoo. Previous selection restored. Try another placement.	游戏丢弃了一个纹身。已恢复之前的选择。请尝试其他位置。
 The game had no room for that look just now: pick it again.	游戏刚才没有空间加载那个外观：请重新选择。
+The game has no other people for this entry.	游戏中此条目没有其他人。
 The game has not loaded this piece right now. Nothing changed. Try it again later.	游戏目前尚未加载此物品。未做任何更改。请稍后再试。
+The game holds F5 up for a moment. Your clicks are kept.	游戏暂时占用了 F5，请稍候。你的点击会保留。
+The game is loading. Try again when it is done.	游戏正在加载。请在加载完成后再试。
 The game left a layer off. Previous outfit restored.	游戏漏掉了一层。已恢复之前的服装。
 The game left that piece off. Previous outfit kept (modmee.log has the piece).	游戏没有穿上那件单品。已保留之前的服装（modmee.log 中有该单品）。
 The game refused the outfit. Previous choice kept.	游戏拒绝了这套服装。已保留之前的选择。
 The game still has no usable meshes for this character.	游戏仍然没有此角色可用的网格。
+The game took this person away. Choose Next or Previous again.	游戏移除了此人。请再次选择“下一个”或“上一个”。
 The game's own	游戏自带
+The garment is lifted over the ticked imports. An import shows here while it is worn.	这件衣物会套在已勾选的导入衣物外面。导入衣物只有穿在身上时才会显示在这里。
 The head, hair, skin and clothes of the person you pick go onto	你选择的人的头部、头发、皮肤和衣服会套到
 The iris wheel needs its own track	虹膜色轮需要单独的轨道
 The item is still being put on. Try Custom again.	单品仍在穿上中。请再试一次「自定义」。
@@ -1474,28 +1606,37 @@ The nearest person	最近的人
 The nearest person to you	离你最近的人
 The nearest person's walk	最近之人的走路姿势
 The one with packs.rpf	包含 packs.rpf 的那个
+The other character's last changes are not saved yet. Modmee keeps trying.	另一个角色的最后更改尚未保存。Modmee 会继续尝试保存。
 The other person's head is off: this body has its own head again.	已取下他人的头部：这个身体恢复了自己的头部。
 The other way round	反过来
 The outfit could not be saved (modmee_saved is not writable).	无法保存服装（modmee_saved 不可写入）。
 The people's outfits come once the wardrobe has read the game's pieces (a few seconds after the game loads).	衣柜读取完游戏单品后（游戏加载后几秒钟），他人的服装就会出现。
 The picture shows once the copy is ready.	副本就绪后会显示图片。
+The piece you picked last was not on yet, so the outfit before it is back. Pick it again.	最后选择的服装还没有穿上，因此已恢复之前的套装。请重新选择。
+The preview model stayed still.	预览模型没有移动。
 The renderer kept the same colour.	渲染器保持了相同的颜色。
 The saved character could not be opened.	无法打开已保存的角色。
+The selection changed. Search again.	选择已更改。请重新搜索。
 The shape is in the piece itself: everyone wearing the same piece shows it while it is worn.	形状保存在单品本身：所有穿着同一单品的人在穿着时都会显示出来。
 The shape of clothes is changed on the played character's own body only.	衣服的形状只能改成当前游玩角色自身身体上的形状。
 The sunglasses are off.	已取下墨镜。
 The sunglasses are on.	已戴上墨镜。
 The teeth go into their mouth (Face page, Teeth: Auto)	牙齿会放进其嘴里（面部页，牙齿：自动）
+The token works like a password. Never show it to anyone.	令牌相当于密码。切勿向任何人展示。
 The wardrobe is still being read: try again in a few seconds.	仍在读取衣柜：请几秒后再试。
 The wardrobe lists the pieces made for this body.	衣柜列出为此身体设计的单品。
 The wardrobe lists the pieces of both sexes now.	衣柜现在列出男女两种身体的单品。
 The whole body	整个身体
 The words the editor draws. Searching, saved names and file paths stay as they are.	编辑器显示的文字。搜索、保存的名称和文件路径保持不变。
+Their body too	连同对方的身体
 Their head has its own skin tone: the neck may show a seam.	其头部有自己的肤色：颈部可能出现接缝。
 Their look	其外观
 Their skin type differs from the body's, so the neck may show a line.	其肤质与身体不同，因此颈部可能出现分界线。
 Their speed only for now: walk_motion=1 in modmee.ini (test) brings their walk animations.	目前只套用其速度：在 modmee.ini 中设置 walk_motion=1（测试）可带上其走路动画。
+There is no sign-in window in this installation (modmee_online.exe). Search works without it, and so do downloads with an API token.	此安装中没有登录窗口（modmee_online.exe）。没有它也能搜索，使用 API 令牌也能下载。
+There is no sign-in window in this installation. Downloads work with your own Sketchfab API token.	此安装中没有登录窗口。可使用你自己的 Sketchfab API 令牌下载。
 These pieces cannot be combined. Nothing applied.	这些单品无法组合。未应用任何更改。
+These pieces cannot be combined. Nothing saved.	这些单品无法组合。未保存任何内容。
 Thigh	大腿
 Thigh, left back	大腿，左后
 Thigh, left front	大腿，左前
@@ -1521,9 +1662,12 @@ This page works for Lucia and Jason.	此页面适用于 Lucia 和 Jason。
 This person	此人
 This person cannot be copied (adults only). Nothing changed.	无法复制此人（仅限成年人）。未做任何更改。
 This person could not be checked as an adult. Nothing changed.	无法确认此人是成年人。未做任何更改。
+This person could not be loaded. Nothing changed.	无法载入此人。没有任何更改。
 This piece back as made	这一件恢复原样
+This preview cannot hold a pose.	此预览无法保持姿势。
 This session	本次游戏
 This style has no hat version. Surprise Me on the hair page picks a cut with a hat version.	此发型没有戴帽版本。在头发页使用「随机来一个」会选择有戴帽版本的发型。
+This version of the game cannot be asked for other people of a group.	此游戏版本无法查询组内的其他人。
 Throat (Adam's apple)	喉咙（喉结）
 Thumb	拇指
 Thumb, right	拇指，右
@@ -1533,6 +1677,8 @@ Tip colour	发梢颜色
 Tips	发梢
 Tips follow the base palette.	发梢跟随基础色板。
 Tips use their own colour.	发梢使用自己的颜色。
+To download models	用于下载模型
+To download this model straight into Modmee, use your Sketchfab API token.	要将此模型直接下载到 Modmee，请使用你的 Sketchfab API 令牌。
 To edit a person of the world instead, press 'Any person' at the top.	如果要编辑世界中的人，请按顶部的「任意人物」。
 To edit someone else instead, use '1  Choose who to edit'.	要改为编辑别人，请用「1  选择要编辑的人」。
 To wear it in the game, set up Game files once.	要在游戏中穿戴，请先完成一次「游戏文件」设置。
@@ -1556,6 +1702,7 @@ Type a name or paste with Ctrl+V. Enter saves. Esc cancels.	输入名称或按 C
 Type a name or press Esc to cancel.	输入名称，或按 Esc 取消。
 Type a name...	输入名称...
 Type a number	输入数字
+Type a search or pick a quick search.	请输入搜索内容，或选择一个快速搜索。
 Type to filter   Up/Down choose   Enter keeps a preset   Home restores default   Esc or F5 close	输入以筛选   上/下 选择   Enter 保留预设   Home 恢复默认   Esc 或 F5 关闭
 Type to search   Arrows choose   Enter: try on, again: keep   Menu or pad X: more   Esc: back   F5 close	输入搜索   方向键选择   Enter：试穿，再按：保留   Menu 或手柄 X：更多   Esc：返回   F5 关闭
 Type to search   Enter to preview   Apply to keep   Ctrl+Z undo   Esc or F5 close (discard preview)	输入以搜索   Enter 预览   「应用」保留   Ctrl+Z 撤销   Esc 或 F5 关闭（放弃预览）
@@ -1578,6 +1725,7 @@ Unavailable or incompatible adult record. No substitute applied.	成年人记录
 Undo	撤销
 Undo (Ctrl+Z) goes back.	撤销（Ctrl+Z）可返回。
 Undone (Redo brings it back).	已撤销（重做可还原）。
+Undone (Redo brings it back). Only the look stays: the one before is of somebody who is not on the list.	已撤销（重做可还原）。只有外观保持不变：之前的外观属于不在列表中的人。
 Unknown	未知
 Unknown or conflicting target. Ask for a Lucia or Jason export.	目标未知或冲突。请索取 Lucia 或 Jason 的导出文件。
 Unnamed (guessed)	未命名（推测）
@@ -1613,6 +1761,7 @@ Use Build pictures in the installer with the game closed. Saved images stay on t
 Use Layered fit	使用叠穿适配
 Use Saved characters for Ctrl+V import and Ctrl+C sharing.	请用「已保存角色」进行 Ctrl+V 导入和 Ctrl+C 分享。
 Use a folder of decoded files	使用解码文件的文件夹
+Use an API token	使用 API 令牌
 Use model rig	使用模型骨架
 Use the file's colour	使用文件的颜色
 Use the played character on their own rig with body meshes enabled.	请使用当前操控角色自己的骨架，并开启身体模型。
@@ -1638,13 +1787,21 @@ WHITE	白色
 WHOLE BODY	全身
 WOMEN	女性
 Waist	腰部
+Wait a moment, then confirm once.	请稍等，然后确认一次。
+Wait for Surprise me to finish.	请等待“随机来一个”完成。
+Wait for the F5 preview model.	请等待 F5 预览模型。
 Wait for the NPC preview to finish reading, then save.	请等待 NPC 预览读取完成后再保存。
+Wait for the character preview to settle.	请等待角色预览稳定。
 Wait for the converter or cancel it first.	请等待转换器完成，或先取消。
+Wait for the current character change to finish.	请等待当前的角色切换完成。
+Wait for the current look to finish.	请等待当前外观加载完成。
 Wait for the current preview and wardrobe to finish, then retry Load.	请等待当前预览和衣柜完成，然后重试加载。
 Wait for the current preview to close.	请等待当前预览关闭。
 Wait for the outfit to finish fitting, then save the preset.	请等服装贴合完成后再保存预设。
 Wait for the played character's F5 copy and current outfit to finish loading.	请等待当前操控角色的 F5 副本和当前服装加载完成。
+Wait for the preview.	请等待预览。
 Wait for the selected character to load before editing their face.	请等所选角色加载完成后再编辑面部。
+Wait for the selected look before saving.	请等所选外观加载完成后再保存。
 Wait until Lucia is free and saving has finished.	请等到 Lucia 空闲且保存完成。
 Wait until the player is free and saving has finished.	请等到玩家空闲且保存完成。
 Waiting for a complete head and body. Pick again when ready.	正在等待完整的头部和身体。就绪后请重新选择。
@@ -1672,6 +1829,7 @@ Whole back	整个背部
 Whole chest	整个胸口
 Whole collarbone	整个锁骨
 Whole look	完整外观
+Windows still has what you copied. Copy something else to clear it there too.	Windows 中仍保留你复制的内容。复制其他内容即可将其清除。
 With Vodka it is the folder Vodka runs the game from: the one with packs.rpf and game_scarlett_master.exe.	使用 Vodka 时，是 Vodka 运行游戏的文件夹：包含 packs.rpf 和 game_scarlett_master.exe 的那个。
 Women	女性
 Women's cut	女式版型
@@ -1689,8 +1847,15 @@ Wrong lead or body. Switch to the matching character to try this outfit.	主角�
 YOUNG ADULT	青年
 You can keep playing. Nothing is worn until you choose Wear.	你可以继续游戏。选择「穿上」之前不会穿戴任何内容。
 Young adult	青年
+Your API token	你的 API 令牌
+Your API token is forgotten.	已清除你的 API 令牌。
+Your API token is in. You can import models now, until the game ends.	已加入你的 API 令牌。在游戏结束前，你可以导入模型。
 Your character's clothes off until you switch this off (to adjust the body).	角色的衣服会一直脱下，直到你关闭此项（用于调整身体）。
 Your current character stays active. Use Play as after a normal restart.	你当前的角色保持激活。正常重启后使用「以此游玩」。
+Your saved garments are still being read. Try again in a moment.	正在读取你保存的衣物，请稍后再试。
+Your saved garments go into the game's wardrobe when F5 is closed.	关闭 F5 后，你保存的服装会加入游戏衣柜。
+Your saved settings could not be read. That file is kept, changes are saved again.	无法读取你保存的设置。该文件已保留，更改会重新保存。
+[x] A garment that is not saved any more	[x] 已不再保存的衣物
 a new Modmee build is about to load. Try again once it is in.	新版 Modmee 即将加载。等它加载好后再试。
 a random outfit	随机套装
 a remove of imported pieces is still waiting (a few seconds).	导入单品的移除仍在等待（几秒钟）。
@@ -1699,6 +1864,7 @@ additem_host=1 but no host list (kit\additem-hosts.txt or hosts.txt in the kit f
 as made	原始状态
 changed on disk since the list was read (or is gone). Nothing replaced.	自读取列表以来已在磁盘上更改（或已消失）。未替换任何内容。
 changed on disk since the list was read. Nothing removed.	自读取列表以来已在磁盘上更改。未移除任何内容。
+choose with Next or Previous first	先用“下一个”或“上一个”选择
 could not be checked after the write. The one before is kept in modmee_saved\removed.	写入后无法检查。之前的版本保留在 modmee_saved\removed 中。
 could not be kept in modmee_saved\removed. Nothing changed.	无法保留到 modmee_saved\removed。未做任何更改。
 could not be replaced (modmee_saved is not writable). It is as it was.	无法替换（modmee_saved 不可写）。保持原样。

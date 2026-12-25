@@ -6,6 +6,7 @@
 #include "gs_cover.hpp"
 #include "gs_finished.hpp"
 #include "gs_library.hpp"
+#include "gs_over.hpp"
 #include "gs_preview.hpp"
 #include "gs_size.hpp"
 
@@ -14,6 +15,7 @@ namespace mgs::pipe {
 constexpr const char* INSPECT_TITLE = "Modmee garment inspect 1";
 constexpr const char* FIT_TITLE = "Modmee garment fit 1";
 constexpr size_t TRIANGLE_BUDGET = 40000;
+constexpr float FARTHEST = 50.f;  // metres from the person: no garment reaches that far, whatever its sliders say
 
 inline std::string file_sha256(const fs::path& p, uint64_t& size)
 {
@@ -344,7 +346,7 @@ inline Inspected parse_inspect(const std::string& t)
                 p.name = "mesh " + w[1];
             if (p.index >= 0 && size_t(p.index) == r.parts.size() && r.parts.size() < src::MAX_PARTS)
                 r.parts.push_back(p);
-        } else if (w[0]=="credit" && l.size()<=1110) r.credit=trim(l.substr(7));
+        } else if (w[0]=="credit" && l.size()>7 && l.size()<=1110) r.credit=trim(l.substr(7));
         else if (w[0] == "note")
             r.notes.push_back(trim(l.substr(4)));
     }
@@ -384,7 +386,8 @@ inline body::Body body_for(const fs::path& plugins, const fs::path& extra, int s
 // as_0420: place it the way 0.42.0 did (modmee.ini garment_fit=0, and the way out when the new one fails): sleeves are only
 // lowered, never laid onto the arms, and skin that shows through is left alone. Its colours are the same in both.
 // muscles: see body::Body::muscles. Where the points of the garment lie does not depend on it.
-inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, bool as_0420 = false, bool muscles = true)
+// over_clothes: keep clear of the clothes the plan names (gs_over.hpp), not of the skin alone.
+inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, bool as_0420 = false, bool muscles = true, bool over_clothes = true)
 {
     FitOut out;
     std::vector<std::string> notes;
@@ -526,15 +529,22 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, boo
     job.step(65, plan.finished ? "measuring the distance to the body" : "keeping clear of the body");
     std::vector<char> under;
     if (!plan.finished && !as_0420) {
-        const auto lifted = cover::over_skin(w, b, plan.kind, job);
+        const auto under_it = over_clothes ? worn_over::below(plan, plugins, notes) : worn_over::Below{};
+        if (!over_clothes && plan.over >= 0)
+            notes.push_back("garment_over=0 in modmee.ini: fitted on the skin, not over other clothes");
+        const body::Body fine = under_it.any() ? worn_over::with_points(b) : body::Body{};
+        const auto lifted = !under_it.any() ? cover::over_skin(w, b, plan.kind, job)
+                                            : cover::over_skin(w, fine, plan.kind, job, 0.006f, [&](const cover::Skin& skin) { return worn_over::heights(skin, fine, under_it, job); });
         if (lifted.bare)
-            notes.push_back("lifted over the skin where it showed through (up to " + fmt("%.0f", double(lifted.most * 1000)) + " mm)" +
+            notes.push_back(std::string("lifted over the ") + (under_it.any() ? "clothes under it" : "skin") + " where " + (under_it.any() ? "they" : "it") +
+                            " showed through (up to " + fmt("%.0f", double(lifted.most * 1000)) + " mm)" +
                             (lifted.left ? ", " + std::to_string(lifted.left) + " places still open" : ""));
         const float aside = cover::off_head(w, b, plan.kind);
         if (aside > 0.004f)
             notes.push_back("cloth beside the head moved out by up to " + fmt("%.0f", double(aside * 1000)) + " mm");
         under = cover::covered(w, grid);
-    }
+    } else if (plan.over >= 0)
+        notes.push_back("not lifted over other clothes: its shape is kept");
     const auto clear = plan.finished ? finished::clearance(w, grid) : fit::push_out(w, grid, plan.kind, job, under, worn);
     placed();
     if (!plan.finished)
@@ -571,6 +581,11 @@ inline FitOut fit(const Plan& plan, const fs::path& plugins, const Job& job, boo
     }
     if (w.pos.size() > MGF_MAX_VERTICES || w.triangles() > MGF_MAX_TRIANGLES)
         fail("the garment is too large for one piece: choose fewer meshes");
+    // A rigged model is laid by its own bones. A mesh in other units than they are, or one stray point, would stand kilometres
+    // away in the game as well: the kit's own check stops it only much further out, and its sentence helps nobody.
+    for (const auto& p : w.pos)
+        if (!(std::fabs(p[0]) <= FARTHEST && std::fabs(p[1]) <= FARTHEST && std::fabs(p[2]) <= FARTHEST))
+            fail("the model has a vertex that is not a number or lies too far out");
     // the result
     Fitted& f = out.f;
     f.sex = plan.sex, f.kind = plan.kind, f.posed = pl.posed, f.real_body = b.real, f.adjust = plan.adjust;

@@ -94,6 +94,7 @@ void cc_publish() {
     CcView v = built();
     const uint64_t built_from = uint64_t(g_text);
 """ + hand + r"""
+namespace script_moves { bool between() { return false; } }  // F5's copy is made again from another script: script_moves.py
 std::vector<CcEv> got;   // the clicks the game has read
 void clicks() {
 """ + clicks + r"""

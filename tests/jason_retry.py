@@ -54,6 +54,9 @@ void full_target(uint32_t,uint64_t){}
 bool wd_at_work(){return false;}
 bool wd_main_set_piece(uint32_t,uint32_t){return false;}
 bool wd_main_set_kind(uint32_t,uint32_t){return false;}
+namespace kit_parts{bool of_a_pick(uint32_t,uint32_t){return false;}}  // nothing chosen in F5 here: tests/kit_parts.py
+std::map<int,List> f5_picks;  // the clothes chosen in F5: tests/undo_clothes.py
+std::map<int,List> wardrobe_clothes(){return f5_picks;}
 std::vector<uint32_t> wd_places(uint32_t h){return {h};}
 bool wd_share_place(const std::vector<uint32_t>& a,const std::vector<uint32_t>& b){return a==b;}
 int wd_main_sex(uint32_t){return 2;}
@@ -123,7 +126,7 @@ void finish_outfit(uint32_t){}
 """ + stand_in("group_read_of","group_back") + fn(other,'bool ol_hold_make()\n{') + part(other,'void ol_prev_drop()', '// The pieces of a person') + \
 part(other,cache, 'std::vector<Item> gt_game_cloth(uint32_t who);') + \
 fn(other,'std::vector<Item> ol_want(') + fn(other,'bool ol_marks_again(') + \
-uncache + fn(other,'void ol_tick()') + r"""
+uncache + '\n#include "own_stays.inc"\n#include "undo_clothes.inc"\n' + fn(other,'void ol_tick()') + r"""
 void clear_original(){
     const auto who=J;
     const int look=cc_look_now();

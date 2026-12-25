@@ -373,16 +373,30 @@ class InstallerLeftOut
         foreach (bool stopped in new[] { false, true })
             foreach (bool alone in new[] { true, false })
                 Case((stopped ? "Recover" : "Undo") + " of an older installation that brought " + (alone ? "only character.bin" : "character.bin and a file of this version") +
-                        ": undone by that version, as before", () => {
+                        (stopped ? " and was stopped: back to what was there, and then this version installs" : ": undone by that version, as before"), () => {
                     string root = Game("tools-journal" + stopped + alone, null);
+                    var before = Snapshot(root);
                     string dir = OldSetup(root, stopped ? "pending.txt" : "installed.txt",
                         (alone ? new string[0] : new[] { Plugin + "=new plugin" }).Concat(new[] { Module + "=" + Older }).ToArray());
                     var now = Snapshot(root);
                     var tx = new Transaction(package, root);
                     Need(tx.Last() == dir && tx.Interrupted() == stopped, "setup does not see it");
-                    Says(Refused(() => tx.Undo(dir), "another version's files"), new[] { first });
-                    Same(Snapshot(root), now, "nothing may change");
-                    Need(File.Exists(Path.Combine(dir, stopped ? "pending.txt" : "installed.txt")), "the journal is gone");
+                    if (!stopped)
+                    {
+                        Says(Refused(() => tx.Undo(dir), "another version's files"), new[] { first });
+                        Same(Snapshot(root), now, "nothing may change");
+                        Need(File.Exists(Path.Combine(dir, "installed.txt")), "the journal is gone");
+                        return;
+                    }
+                    // Its own setup does not start when a scanner took a file out of its package, and Install waits for Recover
+                    Says(Refused(() => Install(tx), "an update over a stopped one"), new[] { "Recover the interrupted installation first" });
+                    Same(Snapshot(root), now, "nothing may change before Recover");
+                    tx.Undo(dir);
+                    Same(Snapshot(root), before, "after Recover");
+                    Need(!tx.Interrupted() && File.Exists(Path.Combine(dir, "restored.txt")), "the journal still says that it was stopped");
+                    Need(Copies(root, Older) == 1, "the file that the stopped setup had brought is not in the backup");
+                    Install(tx);
+                    Need(Holds(At(root, "plugins/modmee.asi"), "new plugin") && Holds(At(root, "plugins/modmee_core/modmee_core.dll"), "new core") && !File.Exists(At(root, There)), "the update after it");
                 });
         Case("a file that no version of Modmee had is still refused as another package's", () => {
             string root = Game("tools-foreign", null);

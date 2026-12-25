@@ -1,5 +1,6 @@
 """Only imported by the contained worker after the Windows guard succeeds."""
 import contextlib
+import functools
 import io
 import json
 import os
@@ -14,7 +15,7 @@ import uuid
 import zipfile
 
 import bundle
-from bundle import atomic, encode, digest, filehash, image
+from bundle import atomic, encode, digest, filehash, image, patient
 import decals
 import export
 from export import FLAGS, HERE, MODELS, six, read, save
@@ -22,6 +23,7 @@ import inputs
 import npc
 import npc_style
 from previews import options
+import reuse
 import tints
 
 
@@ -55,7 +57,7 @@ def checkpoint(n):
     atomic(Path('checkpoint'),digest(data).encode()+data)
 
 
-def metadata(root,need_npc,src,roster_id):
+def metadata(root,need_npc,src,roster_id,room):
     n=0
     if root.exists():
         with cwd(root):
@@ -64,13 +66,17 @@ def metadata(root,need_npc,src,roster_id):
                 if raw[:64].decode()!=digest(raw[64:]):
                     raise ValueError('Damaged checkpoint')
                 n,files=json.loads(raw[64:])
-                if files!=snapshot() or n<1 or n>10:
+                now=snapshot()
+                # Whatever the checkpoint names must be as it was. Files that came later are no damage: a stopped step left them.
+                if n<1 or n>10 or any(now.get(k)!=v for k,v in files.items()):
                     raise ValueError('Index changed')
-            except (ValueError,OSError,TypeError):
+                if len(now)>len(files):
+                    reuse.set_aside(Path.cwd(),now.keys()-files.keys())
+            except (ValueError,OSError,TypeError,AttributeError):
                 n=0
         if not n:
             print('Incomplete or damaged index. Rebuilding in a clean folder.')
-            root.rename(root.with_name('unused-'+uuid.uuid4().hex))
+            patient(root.rename,root.with_name('unused-'+uuid.uuid4().hex))
     root.mkdir(exist_ok=True,parents=True)
     with cwd(root):
         def variations():
@@ -94,6 +100,8 @@ def metadata(root,need_npc,src,roster_id):
         steps.append(('Player variations',variations))
         if n:
             print('Verified index checkpoint',n)
+        if n<len(steps):
+            space(root,room)
         for i,(label,fn) in enumerate(steps,1):
             if n>=i:continue
             start=time.monotonic()
@@ -104,6 +112,7 @@ def metadata(root,need_npc,src,roster_id):
         if need_npc:
             if not Path('npc-id').exists() or Path('npc-id').read_text()!=roster_id:
                 print('Indexing local NPC variations')
+                space(root,room)
                 npc.resources(src)
                 Path('npc-id').write_text(roster_id)
                 checkpoint(len(steps))
@@ -219,15 +228,26 @@ def store_card(path,data,fmt):
     atomic(path.with_suffix('.sha'),digest(data).encode())
 
 
-def fill(a,scope,rows,base,cache,paths,scratch,ready):
+def fill(a,scope,rows,base,cache,paths,scratch,ready,old=list):
     base_id=digest(encode(base))
     todo={}
+    taken=0
     for k,r in sorted(rows.items(),key=lambda x:(x[1]['asset'],x[0])):
-        token=digest(encode([scope,base_id,r]))
+        token=reuse.token(scope,base_id,r)
         p=cache/token[:2]/(token+'.'+a.format)
-        if valid_card(p,a.format):paths[k]=p
-        else:todo[k]=(r,p)
+        if not valid_card(p,a.format):
+            data=reuse.old_picture(old(),scope,base_id,r,a.format)
+            if data is None:
+                todo[k]=(r,p)
+                continue
+            reuse.keep(p,data)
+            taken+=1
+            if taken%500==0:
+                print('Taken over so far:',taken)  # Thousands of small files: a slow disk needs minutes.
+        paths[k]=p
     print(scope,'cached',len(rows)-len(todo),'of',len(rows),'to build',len(todo))
+    if taken:
+        print('Checked and taken over from an earlier version:',taken)
     ready()
     keys=sorted(todo,key=lambda k:not k.endswith(':44e21c90'))
     i=0
@@ -269,19 +289,21 @@ def run(a,start):
     meta=a.out/'index'/game[:20]
     # Catalogue edits can reuse unaffected cards. Each record includes all rendering inputs.
     catalog=a.catalog
-    engine=inputs.tool_key(a,include_catalog=False)
-    cache=a.out/'cards'/digest(encode([game,engine,a.format]))[:20]
+    cache=reuse.folder(a,game)
+    old=functools.cache(lambda:reuse.earlier(a,game))
+    room=40 if (a.all or a.npc) else 20
     def check():
         if inputs.game_key(a)!=game or inputs.tool_key(a)!=tool or filehash(a.six_zip)!=inputs.ZIP_SHA:
             raise ValueError('Inputs changed during generation. Run again.')
     with inputs.exclusive(a.out):
+        reuse.sweep(a.out)
         inputs.safe_path(dest)
         hit=bundle.current(dest,identity)
         if hit:
             report('Verified cache hit',hit,start)
             return hit
         inputs.writable_cache(dest,meta,cache)
-        space(a.out,40 if (a.all or a.npc) else 20)
+        space(a.out,2)
         with tempfile.TemporaryDirectory(dir=a.out,prefix='job-',ignore_cleanup_errors=True) as folder:
             scratch=Path(folder)
             import hashlib
@@ -294,7 +316,7 @@ def run(a,start):
             os.environ.update(LOCAL_SIX=str(exe),SIXNG_GAME=str(a.game),SIXNG_WORK=str(meta/'work'),
                               RAYON_NUM_THREADS='4',TMP=folder,TEMP=folder)
             src=a.source/'source/src'
-            metadata(meta,False,src,None)
+            metadata(meta,False,src,None,room)
             story,base=mapped(a,meta,'story')
             all_rows={}
             paths={}
@@ -320,7 +342,7 @@ def run(a,start):
                     missing.discard(k)
                     chosen[k]=row
                 if chosen:
-                    fill(a,scope,chosen,base,cache,paths,scratch,ready)
+                    fill(a,scope,chosen,base,cache,paths,scratch,ready,old)
                     all_rows.update(chosen)
             def finish(label,where):
                 print('Validating',label,len(all_rows),'cards')
@@ -350,7 +372,7 @@ def run(a,start):
                 if all_rows:
                     finish('Story selection',dest/'story')
                 with cwd(meta):checkpoint(10)
-                metadata(meta,True,src,digest(encode([filehash(p) for p in catalog[2:]])))
+                metadata(meta,True,src,digest(encode([filehash(p) for p in catalog[2:]])),room)
                 extra,multi=mapped(a,meta,'npc',story)
                 for k in multi:
                     if k+':44e21c90' in all_rows:
@@ -358,10 +380,15 @@ def run(a,start):
                 if not extra:raise ValueError('Empty NPC inventory')
                 add('npc',[r for r in extra.values() if a.all or select(a,r)])
             with cwd(meta):checkpoint(10)
-            return finish('Ready',dest)
+            result=finish('Ready',dest)
+            reuse.sweep(a.out,dest)
+            return result
 
 
 def main():
+    # A folder can have letters the Windows code page lacks. Saying its name must not end a finished run.
+    if hasattr(sys.stdout,'reconfigure'):
+        sys.stdout.reconfigure(errors='backslashreplace')
     try:
         a=options()
         result=run(a,time.monotonic())

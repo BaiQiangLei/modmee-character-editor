@@ -1,5 +1,6 @@
 """The face sliders' step with F5 closed (#123): no faulting reads, no search or walk of the whole memory on the game's
-thread, few reads, and the face stays on while the game dresses the body or shows a copy of them on the item wheel.
+thread, few reads, and the face stays on while the game dresses the body or shows a copy of them on the item wheel, and
+while the person whose look or face is worn is in the world too (#55, face_shared).
 
 The real facemesh.inc, slider step (sculpt.inc) and shared-head check (creator.inc) run over a simulated game memory."""
 from pathlib import Path
@@ -10,7 +11,7 @@ import tempfile
 here = Path(__file__).resolve().parent
 src = here.parent / "source/src"
 sculpt, creator, story = ((src / n).read_text(encoding="utf-8", errors="replace") for n in ("sculpt.inc", "creator.inc", "story_repair.inc"))
-CASES = ("steady", "crowd", "pause", "other head", "look off", "exchange", "dressing", "wheel", "many heads")
+CASES = ("steady", "crowd", "pause", "other head", "look off", "exchange", "dressing", "wheel", "their mission", "many heads")
 
 
 def part(text, left, right):

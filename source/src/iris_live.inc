@@ -531,6 +531,22 @@ std::string probe_advice(const std::string& what)  // for the player: what is of
         return off + "the runner (" + p.file + ")" + unknown + "Update Modmee and the runner. modmee.log names the place.";
     return off + p.file + unknown + "Start the game without " + p.file + " to use them.";
 }
+// The same for F5's page of imported characters, in one short line; "" when no other mod's file stands there. A character's own module
+// compares the game's search for models (characters/pool.inc, characters/single.inc) and refuses beside a mod that hooks it. The reason
+// stood in that character's log only, while F5 said "Could not confirm cleanup. Choose another character." for every one of them.
+std::string import_advice()
+{
+    const uintptr_t was = pool::probe_site;
+    pool::probe_site = 0x257fe90;
+    const std::string file = probe().file;
+    pool::probe_site = was;
+    std::string name = file;
+    for (char& c : name)
+        c = c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+    if (name.size() < 5 || name.rfind("modmee", 0) == 0 || name.compare(name.size() - 4, 4, ".exe") == 0)
+        return "";  // nobody, a character of ours, or the runner: nothing the player could leave out
+    return file + " blocks imported characters. Start the game without it to play one.";
+}
 // Said once per start, when Modmee first goes past another mod's jump (pool::kept_find): which mod it is.
 void note_front()
 {

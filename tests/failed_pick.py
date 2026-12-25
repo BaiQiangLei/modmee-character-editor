@@ -48,7 +48,7 @@ struct IdOut{uint32_t v[4]{};};
 namespace vise{struct NativeHandle{uint64_t lo=0,hi=0;};}
 
 // ---- the settings: written now, read by the next tick as in the mod ----
-struct Config{bool enabled=true,capture_shape=false,group_people=true;uint64_t src_model=DEFAULT_SOURCE_MODEL,head_model=0;uint32_t src_kit=0,source_kit=0;};
+struct Config{bool enabled=true,capture_shape=false,group_rows=true,look_keeps_f5=true;uint64_t src_model=DEFAULT_SOURCE_MODEL,head_model=0;uint32_t src_kit=0,source_kit=0;};
 Config g_cfg,on_disk;
 int writes=0;
 void ini_set(const char* k,const std::string& v){
@@ -60,6 +60,7 @@ void ini_set(const char* k,const std::string& v){
 }
 bool src_default(){return g_cfg.src_model==DEFAULT_SOURCE_MODEL;}
 bool head_on(){return g_cfg.head_model && g_cfg.head_model!=g_cfg.src_model;}
+bool g_pool_ok=true;  // (the game hands out copies of outfits)
 
 // ---- people: a record or a saved look for some, one the mod may not use, one whose pieces the game refuses ----
 struct PersonRead{uint64_t model=0;float stature=0,frame=0;Row items;std::vector<std::pair<uint32_t,float>> dofs;bool sure=false;uint32_t kit=0;};
@@ -108,7 +109,7 @@ struct SpawnTask{};
 std::set<uint32_t> g_nostick;std::map<uint32_t,int> g_stuck;
 void src_head_from(const Row&){}
 '''+stand_in("GroupReads","group_read_of","group_kit_of","group_back","group_list")+part(plugin,'enum class Stage {','// shape capture')+\
-part(plugin,'uint64_t g_src_active = 0;','void live_begin(bool jason, bool editor);')+\
+part(plugin,'uint64_t g_src_active = 0;','void live_begin(bool jason, bool editor);')+part(plugin,'bool look_rests()','void look_stops(')+\
 fn(plugin,'void become_back(const char* why)')+fn(plugin,'void become_fail(const char* why)')+fn(plugin,'void source_reset()\n')+r'''
 bool look_load(){                                     // the look file of an earlier start: some people have one
     if(g_cfg.src_model!=DEFAULT_SOURCE_MODEL && g_cfg.src_model!=CHILD && g_cfg.src_model!=ODD)return false;

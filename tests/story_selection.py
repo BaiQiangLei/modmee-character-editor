@@ -77,10 +77,10 @@ void mm_tc_block(bool){}
 void ol_word_drop(uint16_t&){}
 bool ol_hold_make(){return true;}
 uint64_t g_ol_real_model,g_ol_real_cloth_model,g_bc_head_next,g_full_model;
-List g_ol_real_own,g_ol_real_own_cloth,g_ol_base_own;
+List g_ol_real_own,g_ol_real_own_cloth,g_ol_real_brought,g_ol_base_own;
 bool g_ol_own_asked, g_ol_kick, g_ol_kick_real, g_ol_kick_force, g_ol_picked_in_subj;
 bool g_ct_off = false;
-bool g_wd_wear_any = true, g_wd_own_cut = true;
+bool g_wd_wear_any = true, g_wd_own_cut = true, g_wd_wrist_cut = true;
 struct { void most(uint64_t) {} } g_log_limit;
 bool g_stack_clothes = true, g_solo_preview = false;
 void ol_base_load(){}
@@ -108,6 +108,7 @@ void hollow_fix_set(int level,bool cut,bool both){story_body::g_hollow_fix=level
     section(other, 'void ol_ask(int kind,', '    g_ol.was_on =') + r"""
     assert(false); // only exercise own-look requests
 }
+namespace own_stays { void came_back(const List&) {} }  // tests/own_stays.py runs it
 void finish_back(bool ok){
     auto& o=g_ol;
 """ + section(other, '        if (o.st == OlState::Back) {\n            logf', '        logf("whole look: the look of %s on=') + """

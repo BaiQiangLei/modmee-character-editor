@@ -1,9 +1,11 @@
 // ------------------------------------------------------------------------------------------------
-// own_eyes.inc - Jason's own eyes in a chosen colour: the game's part (modmee.ini eye_jason; with 2 the
-// colour showed in the game test of 24 December 2026). The rules, the memory layout and why there are two ways: core/own_eyes.hpp. Read in by plugin.cpp after ink_pair.inc.
+// own_eyes.inc - Jason's own eyes in a chosen colour: the game's part (modmee.ini jason_eyes, eye_jason in 0.42.6). The rules,
+// the memory layout and why there are two ways: core/own_eyes.hpp. Read in by plugin.cpp after ink_pair.inc.
 //
 // Known: a colour goes on the material of his eyes and the game draws with that material, and still no picture shows it.
 // With a copied head, whose eyes are another piece, the same colour shows. Not known: what his own eyes are drawn from.
+// Seen in our game test of 0.42.6 (24 December 2026): with 2 the colour shows on both eyes, near and far, and Reset gives him his own
+// back. 1 could not be judged there. GUESS, not tried in the game yet: that no saved game gets the piece (own_eyes_save.inc).
 //
 // So, once the colour is on the material as always (iris_surface.inc: nothing of that is given up):
 //   1. its picture gets a row in the game's table of picture names (garment_picture.inc). Without one the game leaves the
@@ -11,10 +13,11 @@
 //   2. the game's item list gets a copy of an eye item, with an id of ours, that names this picture (as ink_pair.inc does);
 //   3. that one piece goes on, over what he wears. If the game does not take it like that, his whole outfit goes on once
 //      with it in it.
-// Reset, another look, eye_jason=0, or a colour that is gone for ten seconds: his own piece goes back on in the same way.
+// Reset, another look, jason_eyes=0, or a colour that is gone for ten seconds: his own piece goes back on in the same way.
 //
 // The rest of Modmee keeps reading his own eye item (hide, in coll_items and in the dress gate), so no saved outfit, look or
 // character holds an id of ours. What Modmee asks the game for as a whole gets ours only after it was seen on him (request).
+// The game's own saves never hold one either: own_eyes_save.inc.
 //
 // He is never left without eyes: his look is read after every put-on. If no eye piece stands in it, his own goes back on at
 // once, and that way stays off until the game is started again. Items, rows and pictures stay until the game ends, like an
@@ -41,7 +44,7 @@ void off(int way, const std::string& why)
     if (!g_off[way].empty())
         return;
     g_off[way] = why;
-    logf("OWN EYES: eye_jason%s stays off until the game is started again: %s", way == 1 ? "=1" : way == 2 ? "=2" : "", why.c_str());
+    logf("OWN EYES: jason_eyes%s stays off until the game is started again: %s", way == 1 ? "=1" : way == 2 ? "=2" : "", why.c_str());
 }
 bool is_off(int way) { return !g_off[0].empty() || !g_off[way].empty(); }
 
@@ -54,6 +57,8 @@ struct Made {
     std::unique_ptr<rules::Kit> kit;
 };
 std::vector<Made> g_made;
+using List = std::vector<Item>;
+#include "own_eyes_save.inc"  // the game's saves, and the look it keeps for him
 std::vector<uint32_t> g_parents;  // entries given one more reference, as for an imported garment (cat_in)
 uintptr_t g_stock = 0;            // his stock picture stays loaded while no eyes of his use it: it has to go back on
 double g_ask_next = 0;
@@ -90,6 +95,8 @@ uint32_t item_for(int way, uint64_t key)
         return made->id;
     if (g_now < g_ask_next)
         return 0;
+    if (!keeps_saves())  // (before there is anything that could get into one)
+        return off(0, "the game's saves cannot be kept clean of them here: another version of the game, or another mod in that place"), 0;
     std::string why;
     garment_picture::Mem mem;
     if (!imp::build_ok(why) || !garment_picture::abi(why) || !iris_live::pool::resolves(key) || iris_live::pool::g_fault ||
@@ -147,7 +154,7 @@ uint32_t item_for(int way, uint64_t key)
         }
         if (kit->from != donor)
             others += (others.empty() ? "" : ", ") + std::string("its worn state is its parent's");
-        logf("OWN EYES: item %08x made from %08x (eye_jason=%d): model %016llx, picture %016llx in its worn state, %u states, list %u -> %u%s", id, donor, way,
+        logf("OWN EYES: item %08x made from %08x (jason_eyes=%d): model %016llx, picture %016llx in its worn state, %u states, list %u -> %u%s", id, donor, way,
              (unsigned long long)kit->model(), (unsigned long long)key, kit->n, c.cnt, after.cnt, others.empty() ? "" : (" (" + others + ")").c_str());
         // its parents stay as long as it does (an insert of an entry that is there = one more reference)
         uint32_t up = rules::field<uint32_t>(kit->rec, 0x04);
@@ -415,13 +422,13 @@ void done(Body& b, const surface::Eye& e, const surface::Lease& lease)
     const auto entry = e.m[0].entry;
     const int way = rules::way_of(b.want);
     logf("OWN EYES: %s: item %08x is on after %.0f ms (%s, %s), its materials hold %s, look %016llx%s", b.name, b.want, (g_now - b.began) * 1000,
-         way == 1 ? "eye_jason=1, his own eyes with the coloured picture" : way == 2 ? "eye_jason=2, other eyes with the coloured picture" : "his own again",
+         way == 1 ? "jason_eyes=1, his own eyes with the coloured picture" : way == 2 ? "jason_eyes=2, other eyes with the coloured picture" : "his own again",
          b.whole ? "whole outfit" : "one piece",
          !surface::all(e, entry) ? "different pictures" : entry == lease.entry ? "the chosen colour" : entry == iris_live::tex::read(rules::OWN_MAP).entry ? "his stock picture" : "another picture",
          (unsigned long long)e.appearance, lost ? (", other pieces gone: " + std::to_string(lost)).c_str() : "");
     b.on = way ? b.want : 0;
     if (way)
-        g_failed[way] = 0;
+        g_failed[way] = 0, b.backs = {};  // (every colour that went on can be taken back at once, however many there were)
     rest(b);
 }
 void look(Body& b, const surface::Lease& lease)
@@ -485,6 +492,8 @@ void run(Body& b, int way, uintptr_t actor, vise::NativeHandle h, const surface:
         return;
     if (s.eyes && !s.his())
         b.on = 0;  // another look, with eyes of its own: nothing of this is for it
+    if (s.eyes == 1 && s.item == rules::OWN)
+        b.backs.is_on(g_now);  // (they stayed on: the count of tries starts anew)
     const bool counts = s.his() && rgb >= 0 && lease.set && lease.rgb == rgb && lease.eye.ped == actor && lease.gen == g_load_over_gen &&
                         lease.src == surface::Source{PERSCHAR_JASON, rules::OWN, rules::BASE, rules::OWN_MAP};
     const uint64_t key = counts ? lease.key : 0;
@@ -557,14 +566,19 @@ void let_go()
 }
 void tick()
 {
-    const int way = g_cfg.eye_jason ? std::clamp(g_cfg.eye_jason_way, 1, 2) : 0;
+    const int way = g_cfg.jason_eyes ? std::clamp(g_cfg.jason_eyes_way, 1, 2) : 0;
     if (way != g_way) {
-        logf("OWN EYES: eye_jason=%d: %s", way,
+        logf("OWN EYES: jason_eyes=%d: %s", way,
              way == 1 ? "a colour on Jason's own eyes also gets a copy of his eye piece that names the coloured picture" :
              way == 2 ? "a colour on Jason's own eyes also gets a copy of another eye piece that names the coloured picture" :
-                        "a colour on Jason's own eyes is on their material only, as in 0.42.5");
+                        "a colour on Jason's own eyes is on their material only, as in 0.42.6");
         g_way = way;
     }
+    if (g_load_now || g_load_screen)
+        g_calm = g_ran = false;
+    else
+        save_notes();
+    store_tick(way || !g_made.empty());
     if (!way && g_made.empty())
         return;
     if (g_load_now || g_load_screen || g_load != g_load_over_gen) {
@@ -588,5 +602,10 @@ void tick()
     fresh(g_copy, 0, {});
     run(g_played, way, me, real_player_ped(), surface::player, iris_live::saved_rgb(PERSCHAR_JASON));
 }
-void shutdown() { let_go(); }
+void shutdown()
+{
+    let_go();
+    if (g_guarded)
+        logf("OWN EYES: this part of Modmee stays in memory: he can still wear the coloured eyes, and no save may hold them");
+}
 }  // namespace eye_piece

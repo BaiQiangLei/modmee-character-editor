@@ -2,15 +2,17 @@
 
 [AutoFit setup](clothing/README.md) enables **Clothes → Import clothing** for regular leads. Open **TattooStudio.html** from the extracted tools folder to layer PNGs on a texture or an imported character’s embedded GLB material.
 
-**The tools for importing a whole character are a download of their own.** They are `character.bin`, `tools/characters` and `tools/prepare_character.py`, and this package has none of them since 0.42.5. Microsoft Defender can delete `character.bin`: it did on 1 of 24 fresh Windows machines, where we handed the file over alone. **Import as character** in F5 needs the optional Python setup and that second download, everything else in F5 works without it. The [page of 0.42.6](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.6) says where the tools are. [Their guide](https://github.com/Modmee/modmee-character-editor/blob/v0.42.6/tools/characters/README.md) has the setup, all commands and how to update an older slot with `--refresh-slot`.
+**The tools for importing a whole character are a download of their own.** They are `character.bin`, `tools/characters` and `tools/prepare_character.py`, and this package has none of them since 0.42.5. Microsoft Defender can delete `character.bin`: it did on 1 of 24 fresh Windows machines, where we handed the file over alone. **Import as character** in F5 needs the optional Python setup and that second download, everything else in F5 works without it. The [page of 0.42.7](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.42.7) says where the tools are. [Their guide](https://github.com/Modmee/modmee-character-editor/blob/v0.42.7/tools/characters/README.md) has the setup, all commands and how to update an older slot with `--refresh-slot`.
 
 # Shared colours in F5
+
+**The tool of this part is not in the package.** `tools/shared_colours.py` is in the source of this version: download **Source code (zip)** at the end of its release page, extract it and run the commands below in that folder.
 
 Save a reusable iris colour profile in **Face**. Set fabric colours with the helper using `--set`. A shared change affects everyone using that texture, including NPCs. **The game loads these textures at startup.** The wheel shows your selection immediately. For a live change on a layered piece use **Clothes → Garment RGB** instead.
 
 Use game build 1.0.2.1, Python 3.12 x64, NumPy 2 and Pillow 12 or newer. The example uses two separate installations. Keep your original game folder untouched. The test installation must have independent copies of the pedestrian texture banks. Never point the test path at your original installation. Back up saves and reserve about 1 GB per changed bank per revision for backups, plus space for staging. No game data comes with Modmee.
 
-From the extracted release folder, create the profile once. Use the plugins folder for the test installation.
+From the extracted source folder, create the profile once. Use the plugins folder for the test installation.
 
 ```powershell
 $plugins = "D:\Test\VISE\plugins"
@@ -37,9 +39,11 @@ The initial list covers ten recognised eye maps and one high-visibility vest. Fo
 
 # Export stock colours
 
+**The tool of this part is not in the package.** `tools/stock_colours.py` is in the source of this version: download **Source code (zip)** at the end of its release page, extract it and run the commands below in that folder.
+
 This experimental tool writes **separate copies** of the local pedestrian texture banks for game build 1.0.2.1. A bank is a file containing many textures. Changes to a shared texture can show up on **everyone using it**, including NPCs. The wheels in this mode select colours for export. They cannot preview the new texture in the running game. For live dye on a layered piece use **F5 → Clothes → Garment RGB**.
 
-Use Python 3.12 x64 with NumPy 2 and Pillow 12 or newer. Keep the original banks untouched. Reserve about 1 GB for each affected bank. Run the following from the extracted release folder and substitute your own paths. The output folder must be new and its parent must exist.
+Use Python 3.12 x64 with NumPy 2 and Pillow 12 or newer. Keep the original banks untouched. Reserve about 1 GB for each affected bank. Run the following from the extracted source folder and substitute your own paths. The output folder must be new and its parent must exist.
 
 ```powershell
 py -3.12 -m pip install "numpy>=2" "Pillow>=12"
@@ -57,7 +61,7 @@ The exporter does not install anything. For a private offline test, close the ga
 
 ## Choose the right map
 
-The short names refer to observed texture maps. They do not track a particular actor. `lucia` and `jason` refer to their usual story eye maps, `alternate` to a different eye map seen on a Lucia preview, and `vest` to a high-visibility garment map. Different outfits or heads may use other maps. Use the actual 16-digit hexadecimal diffuse key when known. The ten recognised eye keys in [stock_colours.py](stock_colours.py) require exact decoded fingerprints. The tool applies a conservative ring around the resting pupil. It leaves mixed edge blocks untouched, including at lower detail levels. Animation and lighting can affect the result.
+The short names refer to observed texture maps. They do not track a particular actor. `lucia` and `jason` refer to their usual story eye maps, `alternate` to a different eye map seen on a Lucia preview, and `vest` to a high-visibility garment map. Different outfits or heads may use other maps. Use the actual 16-digit hexadecimal diffuse key when known. The ten recognised eye keys in `tools/stock_colours.py` require exact decoded fingerprints. The tool applies a conservative ring around the resting pupil. It leaves mixed edge blocks untouched, including at lower detail levels. Animation and lighting can affect the result.
 
 For other keys the tool treats the selected map as fabric. Use a known colour map only. To preserve a logo or trim, provide a grayscale PNG of the same size using `--mask KEY=mask.png`. White selects the area. Without a mask, the entire visible map is eligible. The tool accepts supported power-of-two BC1, BC3 and BC7 sRGB maps up to 4096 pixels per side with the recognised tiled layout and zlib streams. It skips channel-rotated BC7 blocks and partially transparent boundaries with invisible pixels. A piece with neither a dye layer nor a supported colour map cannot be recoloured this way.
 
@@ -71,14 +75,14 @@ The tool decodes every edited mip level, checks protected pixels and transparenc
 
 # Check the editor offline
 
-Run these checks from the project root with Python 3 and a C++20 compiler. The Linux tests use Clang and its AddressSanitizer and UndefinedBehaviorSanitizer runtimes.
+These checks are for work on the source. The package has neither this tool nor the tests. Run them from the root of the source with Python 3 and a C++20 compiler. The Linux tests use Clang and its AddressSanitizer and UndefinedBehaviorSanitizer runtimes.
 
 ```sh
 python3 tools/check_editor.py
 python3 tools/check_editor.py wheel palettes
 ```
 
-The first command runs 17 checks covering wardrobe changes, previews, colours, NPC isolation, pose freeze, copy modes, body restoration, Skin Match and sliders. It exits with a failure if any check fails. Use `-j 1` to run them sequentially.
+The first command runs the most important checks, among them wardrobe changes, previews, colours, NPC isolation, pose freeze, copy modes, body restoration, Skin Match and sliders. It exits with a failure if any check fails. Use `-j 1` to run them sequentially.
 
 The wheel replay checks equipped pieces, variants and character identity for both protagonists with male and female looks. It covers immediate and delayed outfit changes, missed callbacks and conditions that should leave the request to the game. The tests simulate the game's responses. Check actual animation, clipping and timing in the game before shipping.
 
@@ -90,7 +94,7 @@ Use Python 3.10 or newer. Textured models need NumPy and Pillow. Start with a GL
 python tools/material_colours.py outfit.glb
 ```
 
-For F5, build and run the editor from this branch. Point the command at the same plugins folder as the loaded editor. Choose a new output filename.
+For F5, start the game with Modmee. Point the command at the plugins folder that Modmee runs from. Choose a new output filename.
 
 ```sh
 python tools/material_colours.py outfit.glb edited.glb --plugins "path/to/plugins"
@@ -107,7 +111,6 @@ You can also edit the GLB directly without the game. These examples assume the l
 ```sh
 python tools/material_colours.py outfit.glb new-outfit.glb --set 3=7794D8 --set 4=E86507
 python tools/material_colours.py head.glb new-eyes.glb --set 1=36B9DE --mask 1=iris.png
-python tests/material_colours.py
 ```
 
 Solid materials use the selected sRGB colour. For an embedded PNG or JPEG up to 4096 × 4096, the tool makes a new base map for the edited material, centres its brightness variation on the chosen colour and preserves alpha. Other materials using the original texture keep their original map. Lighting, vertex colours and other maps can affect the final appearance.
@@ -132,4 +135,4 @@ python tools/material_colours.py model.glb new-texture.glb --texture 0=custom.pn
 
 # Prepare a character for offline fitting
 
-This command belongs to the tools for importing a whole character. See [their guide](https://github.com/Modmee/modmee-character-editor/blob/v0.42.6/tools/characters/README.md#prepare-a-character-for-offline-fitting).
+This command belongs to the tools for importing a whole character. See [their guide](https://github.com/Modmee/modmee-character-editor/blob/v0.42.7/tools/characters/README.md#prepare-a-character-for-offline-fitting).
