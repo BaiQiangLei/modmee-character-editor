@@ -219,6 +219,7 @@ struct SuAnim {
     int load = 0, load_slot = 0, load_ms = 0;  // what the card said last (it stays on the card while the curtain fades)
     std::string load_who, load_how;
     uint32_t load_key = 0;  // ui2: the portrait of the one coming in
+    bool caret = false;     // the last picture has the search box in it: its caret blinks
 } g_sua;
 bool g_su_still = false;
 // The clock of the menu's own movement, in ms. GetTickCount64 goes in steps of 15.6 ms: a list that was drawn every 15 ms
@@ -499,8 +500,19 @@ ID2D1Bitmap* su_thumb_lk(ID2D1RenderTarget* rt, uint32_t key, int body, uint32_t
     if (auto* bm = su_thumb(rt,key,body)) return bm;
     return mode == 1 ? su_stock_thumb(rt,key,body) : nullptr;
 }
+void su_ways_free();     // panel_way.inc: what the steps of a picture and the way straight to the screen hold
+void su_paper_words();   // panel_tape.inc: the fonts go, and the words laid out with them
+void su_paper_forget();  // ... the bitmap does not hold the last picture any more
+struct SuNote {  // the note at the foot of F5 over more than one line, as it is laid out: kept while it says the same
+    std::wstring words;
+    float room = 0, h = 0;
+    UINT32 lines = 0;
+    IDWriteTextLayout* tl = nullptr;
+} g_su_note;
 void su_free_fmt()
 {
+    su_paper_words();
+    su_rel(g_su_note.tl);
     for (int i = 0; i < SF_N; ++i) {
         su_rel(g_su.ell[i]);
         su_rel(g_su.fmt[i]);
@@ -509,6 +521,7 @@ void su_free_fmt()
 }
 void su_free_surface()
 {
+    su_paper_forget();
     if (g_su.mem) {
         if (g_su.old) SelectObject(g_su.mem,g_su.old);
         DeleteDC(g_su.mem);
@@ -520,12 +533,17 @@ void su_free_surface()
     g_su.bits=nullptr;
     g_su.W=g_su.H=0;
 }
-void su_free()
+void su_studio_free()
 {
-    su_thumbs_free();
     su_rel(g_su_studio.bm);
     g_su_studio.owner = nullptr;
     g_su_studio.shown = 0;
+}
+void su_free()
+{
+    su_ways_free();
+    su_thumbs_free();
+    su_studio_free();
     su_free_fmt();
     su_rel(g_su.rt);
     su_free_surface();
@@ -722,12 +740,20 @@ float su_width(SuFont f, const std::string& s, bool translate=true)
     if (s.empty() || !g_su.fmt[f])
         return 0;
     const std::wstring ws = cc_w(s,translate);
+    static std::unordered_map<std::wstring, float> memo;  // (the fonts are the same for the same scale: su_fonts)
+    static float memo_s = 0;
+    if (memo_s != g_su.fmt_s || memo.size() > 3000)
+        memo.clear(), memo_s = g_su.fmt_s;
+    std::wstring key(1, static_cast<wchar_t>(1 + f));
+    key += ws;
+    if (const auto it = memo.find(key); it != memo.end())
+        return it->second;
     IDWriteTextLayout* tl = nullptr;
     float w = 0;
     if (SUCCEEDED(g_su.dw->CreateTextLayout(ws.c_str(), static_cast<UINT32>(ws.size()), g_su.fmt[f], 4000.f, 200.f, &tl))) {
         DWRITE_TEXT_METRICS m{};
         if (SUCCEEDED(tl->GetMetrics(&m)))
-            w = m.widthIncludingTrailingWhitespace;
+            memo[key] = w = m.widthIncludingTrailingWhitespace;
     }
     su_rel(tl);
     return w;
@@ -2015,14 +2041,19 @@ void su_draw_empty(SuDraw& d, const CcRow& r, float x, float y, float wdt, float
         f->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
     }
 }
+#include "panel_tape.inc"  // the same calls, written down first (panel_tape, panel_direct)
 // false when nothing was drawn: the DC would not bind, or the device went away (the next frame makes a new one)
 bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
 {
-    ID2D1DCRenderTarget* rt = g_su.rt;
-    const RECT rc{0, 0, cols > 0 && cols < W ? cols : W, H};  // cols: nothing right of them is drawn, the last picture stays there
-    if (FAILED(rt->BindDC(g_su.mem, &rc))) {
-        su_free();
-        return false;
+    ID2D1RenderTarget* rt = su_paper_begin(w, W, H);
+    if (!rt) {  // at once
+        ID2D1DCRenderTarget* dc = g_su.rt;
+        const RECT rc{0, 0, cols > 0 && cols < W ? cols : W, H};  // cols: nothing right of them is drawn, the last picture stays there
+        if (FAILED(dc->BindDC(g_su.mem, &rc))) {
+            su_free();
+            return false;
+        }
+        rt = dc;
     }
     const float s = w.s;
     rt->BeginDraw();
@@ -2059,7 +2090,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
         d.round(b.x,b.y,b.w,b.h,8*s,su_a(SU_WHITE,.11f));
         d.text(SF_SUBTAB,v.rows[2].text,b.x,b.y,b.w,b.h,SU_WHITE,1);
         d.text(SF_SUB,v.keys,198*s,b.y,width-204*s,b.h,SU_DIM,2);
-        if(FAILED(rt->EndDraw())){su_free();w.dirty=true;return false;}
+        if(FAILED(su_paper_end(rt,W,H))){su_free();w.dirty=true;return false;}
         return true;
     }
     if (v.import_id && !v.model_edit) {
@@ -2080,7 +2111,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
             d.dot(width-21*s+std::sin(a)*8*s,39*s-std::cos(a)*8*s,2*s,
                   k==v.busy-1?SU_GOLD:su_a(SU_GOLD,.25f));
         }
-        if (FAILED(rt->EndDraw())) { su_free(); w.dirty=true; return false; }
+        if (FAILED(su_paper_end(rt, W, H))) { su_free(); w.dirty=true; return false; }
         return true;
     }
     const CcLay L = su_lay();
@@ -2361,6 +2392,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
     cc_track(L, x0i, x1i);
     const float tx0 = static_cast<float>(x0i), tx1 = static_cast<float>(x1i);
     const bool caret = (GetTickCount64() / 530) % 2 == 0;
+    g_sua.caret = false;
     int pickable = 0, pick_at = 0;
     // A page with a list of its own (a heading, then only list lines, help and buttons): the counter is the place in that list, as a
     // shop counts its items ("3 / 79" under "79 PIECES"), and it is not shown on the rows above the list (own, None, the
@@ -2648,6 +2680,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
             d.rect(bx, byy + bh - 2 * s, bw, 2 * s, su_a(SU_WHITE, 0.85f));
             d.wtext(SF_ICON, L"\xE721", bx + 8 * s, byy, 30 * s, bh, su_a(SU_WHITE, 0.8f));
             const float txx = bx + 46 * s;
+            g_sua.caret = true;
             if (r.text.empty()) {
                 if (caret)
                     d.rect(txx, byy + 12 * s, 2 * s, bh - 24 * s, SU_WHITE);
@@ -2964,6 +2997,16 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
             if (note.empty() || !g_su.fmt[SF_NOTEW] || !g_su.dw)
                 return 0.f;
             const std::wstring wn = cc_w(note);
+            SuNote& N = g_su_note;
+            const auto show = [&] {
+                rt->PushAxisAlignedClip(D2D1::RectF(nx, static_cast<float>(L.note_y), LX1, L.note_y + 4 * s + N.h), D2D1_ANTIALIAS_MODE_ALIASED);
+                rt->DrawTextLayout(D2D1::Point2F(nx, L.note_y + 4 * s), N.tl, d.b(su_a(SU_WHITE, 0.92f)));
+                rt->PopAxisAlignedClip();
+                return N.h;
+            };
+            if (N.tl && N.words == wn && N.room == LX1 - nx && N.lines == lines)
+                return show();
+            su_rel(N.tl);
             IDWriteTextLayout* tl = nullptr;
             float h = 0;
             if (SUCCEEDED(g_su.dw->CreateTextLayout(wn.c_str(), static_cast<UINT32>(wn.size()), g_su.fmt[SF_NOTEW], LX1 - nx, 400.f, &tl))) {
@@ -2988,9 +3031,8 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
                         }
                         su_rel(ell);
                     }
-                    rt->PushAxisAlignedClip(D2D1::RectF(nx, static_cast<float>(L.note_y), LX1, L.note_y + 4 * s + h), D2D1_ANTIALIAS_MODE_ALIASED);
-                    rt->DrawTextLayout(D2D1::Point2F(nx, L.note_y + 4 * s), tl, d.b(su_a(SU_WHITE, 0.92f)));
-                    rt->PopAxisAlignedClip();
+                    N.words = wn, N.room = LX1 - nx, N.lines = lines, N.h = h, N.tl = std::exchange(tl, nullptr);
+                    show();
                 }
             }
             su_rel(tl);
@@ -3540,7 +3582,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H, int cols)
         }
     }
     const double end0 = su_motion_ms();
-    const HRESULT ended = rt->EndDraw();
+    const HRESULT ended = su_paper_end(rt, W, H);
     g_su_end_ms = su_motion_ms() - end0;
     if (FAILED(ended)) {
         su_free();
@@ -3580,19 +3622,38 @@ struct SuShown {
     int x = 0, y = 0, alpha = -1;
     ULONGLONG whole_at = 0;
     int refused = 0;
+    modmee::PicBox owed;  // panel_tape: what was drawn since the window had everything. Only there it is compared,
+    bool owes = false;    // when every picture since then was drawn from its steps
 } g_sush;
+void su_owed(const modmee::PicBox* part)
+{
+    SuShown& S = g_sush;
+    if (!part) {
+        S.owes = false, S.owed = {0, 0, INT_MAX, INT_MAX};
+        return;
+    }
+    if (S.owed.empty())
+        S.owed = *part;
+    else if (!part->empty())
+        S.owed = {std::min(S.owed.x0, part->x0), std::min(S.owed.y0, part->y0), std::max(S.owed.x1, part->x1), std::max(S.owed.y1, part->y1)};
+    S.owes = true;
+}
+// panel_direct: the picture is on its way straight to the screen (panel_direct.inc); null: the way below
+bool (*g_su_direct)(HWND wnd, int x, int y, int alpha, bool all) = nullptr;
 // What the menu's own thread did, for the log line every 5 s (read and set to 0 there, on the script thread)
 struct SuCount {
     std::atomic<uint32_t> whole{0}, part{0}, same{0}, faded{0};  // pictures handed over whole, in part, not at all; steps of the fade
     std::atomic<uint64_t> points{0}, us{0};                      // handed over in all; time for drawing and handing over
     std::atomic<uint32_t> longest{0};                            // us, one picture
     std::atomic<uint64_t> end_us{0}, give_us{0};                 // of us: ending the picture (Direct2D draws and copies it back), handing it over
+    std::atomic<uint32_t> direct{0}, all{0};                     // pictures that went straight to the screen (panel_direct); of any kind
 } g_suct;
 // ms: one picture in all; drawn: until its bitmap was ready; end: of that, the last call, in which Direct2D really draws
 void su_count(double ms, double drawn, double end)
 {
     const auto whole_us = [](double t) { return static_cast<uint32_t>(std::clamp(t, 0.0, 1e6) * 1000); };
     const uint32_t us = whole_us(ms);
+    ++g_suct.all;
     g_suct.us += us;
     g_suct.end_us += whole_us(end);
     g_suct.give_us += whole_us(ms - drawn);
@@ -3609,7 +3670,9 @@ bool su_present_part(HWND wnd, int x, int y, int alpha, int cols)
     const auto* now = static_cast<const uint32_t*>(g_su.bits);
     if (!now || wnd != S.wnd || x != S.x || y != S.y || !S.pic.fits(g_su.W, g_su.H))
         return false;
-    modmee::PicBox box = S.pic.changed(now, g_su.W, g_su.H, cols > 0 ? cols : g_su.W);
+    modmee::PicBox box = S.owes ? S.pic.changed(now, g_su.W, g_su.H, S.owed) : S.pic.changed(now, g_su.W, g_su.H, cols > 0 ? cols : g_su.W);
+    if (box.empty())
+        S.owed = {};
     if (box.empty() && alpha == S.alpha) {
         ++g_suct.same;
         return true;
@@ -3637,6 +3700,7 @@ bool su_present_part(HWND wnd, int x, int y, int alpha, int cols)
         return false;
     }
     S.pic.keep(now, g_su.W, g_su.H, box);
+    S.owed = {};
     S.alpha = alpha;
     S.refused = 0;
     ++g_suct.part, g_suct.points += static_cast<uint64_t>(box.points());
@@ -3646,6 +3710,13 @@ bool su_present_part(HWND wnd, int x, int y, int alpha, int cols)
 // every step did before: whatever Windows made of the ones on the way, the panel stands there in full after them.
 void su_present_alpha(HWND wnd, int alpha)
 {
+    if (g_su_direct) {
+        if (g_su_direct(wnd, g_sush.x, g_sush.y, alpha, false))
+            ++g_suct.faded;
+        else
+            g_ccw.dirty = true;
+        return;
+    }
     if (pp_way(wnd) && pp_alpha(wnd, alpha)) {
         g_sush.alpha = alpha, ++g_suct.faded;
         return;
@@ -3660,6 +3731,7 @@ void su_present_alpha(HWND wnd, int alpha)
 bool su_present(HWND wnd, int x, int y, int alpha, bool all, int cols)
 {
     if (!g_su.mem) return false;
+    if (g_su_direct) return g_su_direct(wnd, x, y, alpha, all);
     if (pp_way(wnd)) return pp_present(wnd, x, y, alpha, all, cols);
     if (g_cfg.panel_dirty && !all && su_present_part(wnd, x, y, alpha, cols)) return true;
     HDC sdc = GetDC(nullptr);
@@ -3674,6 +3746,7 @@ bool su_present(HWND wnd, int x, int y, int alpha, bool all, int cols)
         GdiFlush();
         S.pic.keep(static_cast<const uint32_t*>(g_su.bits), g_su.W, g_su.H, {0, 0, g_su.W, g_su.H});
         S.wnd = wnd, S.x = x, S.y = y, S.alpha = alpha, S.whole_at = GetTickCount64();
+        S.owed = {};
     } else
         g_sush.pic.forget();
     if (ok)
@@ -3717,6 +3790,7 @@ bool su_save_png(const std::wstring& path)
         CoUninitialize();
     return ok;
 }
+#include "panel_way.inc"  // how a picture is drawn and gets to the screen (panel_tape, panel_direct)
 // the mouse: what is under (x, y) in the list (row index or -1)
 int su_row_at(const CcLay& L, int x, int y)
 {

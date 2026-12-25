@@ -6,6 +6,7 @@ for them again as soon as one is missing and builds the request from what is wor
 This test plays that script against the source's own code: the slot, the gate's answer for the played character, and the
 tick that puts ours on. Run python3 tests/sleep_turns.py.
 """
+import _sleep_in
 import wheel
 
 gate, section = wheel.gate, wheel.section
@@ -82,7 +83,7 @@ bool story_ok(uint32_t who,const List& l){  // whole, and nothing of the other p
 }
 // Nothing of the look comes in late here (tests/bed_look.py).
 namespace bed_look{struct Have{bool operator==(const Have&)const=default;const char* news(const Have&)const{return "";}};Have have(uint32_t){return {};}void shape(uint32_t,uintptr_t){}}
-""" + section(gate, "struct ShowerOutfit {", "// May the gate change what the game puts on the played one now?") + section(
+""" + _sleep_in.gate + section(gate, "struct ShowerOutfit {", "// May the gate change what the game puts on the played one now?") + section(
     gate, "struct ActivityPlan {", "bool gt_copy_activity(") + section(
     gate, "bool activity_answer(", "// game_layers() is also false") + r"""
 int applied=0;

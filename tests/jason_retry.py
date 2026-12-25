@@ -55,6 +55,7 @@ bool wd_at_work(){return false;}
 bool wd_main_set_piece(uint32_t,uint32_t){return false;}
 bool wd_main_set_kind(uint32_t,uint32_t){return false;}
 namespace kit_parts{bool of_a_pick(uint32_t,uint32_t){return false;}}  // nothing chosen in F5 here: tests/kit_parts.py
+namespace her_clothes{List own(const List& worn,bool=false){return worn;}}  // Lucia only: tests/her_clothes.py
 std::map<int,List> f5_picks;  // the clothes chosen in F5: tests/undo_clothes.py
 std::map<int,List> wardrobe_clothes(){return f5_picks;}
 std::vector<uint32_t> wd_places(uint32_t h){return {h};}

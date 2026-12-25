@@ -38,6 +38,7 @@ template<class F>bool steady_part(steady::Part&,F&& f){f();return true;}
 bool gt_tick_enter(){return true;}void gt_tick_leave(){}
 void hh_tick(){}void hh_clear_targets(){}
 namespace rig{void stop(){}}
+namespace clock_still{struct{bool on=false;}g;void rests(){}}  // tests/clock_still.py
 void cc_force_close(const char*){}
 """ + wrapper + r"""
 int mode=0,steps=0,locks=0;

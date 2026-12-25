@@ -66,13 +66,28 @@ int increment(const CcRow& r){
     auto limits=bounds(r);
     return limits.high>limits.low?stride:1;
 }
+// (0.42.8) What people call clothes that stand on a page under another name: "can we customize underwear and nightwear?" was
+// asked with all of it in the menu. Searched, never shown. Each line has its own in the language packs (tests/find_words.py).
+const char* wear_words(int kind,int sex){
+    if(sex==2&&(kind==6||kind==7))return "";  // for a man's body the shops keep six tops there, nothing else
+    switch(kind){
+    case 0:return "nightwear sleepwear pajamas pyjamas";
+    case 6:return "underwear lingerie swimwear bikini";
+    case 7:return "underwear lingerie swimwear swimsuit";
+    case 8:return "nightwear sleepwear nightdress";
+    case 11:return "boxers swimwear nightwear sleepwear pajamas pyjamas";
+    case 13:return "underwear lingerie panties briefs boxers swimwear";
+    }
+    return "";
+}
 std::vector<Destination> destinations(const CcView& now){
     std::vector<Destination> result;
     const auto pages=cc_pages();
-    auto add=[&](int p,int action,int arg,std::string name,std::string group,std::string key="",int kind=-1){
+    auto add=[&](int p,int action,int arg,std::string name,std::string group,std::string key="",int kind=-1,std::string words=""){
         if(std::find(pages.begin(),pages.end(),p)==pages.end())return;
         const auto& lang=g_ui_language;
-        std::string terms=normalize(name+" "+lang.display(name)+" "+group+" "+lang.display(group)+" "+key);
+        std::string terms=normalize(name+" "+lang.display(name)+" "+group+" "+lang.display(group)+" "+key+
+                                    (words.empty()?"":" "+words+" "+lang.display(words)));
         result.push_back({p,action,arg,kind,name,group,key,std::move(terms)});
     };
     for(size_t j=0;j<pages.size() && j<now.tabs.size();++j){
@@ -112,9 +127,11 @@ std::vector<Destination> destinations(const CcView& now){
         for(auto& s:g_cc_slots)add(P_SAVED,A_SLOT,s.n,s.custom.empty()?"Character "+std::to_string(s.n)+" - "+s.label:s.custom,
                                     "Saved characters","#"+std::to_string(s.n));
     }
+    if(sleep_in::here())  // the row of the Outfits page, by the name it has there (sleep_in::row)
+        add(P_OUTFITS,A_SLEEP_IN,0,g_cc_who==PERSCHAR_JASON?"Jason sleeps in":"Lucia sleeps in","Outfits","",-1,"nightwear sleepwear pajamas pyjamas");
     for(int j=0;j<WD_NPAGES;++j)
         for(int kind:wd_page_kinds(j,wd_ui_sex()))
-            add(P_WD-j,0,0,WD_SHORT[kind],WD_PAGES[j].tab,WD_ONE[kind],kind);
+            add(P_WD-j,0,0,WD_SHORT[kind],WD_PAGES[j].tab,WD_ONE[kind],kind,wear_words(kind,wd_ui_sex()));
     const auto& hashes=cc_people_hashes();
     for(int i=0;i<int(g_people.size())&&i<int(hashes.size());++i)
         if(!not_offered(hashes[i])&&!model_child(hashes[i]))

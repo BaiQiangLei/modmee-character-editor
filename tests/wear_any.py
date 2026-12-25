@@ -30,6 +30,8 @@ def fn(text, head):
 if 'SU_BODY_SWAP' not in creator:
     raise SystemExit('FAIL body_swap can only be changed in modmee.ini: F5 > Settings has no row for it (#137)')
 swap_row = (src / 'body_swap_ui.inc').read_text(encoding='utf-8')
+# (the row "Stop time while editing" asks the game about its clock: tests/clock_still.py has it whole)
+CLOCK_ROW = 'constexpr int SU_TIME=11;SuSet su_time(){return {"Menu","Stop time while editing","",1,{SU_TIME},{"Off","On"}};}void su_time_press(bool){}\n'
 # every sentence of that row is in both language packs
 said = [t for t in re.findall(r'"([^"\\]*)"', re.sub(r'"\s*\n\s*"', '', swap_row[swap_row.index('SuSet su_body_swap()'):])) if ' ' in t and '%s' not in t]
 assert len(said) == 5, said
@@ -176,7 +178,7 @@ void cc_row(CcView& v,int k,const char* name,int id,int arg,const char* mask) {
     assert(k==7 && id==A_WD_CLOTHES_FILTER && arg==0);
     v.label=name;v.flags=mask;
 }
-struct Config {int stock_cards=2,layered_clothing=0,pad=1;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true,ini_once=false,body_swap=false;float ui_scale=1.f;std::string language,pad_open="RB+RIGHT",editor_key="F5";} g_cfg;
+struct Config {int stock_cards=2,layered_clothing=0,pad=1;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true,ini_once=false,body_swap=false,f5_stops_time=false;float ui_scale=1.f;std::string language,pad_open="RB+RIGHT",editor_key="F5";} g_cfg;
 bool g_stack_clothes=false,g_solo_preview=false;
 int g_wd_outer=0,g_wd_yield=0,plans=0;
 double g_wd_copy_next=1;
@@ -211,7 +213,7 @@ struct Language {struct Pack{std::string name,code;};std::vector<Pack> packs;std
  int index_of(const std::string&)const{return 0;}void scan(){}void load(std::string){}bool known(std::string){return true;}}g_ui_language;
 std::string ui_lang_safe_code(std::string s){return s;}
 std::atomic<int> g_lk_want[2],g_lk_naked;
-''' + creator[creator.index('namespace cpad {\nconstexpr uint32_t START'):creator.index('struct CcPadPage {')] + fn(creator,'uint32_t cc_pad_combo(') + '\n' + creator[creator.index('constexpr int SU_CLOTHES_FILTER'):creator.index('void su_settings_rows(')] + '\n' + fn(creator,'void su_setting_press(') + '\n' + fn(creator,'void wd_layer_mode(int mode)\n{') + '\n' + '\n'.join(fn(wear_ui,head) for head in ('int wd_clothing_body()', 'int wd_ui_sex()', 'void wd_clothes_filter_row(', 'void wd_clothes_filter_press(')) + r'''
+''' + creator[creator.index('namespace cpad {\nconstexpr uint32_t START'):creator.index('struct CcPadPage {')] + fn(creator,'uint32_t cc_pad_combo(') + '\n' + creator[creator.index('constexpr int SU_CLOTHES_FILTER'):creator.index('void su_settings_rows(')].replace('#include "clock_still.inc"\n', CLOCK_ROW) + '\n' + fn(creator,'void su_setting_press(') + '\n' + fn(creator,'void wd_layer_mode(int mode)\n{') + '\n' + '\n'.join(fn(wear_ui,head) for head in ('int wd_clothing_body()', 'int wd_ui_sex()', 'void wd_clothes_filter_row(', 'void wd_clothes_filter_press(')) + r'''
 struct WdExtra { uint32_t h,v;int kind,sex;std::string label,low;bool stock; };
 struct SuPpOutfit {std::vector<uint32_t> xs;};
 struct Item {uint32_t h,v;};

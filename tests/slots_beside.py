@@ -13,6 +13,8 @@ import os
 import subprocess
 import sys
 
+import _sleep_in
+
 root = Path(__file__).resolve().parents[1]
 src = root / "source" / "src"
 creator, plugin, impex, thumbs = ((src / n).read_text() for n in ("creator.inc", "plugin.cpp", "impex.inc", "thumbs.inc"))
@@ -256,7 +258,7 @@ old_tree = r"""
 namespace slotsave { void tick() {} void end() {} bool busy(int) { return false; } void rows(CcView&) {} std::deque<int> going; }
 """
 
-program = disk + editor + line(thumbs, "uint32_t tb_slot_key(") + line(creator, "constexpr int SU_STRIP_N") + line(creator, "inline std::string su_look_title(") + \
+program = disk + editor + _sleep_in.profile + line(thumbs, "uint32_t tb_slot_key(") + line(creator, "constexpr int SU_STRIP_N") + line(creator, "inline std::string su_look_title(") + \
     fn(plugin, "std::string trim(std::string s)") + part(creator, "std::map<std::filesystem::path,modmee::Document> cc_pending_files;", "namespace saved_part") + r"""
 #include "pages_beside.inc"
 #include "sharing_files.inc"

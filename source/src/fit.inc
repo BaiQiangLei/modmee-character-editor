@@ -222,9 +222,14 @@ struct CfIdentity {
     bool (*current)(const CfIdentity&)=nullptr;
     bool operator==(const CfIdentity&) const = default;
 };
+// What a set of bones belongs to is a skeleton, how many slots and bones it has, and which bone has which slot (cf_mapping). Where
+// its pose lies says nothing about it: the game gives a skeleton another place for its pose from one pass to the next. From 0.40.0
+// to 0.42.7 the place it had when it was bound (map) had to be the same, so the sliders reached the body in a few pictures a second
+// only and went back in all others, and the game's own values were forgotten at every binding (fit_holds; 0 = as in 0.42.7).
 struct CfSet {
     CfIdentity key{};
-    uintptr_t map=0;
+    bool holds=true;    // fit_holds when it was bound: the pose routine runs on the game's threads and asks no setting
+    uintptr_t map=0;    // where its slots were then. Two places say something about each other only when both were read together
     uintptr_t skel = 0;
     uintptr_t actor = 0;
     int n = 0, slots = 0, count = 0;
@@ -236,10 +241,12 @@ struct CfTrack {
     CfSet sets[2];
     std::atomic<CfSet*> live{nullptr};
     std::atomic<bool> enabled{false};
+    std::atomic<uintptr_t> whose{0};  // its skeleton, so that the pass of any other one leaves busy alone; 0 = not known (fit_holds=0)
     std::atomic_flag busy{};
     // Script-only cache. Never read the mutable pose history without busy.
     finish::Settings shape;
     bool primary=false;
+    bool owed=false;  // the last binding met the body's own pass: the one before goes on, and the next tick binds
     double retry=0;
 };
 CfTrack g_cf_tracks[3]; // preview/legacy, Lucia and Jason
@@ -302,7 +309,7 @@ void cf_write(CfTrack& track,uintptr_t skel)
         return;
     const uintptr_t buf = *reinterpret_cast<uintptr_t*>(skel);
     const int n = *reinterpret_cast<int32_t*>(skel + 0x1D8);
-    if (!buf || n != S->slots || S->map!=buf+size_t(2*n+1)*48 || !cf_mapping(*S, *reinterpret_cast<int32_t*>(skel + 0x1D4),
+    if (!buf || n != S->slots || (!S->holds && S->map!=buf+size_t(2*n+1)*48) || !cf_mapping(*S, *reinterpret_cast<int32_t*>(skel + 0x1D4),
             reinterpret_cast<const int16_t*>(buf + size_t(2*n + 1)*48)))
         return;
     uint32_t wrote = 0;
@@ -391,7 +398,9 @@ void cf_write(CfTrack& track,uintptr_t skel)
 void cf_pose(uintptr_t skel)
 {
     for(auto& t:g_cf_tracks) {
-        if(!t.enabled.load() || t.busy.test_and_set(std::memory_order_acquire)) continue;
+        if(!t.enabled.load()) continue;
+        const uintptr_t whose=t.whose.load();
+        if((whose && whose!=skel) || t.busy.test_and_set(std::memory_order_acquire)) continue;
 #ifdef _MSC_VER
         __try { cf_write(t,skel); }
         __finally { t.busy.clear(std::memory_order_release); }
@@ -419,11 +428,13 @@ void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Setti
     CfSet* S=live==&track.sets[0] ? &track.sets[1] : &track.sets[0];
     *S={};
     S->key=key;
+    S->holds=g_cfg.fit_holds;
     S->map=s.slot_tab();
     S->actor = pp, S->skel = s.obj, S->slots = s.n, S->count = int(s.count);
     if(primary) for(int c=0;c<CF_N;++c)
         S->off[c] = std::isfinite(g_cf_v[c]) ? std::clamp(g_cf_v[c], CF_CTLS[c].lo, FIT_HI) * 0.01f : 0.f;
-    const bool reuse=live && live->key==key && live->map==S->map && live->skel==S->skel &&
+    // The same body: what is known about the game's own values stays, bone for bone, where the bone still has its slot (below).
+    const bool reuse=live && live->key==key && (S->holds || live->map==S->map) && live->skel==S->skel &&
         live->count==S->count && live->slots==S->slots;
     bool taken[2048] = {};
     int per[CF_N] = {};
@@ -495,6 +506,7 @@ void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Setti
     track.shape=shape;
     track.primary=primary;
     track.retry=g_now+1;
+    track.whose.store(S->holds ? S->skel : 0);
     track.live.store(S,std::memory_order_release);
     track.enabled.store(true);
     if (say) {
@@ -508,23 +520,39 @@ void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Setti
         g_cf_proof_hits = g_cf_hits.load();
     }
 }
+// Is this set still the one of this body? Asked with what stands in its table now, not with where the table lies.
+bool cf_same_body(const CfSet& set,StSkel& s)
+{
+    if(set.holds!=g_cfg.fit_holds || set.skel!=s.obj || set.slots!=s.n || set.count!=int(s.count)) return false;
+    if(!set.holds) return set.map==s.slot_tab();
+    int16_t map[4096];
+    return set.count>0 && set.count<=int(std::size(map)) && safe_read(s.slot_tab(),map,size_t(set.count)*sizeof(*map)) &&
+        cf_mapping(set,set.count,map);
+}
 // Binding never races a pose. Contention drops this frame, never waits on a game thread.
 void cf_sync(CfTrack& t,const CfIdentity& key,const finish::Settings& shape,bool primary,bool dirty,bool say=false)
 {
     const bool need=primary ? cf_need() : shape.scaled();
     if(!key.actor || (!need && !t.live.load())) { t.enabled.store(false); return; }
-    if(t.busy.test_and_set(std::memory_order_acquire)) { t.enabled.store(false); return; }
+    if(t.busy.test_and_set(std::memory_order_acquire)) {
+        // This body is being posed right now. What it has goes on for this tick (the pass itself still asks whose body it is), so
+        // that no picture shows it without; before, it was off until the next tick
+        const auto* on=t.live.load();
+        t.owed=need && g_cfg.fit_holds && on && on->holds && on->key==key;
+        if(!t.owed) t.enabled.store(false);
+        return;
+    }
     struct Release { CfTrack& t; ~Release(){ t.busy.clear(std::memory_order_release); } } release{t};
     StSkel s;
     const bool active=t.enabled.exchange(false);
     if(!site_ok(S_BONE_ID_TO_IDX) || (key.current && !key.current(key)) || !st_open(key.actor,s)) return;
     auto* old=t.live.load();
-    if(!dirty && active && old && old->key==key && t.primary==primary && old->skel==s.obj &&
-       old->map==s.slot_tab() && old->slots==s.n && old->count==int(s.count) &&
+    if(!dirty && !t.owed && active && old && old->key==key && t.primary==primary && cf_same_body(*old,s) &&
        t.shape==shape && g_now<t.retry && g_now>=t.retry-1.) {
         t.enabled.store(true);
         return;
     }
+    t.owed=false;
     cf_build(t,key,s,shape,primary,say);
 }
 void cf_bind(bool say){
@@ -558,7 +586,8 @@ void cf_frame(CfIdentity player,CfIdentity other,const finish::Settings& shape,b
     if(other.actor)cf_sync(c,other,shape,false,false);
     const auto* a=p.live.load();
     const auto* b=c.live.load();
-    if(a && b && p.enabled.load() && c.enabled.load() && (a->skel==b->skel || a->map==b->map))cf_pause();
+    // Never two people on one skeleton. That their poses do not share a place was asked above, for both in the same moment.
+    if(a && b && p.enabled.load() && c.enabled.load() && (a->skel==b->skel || (!a->holds && a->map==b->map)))cf_pause();
 }
 void cf_tick()
 {
@@ -581,7 +610,7 @@ void cf_tick()
     }
     if (!cf_need() && !live && !g_cf_dirty)
         return;
-    bool again = g_cf_dirty || (live && live->actor != player_ptr());
+    bool again = g_cf_dirty || g_cf_tracks[0].owed || (live && live->actor != player_ptr());
     if (g_now >= next_look) {  // another body or other clothes (the garment bones come and go with them): bind again
         next_look = g_now + 1.0;
         StSkel s;
@@ -596,7 +625,7 @@ void cf_tick()
                 return;
             }
             if (!live || !live->n || s.obj != last_skel || s.obj != live->skel || s.n != live->slots ||
-                !cf_mapping(*live, int(s.count), map))
+                live->holds != g_cfg.fit_holds || !cf_mapping(*live, int(s.count), map))
                 again = true;
             last_skel = s.obj;
         }

@@ -1,4 +1,7 @@
-"""Actual pose writer and binder on synthetic held and freshly animated skeletons."""
+"""Actual pose writer and binder on synthetic held and freshly animated skeletons.
+
+The game does not keep the pose of a skeleton at one address: the next pass finds it somewhere else, with what it held. So
+everything runs twice, once with every pose at its place and once with one that moves at each pass (fit_holds)."""
 import sys, tempfile, subprocess
 from pathlib import Path
 here=Path(__file__).resolve().parent
@@ -15,18 +18,29 @@ host=r'''
 #include <cstring>
 #include <atomic>
 #include <string>
+#include <thread>
 #include "core/body_finish.hpp"
 double g_now=10;
 bool g_bs_on=false,g_load_now=false;
 struct {bool on=false,cross=false,tick=false;uintptr_t ptr=0;} g_subj;
+struct {bool shape=true, saves_beside=false, mirror_beside=false, fit_holds=true;} g_cfg;  // (tests/mirror_beside.py has it on)
 int played=0;
 uintptr_t player_ptr(){return played+1;}
 void logf(const char*,...){}
 template<class T>bool rd(uintptr_t p,T& x){memcpy(&x,(void*)p,sizeof x);return true;}
 bool safe_read(uintptr_t p,void* x,size_t n){memcpy(x,(void*)p,n);return true;}
 ''' + part('sculpt.inc','bool pose_base(','void fs_adjust(') + r'''
-struct Buffer {float local[256][12]{},world[257][12]{};int16_t map[256]{};} buf[3];
-struct Skel {uintptr_t ptr; char pad[0x1d4-sizeof(uintptr_t)]{};int count=256,n=256;} sk[3];
+struct Buffer {float local[256][12]{},world[257][12]{};int16_t map[256]{};} place[3][3];
+struct Skel {uintptr_t ptr; char pad[0x1d4-sizeof(uintptr_t)]{};int count=256,n=256;} sk[3]{{uintptr_t(&place[0][0])},{uintptr_t(&place[1][0])},{uintptr_t(&place[2][0])}};
+struct {Buffer& operator[](int i){return *reinterpret_cast<Buffer*>(sk[i].ptr);}} buf;  // where the pose of this one is now
+bool moves=false;
+void move(int i){  // the next pass finds it at another address, with what it held; where it was, something else is now
+    if(!moves)return;
+    Buffer& was=buf[i];
+    int k=int(&was-place[i]);k=(k+1)%3;
+    place[i][k]=was;sk[i].ptr=uintptr_t(&place[i][k]);
+    memset(&was,0x7f,sizeof was);
+}
 struct StSkel {uintptr_t obj=0,buf=0;unsigned count=256;int n=256;
  uintptr_t slot_tab(){return buf+513*48;}};
 bool st_open(uintptr_t p,StSkel& s){
@@ -58,9 +72,9 @@ void tick(){
     g_cf_dirty=true;cf_tick();
 #endif
 }
-void pose(int i){cf_pose(uintptr_t(&sk[i]));}
+void pose(int i){move(i);cf_pose(uintptr_t(&sk[i]));}
 void fresh(int i){
-    auto& b=buf[i];b={};sk[i].ptr=uintptr_t(&b);
+    auto& b=buf[i];b={};
     for(int j=0;j<256;++j){
         b.map[j]=j;b.local[j][4]=.12f;b.local[j][5]=.16f;
         for(int a=8;a<=10;++a)b.local[j][a]=1;
@@ -85,8 +99,93 @@ int check(int i){
 #ifdef NEW
 #include "companion_world.inc"
 #endif
-int main(){
+// The way while F5 is open: the copy in front of the camera stands still, so what the last pass wrote is there in the next one.
+void editor(){
+    const auto kept=settings[0];
+    const int was=played;
+    int seen=0,all=0;
+    played=0;settings[0]={};g_finish_allowed=true;
+    auto tick=[&](int n){  // three passes to a tick
+        for(int t=0;t<n;++t){
+            g_now+=.03;g_finish=settings[0];cf_tick();
+            for(int k=0;k<3;++k){pose(0);++all;seen+=!check(0);}
+        }
+    };
+    auto slide=[&](finish::Field f,int to){  // a slider is drawn there, step by step
+        int& v=settings[0].v[f];
+        while(v!=to){v+=v<to?1:-1;g_cf_dirty=true;tick(1);}
+    };
+    cf_fault();fresh(0);tick(3);
+    slide(finish::CalfL,135);slide(finish::Waist,135);
+    tick(40);  // more than a second in which nobody touches it
+    slide(finish::HipL,75);slide(finish::ThighR,130);tick(40);
+    printf("F5: %d of %d poses show the sliders\n",seen,all);
+    if(seen!=all)exit(20);
+    const auto set=settings[0];
+    for(int f=0;f<int(std::size(set.v));++f)if(finish::Field(f)!=finish::Fit)slide(finish::Field(f),finish::Settings{}.v[f]);
+    tick(40);
+    for(int j=0;j<256;++j)for(int a=4;a<11;++a){  // everything back at 100 %: the game's own values, to the last bit
+        const float own=a==4?.12f:a==5?.16f:a>=8?1.f:0.f;
+        assert(buf[0].local[j][a]==own);
+    }
+    // another body comes into the same skeleton: other bones have the places
+    settings[0]=set;g_cf_dirty=true;tick(1);
+    fresh(0);
+    const int b=st_bone_id("bm_l_calf");
+    std::swap(buf[0].map[b],buf[0].map[255]);
+    for(int k=0;k<4;++k)pose(0);
+    for(int j=0;j<256;++j)assert(buf[0].local[j][9]==1&&buf[0].local[j][5]==.16f);
+    cf_fault();settings[0]=kept;played=was;
     for(int i=0;i<3;++i)fresh(i);
+    puts("PASS F5's way: 135 %, kept, 75 %, back to the game's own values, another body");
+}
+// The body is posed on one thread, other people on others, and the script binds on a third: nobody takes the sliders off for a picture.
+void crowd(){
+    const auto kept=settings[0];
+    const int was=played;
+    finish::Settings bound;
+    auto start=[&]{cf_fault();played=0;settings[0]={};settings[0].v[finish::CalfL]=135;g_finish_allowed=true;bound=g_finish=settings[0];
+                   fresh(0);g_now+=2;g_cf_dirty=true;cf_tick();pose(0);assert(!check(0));};
+    auto script=[&]{if(g_finish!=bound||!g_cf_tracks[0].enabled.load())g_cf_dirty=true;bound=g_finish;cf_tick();};  // as cf_world_tick
+    int alone=0,met=0,after=0;
+    start();
+    {
+        std::atomic<bool> stop{false},on{false};
+        std::thread passer([&]{while(!stop.load()){cf_pose(uintptr_t(&sk[2]));on.store(true);}});
+        while(!on.load())std::this_thread::yield();
+        for(int n=0;n<4000;++n){fresh(0);pose(0);alone+=check(0)!=0;}
+        stop.store(true);passer.join();
+    }
+    for(int way=0;way<2;++way){  // the script comes in the middle of a pass of this very body: in F5, and in the world
+        start();
+        if(way){g_now+=.02;cf_sync(g_cf_tracks[0],{player_ptr()},g_finish,true,false);}
+        auto& t=g_cf_tracks[0];
+        assert(!t.busy.test_and_set());
+        settings[0].v[finish::Waist]=120;g_finish=settings[0];g_now+=.02;
+        if(way)cf_sync(t,{player_ptr()},g_finish,true,false);
+        else script();
+        t.busy.clear();
+        fresh(0);pose(0);
+        met+=buf[0].local[st_bone_id("bm_l_calf")][9]!=1.35f;  // what was bound before goes on ...
+        g_now+=.02;
+        if(way)cf_sync(t,{player_ptr()},g_finish,true,false);
+        else script();
+        fresh(0);pose(0);
+        after+=check(0)!=0;  // ... and the step of the slider arrives with the next tick, also when nobody touches it again
+    }
+    cf_fault();settings[0]=kept;played=was;
+    for(int i=0;i<3;++i)fresh(i);
+    printf("crowd: %d of 4000 poses without the sliders beside another person's, %d of 2 when the script came in the middle, %d of 2 steps lost\n",alone,met,after);
+    if(alone||met||after)exit(21);
+}
+int main(int argc,char** argv){
+    for(int i=1;i<argc;++i){
+        if(!strcmp(argv[i],"moves"))moves=true;
+        if(!strcmp(argv[i],"off"))g_cfg.fit_holds=false;
+    }
+    for(int i=0;i<3;++i)fresh(i);
+    editor();
+    crowd();
     assert(settings[0].parse("121 128 82 114 91 88 117 105 99 83 2 0 0 0 0",false));
     assert(settings[1].parse("85 89 119 103 112 97 128 84 116 52 4 0 0 0 0",true));
     tick();pose(0);assert(!check(0));
@@ -120,11 +219,19 @@ int main(){
     settings[0].v[finish::Fit]=83;
     world();
 #endif
-    puts("PASS 200 switches, 10000 held poses, independent scales, release, undo, guard, reuse, reload and remap");
+    printf("PASS 200 switches, 10000 held poses, independent scales, release, undo, guard, reuse, reload and remap%s\n",moves?", every pose at another address than the last":"");
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:
     exe=Path(tmp)/'companion'
     subprocess.run(['clang++','-std=c++20','-fsanitize=address,undefined','-fno-sanitize-recover=all',
-        '-I',str(src),'-I',str(here),'-DNEW' if new else '-DOLD','-x','c++','-','-o',exe],input=host,text=True,check=True)
-    sys.exit(subprocess.run([exe],cwd=tmp).returncode)
+        '-pthread','-I',str(src),'-I',str(here),'-DNEW' if new else '-DOLD','-x','c++','-','-o',exe],input=host,text=True,check=True)
+    for args in ([],['moves']):
+        code=subprocess.run([exe,*args],cwd=tmp).returncode
+        if code: sys.exit(code)
+    # The switch at 0 is 0.42.7: red as soon as the pose moves (374 of 624), and beside other people
+    for args,code in ((['moves','off'],20),(['off'],21)):
+        run=subprocess.run([exe,*args],cwd=tmp,text=True,capture_output=True)
+        assert run.returncode==code,(args,run.returncode,run.stdout,run.stderr)
+        if code==20: assert 'F5: 374 of 624 poses' in run.stdout,run.stdout
+        print('PASS fit_holds=0 is 0.42.7:',run.stdout.strip().splitlines()[-1])

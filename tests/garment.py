@@ -3415,6 +3415,7 @@ bool game_style_due(uint32_t){return false;}
 void wd_cross_was_fix(uint32_t){}
 std::string gt_diff(const Outfit&,const Outfit&){return "";}
 bool g_ol_back_real=false,g_ol_backing_real=false,g_gt_on=false;
+namespace her_clothes{bool on_its_way(){return false;}}  // tests/her_clothes.py
 double g_ol_put_at=0;
 """ + section('dressgate.inc','bool gt_only_ours(','// the clothes of the game\'s last own outfit') + section(
     'wear_ui.inc','double g_wd_keep_done_at =',None) + r"""

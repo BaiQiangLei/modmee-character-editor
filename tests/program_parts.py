@@ -9,6 +9,7 @@ into the files.
   python -B tests/program_parts.py                   what the build puts together (offline)
   python -B tests/program_parts.py out/Release       the built Windows files: functions they import, version, manifest
 """
+from hashlib import sha256
 from pathlib import Path
 import re
 import sys
@@ -52,6 +53,13 @@ assert not found, "the converter holds network, sign-in or password code: " + ",
 for words in re.findall(r"target_(?:link_libraries|include_directories)\(modmee_garment\s+([^)]*)\)", cmake):
     assert "WEBVIEW2" not in words and "winhttp" not in words, "the converter is linked with " + words
 print(f"PASS the converter: {len(converter)} source files, no network, sign-in window, local server, password store or browser start")
+
+# The package may keep a program of an older release (release_pe.KEPT), as long as its source is still the one of that release.
+for name, (_, version, made_of) in release_pe.KEPT.items():
+    files = closure(*sources(name.removesuffix(".exe")))
+    now = sha256("".join(f"{p.relative_to(SRC).as_posix()}\n{files[p]}\n" for p in sorted(files)).encode()).hexdigest()
+    assert now == made_of, f"the source of {name} changed since {version}: take it out of KEPT in tools/release_pe.py and pack the new build"
+    print(f"PASS {name} may stay the file of {version}: its {len(files)} source files are the same, comments aside")
 
 # The editor goes online in two places: GTAFits' pages, and the search, pictures and files of F5 -> Models. One kind of request
 # each, made of the same few calls, and no sign-in window, local server or password store in the game's process.

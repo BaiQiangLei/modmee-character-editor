@@ -142,7 +142,7 @@ void panel_takes_pack()
     std::lock_guard<std::mutex> lock(ui_pack_lock);
 ''' + line(creator, 'if(ui_pack_pending){g_ui_language=*ui_pack_pending;ui_pack_pending.reset();') + r'''}
 ''' + line(shop, 'enum SuFont {') + r'''
-struct { IDWriteFactory* dw = nullptr; IDWriteTextFormat* fmt[SF_N] = {}; } g_su;
+struct { IDWriteFactory* dw = nullptr; IDWriteTextFormat* fmt[SF_N] = {}; float fmt_s = 1; } g_su;
 ''' + fn(shop, 'template <class T> void su_rel(T*& p)') + '\n' + \
     fn(shop, 'struct CcLay {') + ';\n' + line(shop, 'inline bool su_is_sub(') + \
     fn(shop, 'int su_group_of(const CcView& v, int tab)') + '\n' + \

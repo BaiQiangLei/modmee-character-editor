@@ -12,11 +12,11 @@ import package_universal as u
 
 from _pe_fixture import image
 
-version = "0.42.7"
+version = "0.42.8"
 for path in ("installer/START.txt", "installer/Window.cs", "installer/Pictures.cs", "source/src/plugin.cpp",
              "EDITOR-GUIDE.md", "README.md", "REBUILD.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md"):
     assert version in (root/path).read_text(encoding="utf-8"), path
-assert 'AssemblyVersion("0.42.7.0")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
+assert 'AssemblyVersion("0.42.8.0")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
 for path in ("EDITOR-GUIDE.md", "README.md", "installer/START.txt", "source/src/creator.inc"):
     assert b"worldsmith by worldsmithh" in (root/path).read_bytes(), path
 
@@ -164,3 +164,22 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError("file without its version information accepted")
         (build/name).write_bytes(good)
     print("PASS version information: product, file name, version, licence")
+
+    # A program that did not change keeps the file of an older release (release_pe.KEPT): exactly that file, with the version
+    # that is written there. Every other one that names an older version is refused.
+    name, table = "modmee_garment.exe", dict(u.release_pe.KEPT)
+    old = image(name, FileVersion="0.0.1", ProductVersion="0.0.1")
+    (build/name).write_bytes(old)
+    for kept, fine in ((None, False), ((u.digest(old), "0.0.1", ""), True), ((u.digest(old), "0.0.2", ""), False),
+                       (("0"*64, "0.0.1", ""), False)):
+        u.release_pe.KEPT.clear()
+        if kept:
+            u.release_pe.KEPT[name] = kept
+        try:
+            assert look(name) == old and fine, "an older program accepted"
+        except ValueError as e:
+            assert not fine and name in str(e) and "version information" in str(e), e
+    u.release_pe.KEPT.update(table)
+    (build/name).write_bytes(image(name))
+    assert look(name) == image(name)
+    print("PASS a program of an older release: only the very file that release_pe.KEPT names")

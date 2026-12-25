@@ -91,6 +91,21 @@ void street_note()  // after a save: what could not be kept
     if (!g_street_lost.empty())
         g_cc_note += " The person could not be kept: " + g_street_lost;
 }
+// They are asked for by model; the record that stands for that model now is theirs (the one who asks has seen to that).
+void street_ask(const StreetLook& s, uint64_t head)  // head: the person their head comes from (Lucia only)
+{
+    const std::string name = street_name(s);
+    cc_head_pick_end();
+    cc_pick_hold();
+    g_cc_note = "Taking the saved look of " + name + "...";
+    if (cc_other()) {
+        ol_ask(2, s.model, name);
+        return;
+    }
+    g_bc_head_next = head;
+    g_bc_street = s.model;
+    g_bc_want.store(BC_STREET);
+}
 // A place that says "look ?" is loaded. false: not such a place, or street_looks=0 (the words of 0.42.4)
 bool street_load(const std::vector<std::string>& lines, const std::string& look)
 {
@@ -126,15 +141,6 @@ bool street_load(const std::vector<std::string>& lines, const std::string& look)
     }
     const std::string name = street_name(s);
     logf("street look: %s, model %016llx, read %08x (asked for %08x)", name.c_str(), (unsigned long long)s.model, street_read(r), s.read);
-    cc_head_pick_end();
-    cc_pick_hold();
-    g_cc_note = "Taking the saved look of " + name + "...";
-    if (cc_other()) {
-        ol_ask(2, s.model, name);
-        return true;
-    }
-    g_bc_head_next = 0;
-    g_bc_street = s.model;
-    g_bc_want.store(BC_STREET);
+    street_ask(s, 0);
     return true;
 }

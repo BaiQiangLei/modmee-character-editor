@@ -754,6 +754,7 @@ Choose someone else from the list	목록에서 다른 인물 선택
 Choose the game folder	게임 폴더 선택
 Choose who to edit	편집할 인물 선택
 Choppy Mullet fitted for this session.	이번 세션에 초피 멀릿을 적용했습니다.
+Chosen for bed. It goes on the next time you go to sleep, without shoes, hats and bags.	잘 때 입을 복장으로 선택했습니다. 다음에 잠자리에 들 때 신발, 모자, 가방을 빼고 입습니다.
 Classic	클래식
 Clear hair pick	헤어 선택 해제
 Cleavage	가슴골
@@ -869,6 +870,7 @@ Could not save the clothing mode.	의상 모드를 저장할 수 없습니다.
 Could not save the controller setting.	컨트롤러 설정을 저장할 수 없습니다.
 Could not save the language setting.	언어 설정을 저장할 수 없습니다.
 Could not save the menu size.	메뉴 크기를 저장할 수 없습니다.
+Could not save the time setting.	시간 설정을 저장할 수 없습니다.
 Could not save this character.	이 캐릭터를 저장하지 못했습니다.
 Could not save your starred outfits. The list is unchanged.	즐겨찾기한 의상을 저장할 수 없습니다. 목록은 변경되지 않았습니다.
 Could not start the request. Try again.	요청을 시작할 수 없습니다. 다시 시도하십시오.
@@ -1337,6 +1339,7 @@ Jason - Full look	제이슨 전체 외모
 Jason / Check free slot	제이슨 / 빈 슬롯 확인
 Jason is on the screen.	화면에 제이슨이 표시됩니다.
 Jason or a man's look	제이슨 또는 남성의 외모
+Jason sleeps in	제이슨이 잘 때 입는 복장
 Jason's	제이슨의
 Jason's original	제이슨 기본값
 Jason's original outfit	제이슨 기본 복장
@@ -1551,6 +1554,7 @@ Lucia - Full look	루시아 전체 외모
 Lucia / Check free slot	루시아 / 빈 슬롯 확인
 Lucia is on the screen.	화면에 루시아가 표시됩니다.
 Lucia or a woman's look	루시아 또는 여성 외모
+Lucia sleeps in	루시아가 잘 때 입는 복장
 Lucia's	루시아의
 Lucia's original	루시아 기본값
 Lucia's original outfit	루시아 기본 복장
@@ -1785,6 +1789,7 @@ No matching models on this page.	이 페이지에 조건에 맞는 모델이 없
 No matching models. Check the search and people list.	일치하는 모델이 없습니다. 검색어와 인물 목록을 확인하십시오.
 No matching presets. Clear the search to see all colours.	일치하는 프리셋이 없습니다. 모든 색상을 보려면 검색어를 지우십시오.
 No matching styles. Clear the search to see all styles.	일치하는 스타일이 없습니다. 검색어를 지우면 모든 스타일이 표시됩니다.
+No outfit is saved for this body yet. Dress this character on the Clothes page and save it here first.	이 체형용으로 저장한 복장이 아직 없습니다. 먼저 의상 페이지에서 이 캐릭터에게 옷을 입힌 뒤 여기에 저장하십시오.
 No ped texture pools in the base game or packs. Retry Preview after loading.	기본 게임이나 팩에 캐릭터 텍스처 풀이 없습니다. 로딩이 끝나면 미리보기를 다시 시도하십시오.
 No person of the list has clothes of their own for this body.	목록에 이 체형용 전용 의상이 있는 인물이 없습니다.
 No piece worn now can be reshaped here (tops, trousers, dresses and suits can).	현재 착용한 의상 중 여기서 형태를 바꿀 수 있는 항목이 없습니다 (상의, 바지, 원피스, 정장만 가능).
@@ -1819,6 +1824,7 @@ Nobody of that name.	해당 이름의 인물이 없습니다.
 Nod	고개 끄덕이기
 Non-commercial use only	비상업적 용도로만 사용 가능
 None	없음
+None of the saved outfits for this body has something that is worn in bed. Save one with a top, a bottom or underwear first.	이 체형용으로 저장한 복장 중에 잘 때 입을 수 있는 것이 없습니다. 먼저 상의, 하의 또는 속옷이 있는 복장을 저장하십시오.
 None of these pieces can go on now. Nothing changed.	지금은 이 항목들을 적용할 수 없습니다. 변경된 내용이 없습니다.
 Nose	코
 Nose bridge	콧대
@@ -1961,8 +1967,10 @@ Older	노년
 On	켜기
 On Jason now - head: his own, body: his own, hair: his own, makeup: his own, clothes: his own.	현재 제이슨의 두상, 체형, 헤어, 메이크업, 의상은 모두 기본 상태입니다.
 On Lucia now - head: her own, body: her own, hair: her own, makeup: her own, clothes: her own.	현재 루시아의 두상, 체형, 헤어, 메이크업, 의상은 모두 기본 상태입니다.
+On. During a mission time goes on.	켜졌습니다. 미션 중에는 시간이 계속 흐릅니다.
 On: a whole look of the other sex plays on that person's own body; hair and clothes sit as made. Turn it off for missions: the story does not know that body. Takes effect when you close F5.	켜기: 다른 성별의 전체 외모를 그 인물의 체형으로 플레이하며 머리카락과 의상이 원래대로 맞습니다. 미션 중에는 끄십시오. 스토리가 그 체형을 인식하지 못합니다. F5를 닫으면 적용됩니다.
 On: the character wears the look of the person you picked (page Someone's look). Off: their own look.	켜기: '다른 사람의 외모' 페이지에서 선택한 인물의 외모를 사용합니다. 끄기: 캐릭터 본래의 외모를 사용합니다.
+On: the time of day and its light stand still while the editor is open. Not in missions and cutscenes. The weather goes on.	켜기: 편집기가 열려 있는 동안 게임 속 시간과 햇빛이 멈춥니다. 미션과 컷신에서는 멈추지 않습니다. 날씨는 계속 변합니다.
 One click or Enter switches. What you changed on the one in the editor stays on them.	한 번 클릭하거나 Enter를 누르면 편집 대상이 바뀝니다. 지금까지 변경한 내용은 해당 인물에게 유지됩니다.
 One moment: the game is still loading its colours.	색상을 불러오는 중입니다. 잠시만 기다려 주십시오.
 One per category. An extra layer may lower FPS.	카테고리마다 하나씩 선택합니다. 레이어를 추가하면 FPS가 낮아질 수 있습니다.
@@ -2717,6 +2725,7 @@ Skirts: Jason's own	제이슨 기본 치마
 Skirts: Lucia's original	루시아 기본 치마
 Skirts: Lucia's own	루시아 기본 치마
 Skirts: the game's own colour	치마 기본 색상
+Sleep in this outfit	잘 때 이 복장 입기
 Slider step x	슬라이더 조절 단위 x
 Slots free after a restart	재시작 후 슬롯 확보
 Snapshot in modmee_variants/	modmee_variants/ 폴더의 스냅샷
@@ -2758,6 +2767,7 @@ Stop	중지
 Stop looking	그만 보기
 Stop measuring body sliders	체형 슬라이더 측정 중지
 Stop reading everyone	인물 정보 불러오기 중지
+Stop time while editing	편집 중 시간 멈추기
 Story backups appear on their own character. Restore keeps current edits.	스토리 백업은 해당 캐릭터에 표시됩니다. 복원해도 현재 수정 사항은 유지됩니다.
 Story character	스토리 등장인물
 Story character, in the clothes he wears in the game	게임에서 입는 옷을 착용한 스토리 캐릭터
@@ -2871,6 +2881,7 @@ The current outfit doesn't match the active character. Wait for the outfit to fi
 The download is complete, but another program has the file open, so Windows did not let Modmee store it. Retry does not download it again.	다운로드는 끝났지만 다른 프로그램이 파일을 열고 있어서 Windows가 Modmee의 저장을 허용하지 않았습니다. 다시 시도를 누르면 다시 다운로드하지 않고 저장합니다.
 The face shape is back at the game's own (Undo brings it back).	얼굴형을 게임 기본값으로 복원했습니다('실행 취소'로 되돌릴 수 있습니다).
 The game could not draw the extra garment. The original stays on.	게임에서 추가 의상을 표시할 수 없어 원래 의상을 유지했습니다.
+The game did not take the outfit chosen for bed. The game's own bed clothes stay on.	게임에서 잘 때 입을 복장을 적용하지 않았습니다. 게임 기본 잠옷을 그대로 입습니다.
 The game dropped a tattoo. Previous selection restored. Try another placement.	게임이 문신 하나를 제거했습니다. 이전 선택으로 복원했습니다. 다른 위치를 시도하십시오.
 The game had no room for that look just now: pick it again.	방금 게임 내 공간이 부족해 외모를 불러오지 못했습니다. 다시 선택하십시오.
 The game has no other people for this entry.	게임에 이 항목의 다른 인물이 없습니다.
@@ -2883,6 +2894,7 @@ The game left that piece off. Previous outfit kept (modmee.log has the piece).	�
 The game refused the outfit. Previous choice kept.	게임에서 복장을 적용할 수 없어 이전 선택을 유지했습니다.
 The game took this person away. Choose Next or Previous again.	게임이 이 인물을 없앴습니다. '다음' 또는 '이전'을 다시 선택하십시오.
 The game's own	게임 기본값
+The game's own bed clothes go on again the next time you go to sleep.	다음에 잠자리에 들 때 게임 기본 잠옷을 다시 입습니다.
 The game's walking styles (	게임 내 걸음걸이 스타일 (
 The game's walks (	게임 내 걸음걸이 (
 The garment is lifted over the ticked imports. An import shows here while it is worn.	선택한 가져온 의상 위에 오도록 이 의상을 띄웁니다. 가져온 의상은 착용 중일 때만 여기에 표시됩니다.
@@ -2899,6 +2911,9 @@ The one with packs.rpf	packs.rpf가 있는 폴더
 The other character's last changes are not saved yet. Modmee keeps trying.	다른 캐릭터의 마지막 변경 사항이 아직 저장되지 않았습니다. Modmee가 계속 저장을 시도합니다.
 The other person's head is off: this body has its own head again.	다른 인물의 머리를 해제하고 이 몸의 원래 머리로 되돌렸습니다.
 The other way round	반대로
+The outfit chosen for bed has nothing that is worn in bed. The game's own bed clothes stay on.	잘 때 입을 복장에 잠자리에서 입는 의상이 없습니다. 게임 기본 잠옷을 그대로 입습니다.
+The outfit chosen for bed is for the other body. The game's own bed clothes stay on.	잘 때 입을 복장이 다른 성별의 체형용입니다. 게임 기본 잠옷을 그대로 입습니다.
+The outfit chosen for bed is gone or was changed. The game's own bed clothes stay on. Choose an outfit again.	잘 때 입을 복장이 없어졌거나 변경되었습니다. 게임 기본 잠옷을 그대로 입습니다. 복장을 다시 선택하십시오.
 The outfit could not be saved (modmee_saved is not writable).	복장을 저장할 수 없습니다 (modmee_saved에 쓰기 권한 없음).
 The people's outfits come once the wardrobe has read the game's pieces (a few seconds after the game loads).	게임 로드 후 몇 초가 지나 옷장에서 게임 의상 목록을 모두 읽으면 인물별 복장이 표시됩니다.
 The picture shows once the copy is ready.	사본이 준비되면 사진이 표시됩니다.
@@ -2954,6 +2969,8 @@ This item takes its colour from a texture other people share. Its stock colours 
 This list picks who is in the editor. Pick anyone in the game: Save keeps a private copy. Only confirmed Apply to all changes the world.	이 목록에서 편집할 인물을 선택하십시오. 게임 속 누구든 선택할 수 있습니다. 저장하면 개인용 사본이 생성됩니다. '모두에게 적용'을 선택하고 확인해야 게임 세계에 반영됩니다.
 This list picks who is in the editor. Pick anyone in the game: what you change (body, size) stays on them in the world.	이 목록에서 편집할 인물을 선택합니다. 게임 속 인물을 선택해 체형이나 크기를 바꾸면 게임 세계에서도 해당 인물에게 변경 사항이 유지됩니다.
 This look's sunglasses	이 외모의 선글라스
+This outfit could not be read. Nothing changed.	이 복장을 읽을 수 없습니다. 변경 사항이 없습니다.
+This outfit has nothing that is worn in bed. Choose one with a top, a bottom or underwear.	이 복장에는 잘 때 입는 의상이 없습니다. 상의, 하의 또는 속옷이 있는 복장을 선택하십시오.
 This page works for Lucia and Jason.	이 페이지는 루시아와 제이슨에게 사용할 수 있습니다.
 This person	이 인물
 This person cannot be copied (adults only). Nothing changed.	이 인물은 복사할 수 없습니다(성인만 가능). 변경 사항이 없습니다.
@@ -2971,6 +2988,9 @@ Thumb, right	오른손 엄지
 Tighter around the body (looser does not fit in the space the game keeps for the piece).	몸에 더 밀착시킵니다(더 헐렁하게 하면 게임에서 이 항목에 할당한 공간을 벗어납니다).
 Tighter or looser around the body.	옷을 몸에 더 붙게 하거나 여유 있게 조절합니다.
 Tilt	기울기
+Time cannot be stopped in this version of the game.	이 게임 버전에서는 시간을 멈출 수 없습니다.
+Time goes on while the editor is open.	편집기가 열려 있어도 시간이 흐릅니다.
+Time stands still while the editor is open.	편집기가 열려 있는 동안 시간이 멈춥니다.
 Tip colour	머리끝 색상
 Tips	머리끝
 Tips follow the base palette.	머리끝은 기본 팔레트를 따릅니다.
@@ -3243,6 +3263,7 @@ as made	제작 당시 그대로
 as the game has it	게임 기본값
 back to her own	기본값 복원
 back to his own	기본값 복원
+boxers swimwear nightwear sleepwear pajamas pyjamas	사각팬티 트렁크 수영복 잠옷 파자마 수면복 나이트웨어
 choose with Next or Previous first	먼저 '다음' 또는 '이전'으로 선택하십시오
 e.g. the character importer's rig folder	예: 캐릭터 가져오기 도구의 리그 폴더
 every slider; the look and clothes stay	외모와 의상을 유지하고 수치만 초기화
@@ -3252,6 +3273,8 @@ for faster looks	더 빠른 외모 변경
 hold	길게 누르기
 look, face, body, clothes	외모, 얼굴, 신체, 의상
 names them anew: about 8 min, stand still	이름 다시 지정: 약 8분 소요, 움직이지 마십시오
+nightwear sleepwear nightdress	잠옷 수면복 나이트가운 나이트웨어
+nightwear sleepwear pajamas pyjamas	잠옷 파자마 수면복 나이트웨어
 none yet	아직 없음
 off	끄기
 older builds	이전 버전
@@ -3276,6 +3299,7 @@ removed. Restart the game to free slot 6.	제거 완료. 게임을 다시 시작
 removed. Restart the game to free slot 7.	제거 완료. 게임을 다시 시작하면 7번 슬롯이 비워집니다.
 removed. Restart the game to free slot 8.	제거 완료. 게임을 다시 시작하면 8번 슬롯이 비워집니다.
 restore their appearance and keep their current clothes	의상은 유지
+restore their appearance; a look's clothes give way to their own	다른 외모의 의상은 원래 의상으로 되돌림
 save it if you like it	마음에 들면 저장하십시오
 size, skin tone, every body slider	체격, 피부색, 체형 전체
 size, skin, wet skin, every body slider	체격, 피부, 물기, 체형 전체
@@ -3283,6 +3307,9 @@ the face as the game made it	게임 기본 얼굴
 the game's own fit and motion	기본 착용감과 동작
 their whole look and clothes - stand within 4 m of them	4m 이내에서 외모와 의상 복사
 type a new name	새 이름 입력
+underwear lingerie panties briefs boxers swimwear	속옷 란제리 팬티 삼각팬티 사각팬티 수영복 비키니
+underwear lingerie swimwear bikini	속옷 란제리 브래지어 수영복 비키니
+underwear lingerie swimwear swimsuit	속옷 란제리 수영복
 worldsmith by worldsmithh	worldsmith 제작자  worldsmithh
 {count} PIECE   /   FAVORITES	{count}개   /   즐겨찾기
 {count} PIECE   /   RECENT	{count}개   /   최근 사용

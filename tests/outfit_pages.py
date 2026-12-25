@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+import _sleep_in
+
 root = Path(__file__).resolve().parents[1]
 src = root / 'source/src'
 editor = (src / 'creator.inc').read_text()
@@ -67,7 +69,7 @@ double g_ui3_arm_t = -1e9;
     part(outfits, 'constexpr int A_OUTFIT_PAGE', 'olib::Store& su_outfit_store()') + fn(outfits, 'olib::Store& su_outfit_store()') + \
     fn(outfits, 'void su_outfits_listed()') + part(outfits, 'modmee::LastAnswer<std::unique_ptr<olib::Store>>', 'void su_outfits_scan(') + \
     fn(outfits, 'void su_outfits_scan(') + fn(outfits, 'uint32_t su_outfit_listed(int n)') + \
-    fn(outfits, 'void su_outfit_rows(') + fn(outfits, 'void su_outfit_page(int page)') + r'''
+    _sleep_in.page + fn(outfits, 'void su_outfit_rows(') + fn(outfits, 'void su_outfit_page(int page)') + r'''
 static int fail = 0;
 static void check(bool ok, const std::string& what) { printf("%s %s\n", ok ? "PASS" : "FAIL", what.c_str()); fail += !ok; }
 static void put(int n, int sex)

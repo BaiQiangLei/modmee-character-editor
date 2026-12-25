@@ -23,10 +23,10 @@ class InstallerBackup
     const string Old1 = "old converter, the first", Old2 = "old converter, number two", Old3 = "old converter, version three",
         New = "the converter of this version", Own = "a converter that somebody built", Last = "the converter of the version before this one";
     // SHA-256 and size of the two in the public ZIP of the version before this one
-    static string LastVersion { get { return Converter == Garment ? "0.42.6" : "0.42.4"; } }
-    static string LastHash { get { return Converter == Garment ? "b0bfcd07a06245aba87e1c615023ca57cf34a1ab97b5bc4a2fd072dc7efadacb" :
+    static string LastVersion { get { return Converter == Garment ? "0.42.7" : "0.42.4"; } }
+    static string LastHash { get { return Converter == Garment ? "ab9902915de700d88d2c2eba7092b532b719abe42b675798460482af32845004" :
         "31ec2184ac9e0bb65249ce79ede053bde2a9b1dce2561071d05483d79d54e7eb"; } }
-    static long LastSize { get { return Converter == Garment ? 1946112 : 775680; } }
+    static long LastSize { get { return Converter == Garment ? 2000896 : 775680; } }
     const BindingFlags Hidden = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
     // OldConverter: the setup before this one, which knew only the converter. null: one that has no rule at all
     static readonly Type Rules = typeof(Payload).Assembly.GetType("Modmee.Setup.Helper") ?? typeof(Payload).Assembly.GetType("Modmee.Setup.OldConverter");
@@ -998,16 +998,115 @@ class InstallerBackup
         });
     }
 
+    // The package may have the very converter of the version before it (0.42.8 has the one of 0.42.7). Then it is on the list of the
+    // old ones too, and setup must never take it for one that has to go: it is no change, so it is not touched, and not a word about it.
+    static void Twice()
+    {
+        Action<string, Action> both = (label, body) => Case("the converter of the package is on the list itself: " + label, () => {
+            Know(New);
+            try { body(); }
+            finally { Known().Remove(Hash(New)); }
+        });
+        Func<string, Payload> lacks = name => {
+            var package = Package(name, Plugin + "=new plugin", Core + "=new core", Data + "=new data", Converter + "=" + New,
+                "editor/profiles/input.txt=new profile", "editor/plugins/modmee_people.txt=new people", "editor/plugins/modmee_src_shape.txt=new shape");
+            File.Delete(Path.Combine(work, "packages", name, Converter.Replace('/', Path.DirectorySeparatorChar)));
+            return package;
+        };
+        var day = new DateTime(2026, 12, 25, 3, 0, 0, DateTimeKind.Utc);
+        both("an update from the version before leaves it alone, and so does undo", () => {
+            string root = Fresh("twice", New), place = At(root, Place);
+            File.SetLastWriteTimeUtc(place, day);
+            var before = Snapshot(root);
+            var tx = new Transaction(files, root);
+            Need(Call(tx, "Unkept") == null && (string)Call(tx, "Except") == "" && Ahead(tx, true, false) == null && Call(tx, "Dropped") == null, "the window says something about it");
+            string dir = tx.Install();
+            Need(files.Select(new Installation(root)).Count == 0 && Copies(root, "old core") == 1, "the update is not complete");
+            Need(Is(root, Place, New) && File.GetLastWriteTimeUtc(place) == day, "it was touched");
+            Need(!Journal(dir, "installed.txt").Any(l => l.StartsWith(Converter + " ")) && Copies(root, New) == 0, "it is in the backup");
+            Need(Note(tx) == null, "it says: " + Note(tx));
+            Need(tx.Install() == null && Is(root, Place, New), "a second time");
+            tx.Undo(dir);
+            Same(Snapshot(root), before, "after undo");
+            Need(File.GetLastWriteTimeUtc(place) == day && Note(tx) == null, "undo touched it, or says: " + Note(tx));
+        });
+        both("an older one is replaced by it, undo takes it away, and it comes again", () => {
+            string root = Fresh("twiceold", Old1);
+            var before = Snapshot(root);
+            var tx = new Transaction(files, root);
+            string dir = tx.Install();
+            Need(files.Select(new Installation(root)).Count == 0 && Is(root, Place, New), "the update is not complete");
+            Says(Note(tx), Lost, "deleted");
+            tx.Undo(dir);
+            Same(Snapshot(root), Without(before, Place), "after undo");
+            Says(Note(tx), Lost.Concat(Missing).ToArray());
+            tx.Install();
+            Need(files.Select(new Installation(root)).Count == 0 && Is(root, Place, New) && Note(tx) == null, "the second update: " + Note(tx));
+        });
+        both("one that somebody built is kept in the backup and comes back", () => {
+            string root = Fresh("twiceown", Own);
+            var before = Snapshot(root);
+            var tx = new Transaction(files, root);
+            string dir = tx.Install();
+            Need(Is(root, Place, New) && Copies(root, Own) == 1 && Note(tx) == null, "no copy of it, or it says: " + Note(tx));
+            tx.Undo(dir);
+            Same(Snapshot(root), before, "after undo");
+        });
+        both("a scanner took it out of the package, and the one in the game stays", () => {
+            var package = lacks("twicelacks");
+            string root = Fresh("twicelacks", New);
+            var before = Snapshot(root);
+            var tx = new Transaction(package, root);
+            Need(Ahead(tx, true, false) == null && (string)Call(tx, "Except") == "", "the window says before that it is missing: " + Ahead(tx, true, false));
+            string dir = tx.Install();
+            Need(Is(root, Place, New) && Is(root, "plugins/modmee_core/modmee_core.dll", "new core"), "it went, or the update is not complete");
+            Need(Note(tx) == null, "it says: " + Note(tx));
+            tx.Undo(dir);
+            Same(Snapshot(root), before, "after undo");
+        });
+        foreach (int each in new[] { 225, 226, 5 })
+        {
+            int code = each;
+            both("a scanner blocks it in the package (" + code + "), and the one in the game stays", () => {
+                string root = Fresh("twiceshut" + code, New), packed = Path.Combine(work, "packages", "this");
+                int asked = 0;
+                Scanner(path => { if (path.StartsWith(packed) && path.EndsWith(Name)) { asked++; throw Virus(code); } });
+                var tx = new Transaction(files, root);
+                tx.Install();
+                Scanner(null);
+                Need(asked > 0, "the scanner was never asked");
+                Need(Is(root, Place, New) && Is(root, "plugins/modmee_core/modmee_core.dll", "new core"), "it went, or the update is not complete");
+                Need(Note(tx) == null, "it says: " + Note(tx));
+            });
+        }
+        both("a scanner took it out of the package, and an older one in the game goes, as before", () => {
+            string root = Fresh("twicegoes", Old1);
+            var tx = new Transaction(lacks("twicegoes"), root);
+            tx.Install();
+            Need(!File.Exists(At(root, Place)) && Is(root, "plugins/modmee_core/modmee_core.dll", "new core"), "the old one stays beside the new version");
+            Need(Note(tx) != null, "it says nothing");
+        });
+        both("a scanner took it out of the game, and setup brings it again", () => {
+            string root = Fresh("twicetaken", New);
+            var tx = new Transaction(files, root);
+            tx.Install();
+            File.Delete(At(root, Place));
+            Need(tx.Install() != null && Is(root, Place, New) && Note(tx) == null, "it is not there again, or it says: " + Note(tx));
+        });
+    }
+
     static void List()
     {
-        Case("the list: every one of the public versions, none of them is the one of this package", () => {
+        Case("the list: every one of the public versions, and no file of this package but the converter that is the one of the version before, byte for byte", () => {
             Need(Rules != null, "there is no list");
             var list = Known().ToArray();
-            Need(list.Length == (Converter == Garment ? 12 : 1), list.Length + " on the list");
+            Need(list.Length == (Converter == Garment ? 13 : 1), list.Length + " on the list");
             Need(list.All(k => k.Key.Length == 64 && k.Key.All(c => "0123456789abcdef".IndexOf(c) >= 0) && k.Value > 700000 && k.Value < 2200000), "a hash or a size");
             var own = (Dictionary<string, string>)typeof(Payload).GetField("Expected", Hidden).GetValue(new Payload(work));
             Need(own.ContainsKey(Garment) && !own.ContainsKey(Online), "this version has the converter and no modmee_online.exe");
-            Need(!own.Values.Any(Known().ContainsKey), "a file of this package is on the list");
+            // 0.42.8 took over the converter of 0.42.7 (KEPT in tools/release_pe.py). What setup does with one that is on the list
+            // and in the package at once: Twice.
+            Need(own.All(f => !Known().ContainsKey(f.Value) || f.Key == Garment && Converter == Garment && f.Value == LastHash), "a file of this package is on the list");
         });
     }
 
@@ -1371,6 +1470,7 @@ class InstallerBackup
             Chains();
             Lmb();
             Sweeps();
+            Twice();
         }
         About(Garment);
         work = Path.Combine(start, "both");

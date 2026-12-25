@@ -102,6 +102,8 @@
 #include "core/rows_pace.hpp"
 #include "core/ease.hpp"
 #include "core/last_picture.hpp"
+#include "core/panel_tape.hpp"
+#include "core/panel_way.hpp"
 #include "core/save_window.hpp"
 #include "core/model_list.hpp"
 #include "core/fault.hpp"
@@ -115,6 +117,11 @@
 #include <thread>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <d2d1_1.h>  // panel_direct.inc, with the two below
+#include <d3d11.h>
+#include <dcomp.h>
+#include <dwrite.h>    // shopui.inc reads these two again inside the file's namespace. Here first, like d2d1.h above: otherwise Microsoft's
+#include <wincodec.h>  // compiler has two different types under each of their names
 #include "outfitlib.h"
 #include "impex_fmt.h"  // (12-11: here, outside the file's namespace - impex.inc uses it)
 
@@ -135,7 +142,7 @@
 #include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.42.7"
+#define CORE_VERSION "0.42.8"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -2361,7 +2368,6 @@ struct Config {
     bool undo_clothes = true;  // seen right in the game on 24 December 2026 (undo_clothes.inc)
     bool own_clothes_back = true;  // seen right in the game on 25 December 2026 (undo_clothes.inc before_look)
     bool slots_beside = true;  // saved characters are written beside the game (slots_beside.inc)
-    bool place_loads = false;  // GUESS, seen to help in the game on 25 December 2026 (editor_tools.inc cc_saved_page, thumbs.inc tb_card_keys)
     bool look_head_kept = true;  // seen right in the game on 24 December 2026 (wear_ui.inc wd_head_guard)
     bool f5_close_kept = false;  // F5 asked to close closes, whatever changes meanwhile (wear_ui.inc WdCloseWhenFitted)
     bool save_keeps_look = false;  // a character saved while Jason's look goes on again keeps it (creator.inc cc_look_coming)
@@ -2409,6 +2415,23 @@ struct Config {
     bool jason_eyes = false;
     int jason_eyes_way = 0;  // the value: 1 of his own eyes, 2 of another person's eyes
     bool kit_parts = false;  // GUESS: the parts of a makeup from F5 are not Jason's own look coming back (kit_parts.inc)
+    // 0.42.8: one key per change, 0 = as 0.42.7. What each does: MEND_0428_KEYS below. One line per switch, under the line of its part
+    // - clothes and looks in the game
+    bool clothes_arrive = true;  // clothes the game gives right before a fade to black, or right before F5 opens (change_cover.inc)
+    bool lucia_clothes_back = false;  // GUESS: the way back to the original Lucia gives her own clothes back too (her_clothes.inc)
+    bool watch_goes_too = false;  // a watch that came with somebody's look comes off Jason with it (undo_clothes.inc)
+    // - the Character page and saved looks
+    bool look_click = true;  // a press on a saved look there puts it on (look_click.inc). It was place_loads in 0.42.7, and off
+    // - the body
+    bool fit_holds = true;  // the sliders of the body's proportions stay on the body when the game moves its pose (fit.inc)
+    // - F5 on Linux
+    // - how F5 opens and draws
+    bool panel_tape = false;    // only what changed in F5's picture is drawn at all (panel_tape.inc)
+    bool panel_direct = false;  // F5's picture goes from the graphics card straight to the screen (panel_direct.inc)
+    // - the time while F5 is open, and the way from a person to a saved look
+    bool f5_stops_time = false;  // the row "Stop time while editing" (clock_still.inc)
+    bool sleep_in = true;  // the row "Lucia sleeps in" / "Jason sleeps in" (sleep_in.inc): nothing until an outfit is chosen
+    // - what the log says for a test in the game
 };
 struct SmoothKey {
     const char* key;
@@ -2506,9 +2529,8 @@ const char* seen_in_game(std::string_view key)
         return "seen right in the game on 23 December 2026 with a saved outfit";
     if (key == "eye_follow")
         return "seen not to help in the game on 24 December 2026";
-    for (const char* k : {"place_loads", "jason_eyes"})
-        if (key == k)
-            return "seen to help in the game on 25 December 2026";
+    if (key == "jason_eyes")
+        return "seen to help in the game on 25 December 2026";
     for (const char* k : {"own_stays", "undo_clothes", "look_head_kept", "outfit_by_name", "group_rows", "panel_says", "pad_rest", "script_places", "other_record", "face_shared", "load_picks", "calm_change", "one_place", "wheel_gear_stays", "keys_kept", "log_versions"})
         if (key == k)
             return "seen right in the game on 24 December 2026";
@@ -2517,6 +2539,19 @@ const char* seen_in_game(std::string_view key)
             return "seen right in the game on 25 December 2026";
     if (key == "last_start")
         return "seen wrong in the game on 24 December 2026";
+    // 0.42.8: a switch without a line here was "not played". One line per switch, under the line of its part, as soon as a test game has shown it:
+    //     if (key == "a_switch") return "seen right in the game on 26 December 2026";
+    // - clothes and looks in the game
+    if (key == "clothes_arrive") return "seen right in the game on 25 December 2026 when the game held the new clothes";
+    // - the Character page and saved looks
+    if (key == "look_click") return "seen right in the game on 25 December 2026";
+    // - the body
+    if (key == "fit_holds") return "seen right in the game on 25 December 2026";
+    // - F5 on Linux
+    // - how F5 opens and draws
+    // - the time while F5 is open, and the way from a person to a saved look
+    if (key == "f5_stops_time") return "seen right in the game on 25 December 2026";
+    // - what the log says for a test in the game
     return "not played";
 }
 // 0.42.6, repairs of old faults: one key per repair
@@ -2542,7 +2577,6 @@ constexpr MendKey MEND_0427_KEYS[] = {
     {"undo_clothes", &Config::undo_clothes, "Jason in F5 wears his own clothes again after Undo of a whole look"},
     {"own_clothes_back", &Config::own_clothes_back, "Back to the original Jason takes the clothes of a whole look off too and gives him back what he wore before it"},
     {"slots_beside", &Config::slots_beside, "a saved character is written beside the game; what the disk refuses is kept and tried again"},
-    {"place_loads", &Config::place_loads, "GUESS: Enter or a click on a saved look on the Character page puts it on, the mouse takes Lucia's and Jason's card"},
     {"look_head_kept", &Config::look_head_kept, "a whole look keeps the person's head when a piece is picked over it, also a head that is on no list"},
     {"f5_close_kept", &Config::f5_close_kept, "F5 that was asked to close while clothes go on closes, whatever is picked meanwhile"},
     {"save_keeps_look", &Config::save_keeps_look, "a character saved while Jason's look is still going on keeps that look"},
@@ -2583,6 +2617,44 @@ constexpr MendKey MEND_0427_KEYS[] = {
     {"repair_keeps_beard", &Config::repair_keeps_beard, "Repair body leaves Jason his beard, its colour and his tattoos, and Lucia her tattoos"},
     {"jason_eyes", &Config::jason_eyes, "GUESS: a colour on Jason's own eyes also goes on as a copy of an eye piece, which no saved game should get"},
     {"kit_parts", &Config::kit_parts, "GUESS: the parts of a makeup or another choice from F5 are not taken for Jason's own look coming back, so the look he wears is not put on again every 23 seconds"},
+};
+// 0.42.8: one key per change. One line per switch, under the line of its part
+constexpr MendKey MEND_0428_KEYS[] = {
+    // - clothes and looks in the game
+    {"clothes_arrive", &Config::clothes_arrive, "clothes that the game gives right before a fade to black, or right before F5 opens, go on as long as the game still holds them"},
+    {"lucia_clothes_back", &Config::lucia_clothes_back, "Back to the original Lucia and her own look also give her own clothes back, not only her head and body"},
+    {"watch_goes_too", &Config::watch_goes_too, "a watch, a bracelet or an earring that came with somebody's look comes off Jason with it, also one that no list of the game names"},
+    // - the Character page and saved looks
+    {"look_click", &Config::look_click, "a click or Enter on a saved look on the Character page puts it on, Esc takes it back off, and the mouse takes Lucia's and Jason's card"},
+    // - the body
+    {"fit_holds", &Config::fit_holds, "the sliders of the body's proportions and of how clothes fit stay on the body in every picture, wherever the game keeps its pose"},
+    // - F5 on Linux
+    // - how F5 opens and draws
+    {"panel_tape", &Config::panel_tape, "only the part of F5 that changed is drawn at all, and nothing when nothing changed; its words are laid out once"},
+    {"panel_direct", &Config::panel_direct, "F5's picture goes from the graphics card straight to the screen, without a way through our memory"},
+    // - the time while F5 is open, and the way from a person to a saved look
+    {"f5_stops_time", &Config::f5_stops_time, "the time of day stands still while F5 is open, and its light with it"},
+    {"sleep_in", &Config::sleep_in, "Lucia and Jason sleep in the saved outfit chosen for bed on F5's Outfits page, the game's own when none is"},
+    // - what the log says for a test in the game
+};
+// A switch that got a new name, because an older version wrote its old one with 0 into every modmee.ini: a line with the old name does
+// nothing, and modmee.log says so once (tests/renamed_switches.py goes through this list). One line per switch, under the line of its part
+struct RenamedKey {
+    const char* was;
+    const char* now;
+};
+constexpr RenamedKey RENAMED_KEYS[] = {
+    // 0.42.7
+    {"group_people", "group_rows"},
+    {"eye_jason", "jason_eyes"},
+    // 0.42.8
+    // - clothes and looks in the game
+    // - the Character page and saved looks
+    {"place_loads", "look_click"},
+    // - F5 on Linux
+    // - how F5 opens and draws
+    // - the time while F5 is open, and the way from a person to a saved look
+    // - what the log says for a test in the game
 };
 int wd_sex_of_model(uint64_t m);  // wear_ui.inc: the people list's person of that model - 1 a woman, 2 a man, 0 not known
 uint32_t group_kit_of(uint64_t model);  // the outfit of the person chosen from that group (0: nobody is, or the switch is off)
@@ -3031,10 +3103,6 @@ const char* DEFAULT_INI =
     "# 1 = Save current character, Replace and Rename write beside the game: a slow disk does not stop it, and what the disk refuses is\n"
     "# kept and tried again until the game ends. 0 = as in 0.42.6: the game waits, and what the disk refuses is not saved\n"
     "slots_beside=1\n"
-    "# A guess, seen to help in the game on 25 December 2026: 1 = Enter or a click on one of the saved looks on the Character page puts\n"
-    "# it on (again: keeps it, Esc: takes it back off), and the mouse takes the cards Lucia and Jason there. 0 = as in 0.42.6: it only\n"
-    "# says to wait, a click on one of these cards does nothing, and saved looks load from the Saved characters page alone\n"
-    "place_loads=0\n"
     "# Seen right in the game on 24 December 2026: 1 = a whole look whose head Modmee has on no list (Alicia and others) keeps it when a piece\n"
     "# is picked over it in F5. 0 = as in 0.42.6: Lucia's or Jason's own head could come back, and then their own body\n"
     "look_head_kept=1\n"
@@ -3161,6 +3229,49 @@ const char* DEFAULT_INI =
     "# New in 0.42.7, a guess, not tried in the game yet. 1 = with somebody's look on Jason, a makeup you chose in F5 is not taken for his\n"
     "# own look coming back, so the look is not put on again every 23 seconds. 0 = as in 0.42.6\n"
     "kit_parts=0\n"
+    // 0.42.8, under the line of its part
+    // - clothes and looks in the game
+    "# New in 0.42.8, seen right in the game on 25 December 2026 when the game held the new clothes. 1 = clothes that the game gives right\n"
+    "# before the screen fades to black, or right before you open F5, go on as long as the game still holds them. 0 = as in 0.42.7: the\n"
+    "# ones from before could stay on until the next change. Needs calm_change=1\n"
+    "clothes_arrive=1\n"
+    "# New in 0.42.8, a guess, not tried in the game yet. 1 = when Lucia has somebody's whole look on and you go back to the original Lucia\n"
+    "# or to her own look, the clothes that came with the look go off too and her own come back. 0 = as in 0.42.7: she keeps them.\n"
+    "# For Jason this is own_clothes_back\n"
+    "lucia_clothes_back=0\n"
+    "# New in 0.42.8, not tried in the game yet. 1 = a watch, a bracelet or an earring that came with somebody's look comes off Jason\n"
+    "# together with the look, also one that no list of the game names. 0 = as in 0.42.7: such a piece stayed on him\n"
+    "watch_goes_too=0\n"
+    // - the Character page and saved looks
+    "# New in 0.42.8, seen right in the game on 25 December 2026 (place_loads in 0.42.7; a line with that name does nothing any more).\n"
+    "# 1 = a click or Enter on one of the saved looks on the Character page puts it on (again: keeps it, Esc: takes it back off), and the\n"
+    "# mouse takes the cards Lucia and Jason there. 0 = as in 0.42.7: a click does nothing there, and saved looks load from the Saved\n"
+    "# characters page alone\n"
+    "look_click=1\n"
+    // - the body
+    "# New in 0.42.8, seen right in the game on 25 December 2026. 1 = the sliders of the body's proportions (waist, hips, thighs, calves,\n"
+    "# chest) and of how clothes fit stay on the body in every picture. 0 = as in 0.42.7: the body jumped back to its own proportions in\n"
+    "# most pictures\n"
+    "fit_holds=1\n"
+    // - F5 on Linux
+    // - how F5 opens and draws
+    "# New in 0.42.8, not tried in the game yet. 1 = only the part of F5 that changed is drawn at all, and nothing when nothing changed\n"
+    "# (panel_dirty: only that part is handed to Windows). It looks the same. 0 = as in 0.42.7: every picture of F5 is drawn whole\n"
+    "panel_tape=0\n"
+    "# New in 0.42.8, not tried in the game yet. 1 = F5's picture goes from the graphics card straight to the screen; for that a second\n"
+    "# window that only shows it lies on F5's own. Where that cannot be (Wine, a remote session, panel_plain or panel_software, the game\n"
+    "# has the screen for itself, Windows refuses something) F5 is drawn as before, and modmee.log says why. 0 = as in 0.42.7\n"
+    "panel_direct=0\n"
+    // - the time while F5 is open, and the way from a person to a saved look
+    "# New in 0.42.8, seen right in the game on 25 December 2026. 1 = the time of day and its light stand still while F5 is open and go\n"
+    "# on from there when you close it, but not in missions, in cutscenes and while the game loads or saves. The weather goes on. Also\n"
+    "# under F5 > Settings > Menu > Stop time while editing. 0 = as in 0.42.7: time goes on while F5 is open\n"
+    "f5_stops_time=0\n"
+    "# New in 0.42.8, not tried in the game yet. 1 = what Lucia and Jason wear in bed can be chosen, one saved outfit for each:\n"
+    "# F5 > Clothes > Outfits > Lucia sleeps in. Nothing changes until you choose one. Shoes, hats and bags stay off in bed. Needs\n"
+    "# sleep_look=1. 0 = as in 0.42.7: always the game's own bed clothes\n"
+    "sleep_in=1\n"
+    // - what the log says for a test in the game
     "f5_face_hold=1\n"
     "f5_slider_ms=85\n"
     "f5_reveal=1\n"
@@ -3219,6 +3330,7 @@ void load_cfg(bool force)
         return;
     Config c;
     std::string bad_key;  // an editor_key= that cannot be used
+    std::string old_names;  // switches that have another name now
     char line[8192];
     size_t at = 0, waiting = 0;
     while (ini_line(text, at, line, sizeof line) || ini_waits(waiting++, line, sizeof line)) {
@@ -3398,6 +3510,12 @@ void load_cfg(bool force)
         for (const MendKey& s : MEND_0427_KEYS)
             if (k == s.key)
                 c.*s.at = on;
+        for (const MendKey& s : MEND_0428_KEYS)
+            if (k == s.key)
+                c.*s.at = on;
+        for (const RenamedKey& s : RENAMED_KEYS)
+            if (k == s.was)
+                old_names += std::string(old_names.empty() ? "" : ", ") + s.was + " (it is called " + s.now + " now)";
         if (k == "f5_best_script") c.f5_worst_script = v == "2", c.f5_best_script = on || c.f5_worst_script;  // 0, 1 or 2
         if (k == "jason_eyes") {  // 0, 1 or 2
             const int way = std::clamp(atoi(v.c_str()), 0, 2);
@@ -3504,12 +3622,19 @@ void load_cfg(bool force)
         logf("config: %s=%d (0.42.6, %s: %s; 0 = as 0.42.5)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
     for (const MendKey& k : MEND_0427_KEYS)
         logf("config: %s=%d (0.42.7, %s: %s; 0 = as 0.42.6)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
+    for (const MendKey& k : MEND_0428_KEYS)
+        logf("config: %s=%d (0.42.8, %s: %s; 0 = as in 0.42.7)", k.key, int(g_cfg.*k.at), seen_in_game(k.key), k.what);
     if (g_cfg.f5_worst_script)
         logf("config: f5_best_script is on with the value 2, for a test: F5's copy is made from the game script that runs the mod least");
     if (!bad_key.empty())
         logf("config: editor_key=%s cannot open the editor - F5 stays. Use F1 to F24, INSERT, HOME, END, PAUSE, SCROLLLOCK or a virtual-key code such as 0x7A; not a "
              "key the editor uses itself (arrows, Enter, Esc, Delete ...), one that types in its search box, or F4 (the trainer menu's)",
              bad_key.c_str());
+    static bool said_old = false;
+    if (!old_names.empty() && !said_old) {
+        said_old = true;
+        logf("config: a line in %s.ini that does nothing any more: %.300s", MM_NAME, old_names.c_str());
+    }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -6883,6 +7008,7 @@ LookBackend1021::Key LookBackend1021::current() const
 #include "skin.inc"
 #include "haircol_game.inc"
 #include "bed_look.inc"
+#include "sleep_in.inc"  // F5 > Clothes > Outfits: what Lucia and Jason wear in bed
 #include "dressgate.inc"
 #include "hairhit.inc"
 #include "hooks_start.inc"
@@ -6895,6 +7021,7 @@ LookBackend1021::Key LookBackend1021::current() const
 #include "rig_actor.inc"
 #include "hairshape_game.inc"
 #include "rigcheck.inc"
+#include "her_clothes.inc"  // ... with her own clothes (lucia_clothes_back)
 #include "orig.inc"  // back to the original Lucia or Jason (issue #14)
 #include "garment.inc"
 #include "story_repair.inc"
@@ -7195,8 +7322,13 @@ void VISE_CALL on_tick(void*, double dt)
         tick_caught(dt);
         return;
     }
-    if (!g_tick_part.ready(GetTickCount64()))
+    if (!g_tick_part.ready(GetTickCount64())) {
+        if (clock_still::g.on && gt_tick_enter()) {
+            clock_still::rests();  // time stands still for F5, never for a Modmee that rests
+            gt_tick_leave();
+        }
         return;
+    }
     g_tick_own_part = &g_tick_part;
     fault::Report r;
     if (fault::run([](void* p) { tick_caught(*static_cast<double*>(p)); }, &dt, &r))
@@ -7213,6 +7345,7 @@ void VISE_CALL on_tick(void*, double dt)
         hh_clear_targets();
         rig::stop();
         cc_force_close("Modmee's own work was cut off three times in a row");  // creator.inc: F5 must not stand there unanswered
+        clock_still::rests();
     }
 }
 // hairhit.inc: without its tick nobody keeps the sizes for the hair with the right body, so the game's own ones count
@@ -7251,6 +7384,7 @@ void tick_steps(double dt)
     tk_long_say();
     if (dt > 0 && dt < 5)
         g_now += dt;
+    clock_still::part();  // before everything that ends this tick early: a loading screen, a cut, a step that fails
     STEADY("hooks", hooks_watch(););
     STEADY("F5 window", {
         cc_ui_watch();  // creator.inc: an error ended its thread
@@ -7437,6 +7571,7 @@ void tick_steps(double dt)
     // While the game loads (black screen, loading screen) it takes the world and Lucia apart: touch nothing then.
     // 12-07/08: two of three loads that never ended had a body-shape write as the mod's last act.
     if (in_load()) {
+        STEADY("dress gate, a fade begins", gt_cover_fade(););  // clothes_arrive (change_cover.inc): clothes the game gave a moment ago
         g_panel_loading.store(true);  // the F5 window goes away until its input is read again (creator.inc, PanelGuard)
         g_story_open.until = 0;
         surface::pause(); rig::stop();
@@ -7628,7 +7763,7 @@ void tick_steps(double dt)
             decision=g_look_backend.poll(same,elapsed,request_loaded(g_pending_id));
         if (decision==Decision::Wait) return;
         const bool current=decision==Decision::Apply &&
-            (g_pending_reset.empty() || gt_same_clothes(g_pending_reset,capture(ped)));
+            (g_pending_reset.empty() || gt_same_clothes(g_pending_reset,her_clothes::own(capture(ped))));
         const bool ok=current && g_look_backend.apply(ped,g_pending,g_pending_id);
         if (!ok) g_look_backend.delivery.reset();
         if (!ok && full_reselect(PERSCHAR_LUCIA) && g_lc.submitted==player_ptr()) g_lc.submitted=0;
@@ -7636,6 +7771,8 @@ void tick_steps(double dt)
             g_own_back_real=true;
         if (!ok || g_subj.on) g_next=g_now;
         logf("look request after %.1fs, current=%d apply=%d",elapsed,current,ok);
+        if (ok && !g_pending_reset.empty())
+            her_clothes::put_at = g_now;
         g_pending_reset.clear();
         coll_release(g_pending);
         g_pending=0xFFFFFFFF;
@@ -8183,7 +8320,7 @@ void tick_steps(double dt)
             if (real_due)
                 logf("Lucia's own look: it was chosen in the editor - the played Lucia gets it now too");
             const auto cur = capture(ped);
-            const auto back = reset_body(PERSCHAR_LUCIA, cur, orig_due_for(PERSCHAR_LUCIA));
+            const auto back = reset_body(PERSCHAR_LUCIA, her_clothes::own(cur, true), orig_due_for(PERSCHAR_LUCIA));
             if (!back.empty() && orig_sorted(back) != orig_sorted(cur)) {
                 if (dress(ped, back, "Lucia body, current clothes") && coll_valid(g_pending))
                     g_pending_reset = back;
@@ -8266,6 +8403,7 @@ void tick_steps(double dt)
         own_learn(now);
         glasses_watch(now, pptr);
     }
+    her_clothes::note(now, pptr);
     // The wardrobe owns the entire close, from waiting for the model through
     // confirmation on the played body. A successful request may take another
     // frame to appear. Never start a second dressing request in that interval.
@@ -8505,6 +8643,7 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
 
 extern "C" __declspec(dllexport) void core_shutdown()
 {
+    clock_still::rests("Modmee is unloaded");
     iris_live::surface::shutdown();
 #ifdef MODMEE_LOCAL_GARMENTS
     eye_piece::shutdown();  // (after the line above: it may just have put his stock picture back on)

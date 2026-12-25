@@ -85,12 +85,12 @@ void cc_start_step(const char* what)
     full_snapshot(step);
     step.what=what;
 }
-// Saved characters are put on from their own page and (place_loads) from their places on the Character page. Up to 0.42.6 Enter on
+// Saved characters are put on from their own page and (look_click) from their places on the Character page. Up to 0.42.7 Enter on
 // a place there was always told to wait, whatever went on: the line below knew their own page only. A click did not even get as far as
-// this (thumbs.inc tb_card_keys).
+// this (thumbs.inc tb_card_keys). What a press there does: look_click.inc.
 bool cc_saved_page()
 {
-    return g_cc.page==P_SAVED || (g_cfg.place_loads && g_cc.page==P_WHO && cc_ui3_on());
+    return g_cc.page==P_SAVED || (g_cfg.look_click && g_cc.page==P_WHO && cc_ui3_on());
 }
 bool cc_saved_ready()
 {

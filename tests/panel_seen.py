@@ -119,7 +119,7 @@ struct Thread{
         visible=false;
         if(!alive)return;
         const HWND wnd=this->wnd;
-        const auto cg_hide=[]{};
+        const auto cg_hide=[]{};const auto su_glass_hide=[]{};
         do{
             const CcView& v=g_ccw.v;
 """ + place + r"""

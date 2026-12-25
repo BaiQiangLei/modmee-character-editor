@@ -1,5 +1,5 @@
-// change_cover.inc: the chosen look stays on while the next clothes load (0.42.7; GUESS, calm_change=1, not tried in the
-// game yet; 0 = as 0.42.6). Included by dressgate.inc, everything here runs under the gate's lock.
+// change_cover.inc: the chosen look stays on while the next clothes load (0.42.7; calm_change=1, seen right in the game on
+// 2026-12-24; 0 = as 0.42.6). Included by dressgate.inc, everything here runs under the gate's lock.
 //
 // Report #58: "skin tone, makeup and hair change after quick clothing changes". The game asks for other clothes (the next
 // piece in a shop, a wardrobe, a script). Ours with these clothes has to load first, and until it is in the game's own
@@ -11,7 +11,8 @@
 // Now the outfit of ours that is on stays on for that moment, and the new clothes come with the look on. What 0.31.4
 // wanted still holds, "a healthy request must never wait behind an unrelated set of clothes": COVER_MOST after the first
 // change covered, the game's own goes on as before, and ours follows. The same when ours is given up before that, and at
-// once when a cutscene or a load begins or F5 opens (its model is copied from the character).
+// once when a cutscene begins, the screen starts to fade (clothes_arrive, below) or F5 opens (its model is copied from the
+// character).
 // As before: in a cutscene and during a load (a script's clothes must be there at once), right after F5 closed, for the
 // second step of a dress during a load, for a body without a head and for a copy that is being repaired.
 bool gt_copy_skip(uintptr_t ped);
@@ -23,6 +24,7 @@ struct GtCover {
     uint8_t game[12] = {};  // what the game asked for
     uint8_t by[12] = {};    // the outfit of ours that stays on. Never its number: gt_out_drop moves those
     bool owed = false;      // the game's own is not on yet
+    bool faded = false;     // the screen was black in between: since counts from the end of that
 };
 std::vector<GtCover> g_gt_covers;
 constexpr double COVER_MOST = 0.6;   // 95 of 100 waits in the players' logs are shorter
@@ -78,7 +80,7 @@ int gt_cover_by(GtRegs* r, const uint8_t* look, uint32_t who, std::initializer_l
         o.used = g_now;
         ++g_gt_done;
         ++g_gt_cover_n;
-        gt_say("change cover: %s %p keeps the look that is on while ours with the new clothes loads (%.2f s since the first change; GUESS, calm_change=1)",
+        gt_say("change cover: %s %p keeps the look that is on while ours with the new clothes loads (%.2f s since the first change; calm_change=1)",
                r->rcx == real_player_ptr() ? "the character" : "a copy of the character", reinterpret_cast<void*>(r->rcx), g_now - c->since);
         return i;
     }
@@ -95,6 +97,32 @@ int gt_cover(GtRegs* r, const uint8_t* look, uint32_t who, std::initializer_list
     return by;
 }
 // The mod's tick, after what waited for its files went on: what is still owed is paid, what is over is forgotten.
+// clothes_arrive (0.42.8): the gate's tick does not run while the screen fades and is black (plugin.cpp, in_load()), and a
+// fade counts as one load more. Up to 0.42.7 the clothes that were owed when it began were forgotten with it: the character
+// kept the ones from before until the game dressed them again. Now they go on in the first moment of the fade, while the
+// screen is not black yet (gt_cover_fade), which is where the game itself would have put them. When that was not possible
+// they go on right after the fade. A real loading screen brings its own clothes, so nothing is owed after one.
+bool gt_cover_same_load(const GtCover& c)
+{
+    return c.load == g_load_over_gen || (g_cfg.clothes_arrive && c.owed && c.load + 1 == g_load_over_gen && !g_load_had_screen);
+}
+// An accepted outfit shows on the body some ticks later. F5 copies what the body shows (creator.inc, cc_doll_tick), and what
+// F5 shows goes back on the character when it closes: it waits for clothes that were paid a moment ago.
+struct GtPaid {
+    uintptr_t ped = 0;
+    double at = -100;
+    std::vector<Item> before;  // what the body showed until then
+} g_gt_paid;
+constexpr double COVER_SHOWS = 0.5;
+bool gt_cover_settling()
+{
+    const uintptr_t me = real_player_ptr();
+    if (!g_cfg.clothes_arrive || !me)
+        return false;
+    if (const GtCover* c = gt_cover_row(me); c && c->owed)
+        return true;  // not paid yet (a save)
+    return g_gt_paid.ped == me && g_now >= g_gt_paid.at && g_now - g_gt_paid.at < COVER_SHOWS && capture(real_player_ped()) == g_gt_paid.before;
+}
 void gt_cover_tick()
 {
     const uintptr_t me = real_player_ptr();
@@ -103,17 +131,24 @@ void gt_cover_tick()
         const bool mine = c.ped == me;
         GtCopy* cp = mine ? nullptr : gt_copy_of(c.ped, false);
         const int on = mine ? g_gt_cur : cp ? cp->cur : -1, next = mine ? g_gt_pend : cp ? cp->pend : -1;
+        // After a fade the gate does not know any more which outfit is on (g_gt_cur). Every dress of the character is
+        // counted, so when none came since then, the one that was handed over is still on.
+        const bool faded = mine && c.load != g_load_over_gen;
+        if (faded && !c.faded)
+            c.faded = true, c.since = g_now;
         const double since = g_now - c.since;
-        bool keep = me && (mine || (cp && cp->who == c.who && gt_ped_live(c.ped))) && c.who == g_who_played && c.load == g_load_over_gen &&
+        bool keep = me && (mine || (cp && cp->who == c.who && gt_ped_live(c.ped))) && c.who == g_who_played && gt_cover_same_load(c) &&
                     gt_who_of(c.ped) == c.who && since >= 0;
         // something newer is on, or on its way: a request that came later, an outfit of ours, the look machines' own
-        if (c.owed && (!keep || on < 0 || memcmp(g_gt_outs[static_cast<size_t>(on)].look, c.by, 12) || (mine && g_story_dresses.load() != c.dresses)))
+        if (c.owed && (!keep || (!faded && (on < 0 || memcmp(g_gt_outs[static_cast<size_t>(on)].look, c.by, 12))) || (mine && g_story_dresses.load() != c.dresses)))
             c.owed = false;
         if (keep && !c.owed)
             keep = !(on >= 0 && next < 0) && since <= COVER_AGAIN;  // ours is on: the next change starts anew
         if (keep && c.owed && (next < 0 || since >= COVER_MOST || g_cc.open || g_game_cut || g_load_now)) {
             uint64_t tok = 0;
             const int f = gt_fits_raw(c.game, 0, &tok);
+            if (cp && !cp->h.valid())  // dressed since the gate's last tick, and the screen fades already
+                cp->h = entity_guid(cp->ptr);
             if (g_load_screen || story_saving() || un_manual_on() || shower_active(c.who) || g_subj.on || g_bs_on || g_pe.on || f == -1)
                 keep = since <= COVER_OWED;  // not now
             else if (f != 1 || (cp && (!cp->h.valid() || gt_copy_skip(c.ped)))) {
@@ -129,10 +164,16 @@ void gt_cover_tick()
                 c.owed = false;
                 const vise::NativeHandle h = mine ? vise::NativeHandle(real_player_ped()) : cp->h;
                 gt_top_over(h, c.ped, c.game);  // piece_on_top.inc
+                auto shown = mine && g_cfg.clothes_arrive ? capture(h) : std::vector<Item>{};
                 const bool ok = apply_request(h, req);
                 if (ok) {
                     ++g_gt_cover_late;
                     if (mine) {
+                        g_gt_paid = {c.ped, g_now, std::move(shown)};
+                        Item raw[GT_MAX];
+                        uint32_t n = 0;
+                        if (faded && gt_read_raw(c.game, raw, &n) && n)  // the note of it went with the fade, and the body shows the old ones for some ticks more
+                            gt_note_game(c.who, {raw, raw + n}, true);
                         g_gt_cur = -1;
                         g_gt_echo.put(c.ped, c.game, g_now);  // the game's second call for it is no new wish
                         // our own call was counted as well: what waits for its files still belongs to the newest request
@@ -141,7 +182,8 @@ void gt_cover_tick()
                     } else
                         cp->cur = -1;
                 }
-                gt_say("change cover: ours was not in after %.2f s - the game's own outfit on %s %p=%d%s (GUESS, calm_change=1)", since,
+                gt_say("change cover: ours was not in after %.2f s%s - the game's own outfit on %s %p=%d%s (calm_change=1)", since,
+                       faded ? " and a fade to black (clothes_arrive=1)" : g_load_now ? ", the screen fades (clothes_arrive=1)" : "",
                        mine ? "the character" : "a copy of the character", reinterpret_cast<void*>(c.ped), ok, next >= 0 ? ", ours follows" : "");
             }
         }
@@ -154,6 +196,13 @@ void gt_cover_tick()
     if (g_gt_cover_n >= next_say) {  // said at 1, 2, 4, 8 ...
         next_say = g_gt_cover_n * 2;
         logf("change cover: %u changes of clothes so far kept the look on while ours loaded, %u times the game's own went on in between after all "
-             "(0.42.7, GUESS, not tried in the game yet; calm_change=0 = as 0.42.6)", g_gt_cover_n, g_gt_cover_late);
+             "(calm_change=0 = as 0.42.6)", g_gt_cover_n, g_gt_cover_late);
     }
+}
+// plugin.cpp, while the screen fades or is black: the gate's tick does not come. The first moments of a fade are the last
+// ones in which the clothes that are owed can go on (as bodyswap.inc gives the controls back then).
+void gt_cover_fade()
+{
+    if (g_cfg.clothes_arrive && g_gt_on && g_load_now && !g_load_black && !g_gt_covers.empty())
+        gt_cover_tick();
 }

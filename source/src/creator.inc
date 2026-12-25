@@ -128,6 +128,19 @@ bool cpy_read_from(const char* line)
 // walkstyle.inc (12-15): the edited character's Walking style pick, as its line of their file ("walkstyle <kind> <style>
 // <motion> <model> <name>"; kind 0 their own walk). Each Undo step carries it as text; walkstyle.inc reads and sets it.
 std::string g_walk_pick = "walkstyle 0";
+struct CcView;
+namespace sleep_in {  // sleep_in.inc: the saved outfit Lucia and Jason sleep in, a line of the character's own file
+void forget();
+void write(FILE* f);
+bool read(const char* line);
+void replaced(int n);
+void removed(int n);
+void row(CcView& v);
+void more(CcView& v, int n);
+void next();
+void only(int n);
+bool here();  // the row is there now (the search asks, finder.inc)
+}
 uint32_t g_full_edit = 0;  // session only: reselecting a donor also asks for their clothes again
 uint64_t g_full_model = 0;  // donor of the loaded character's full look
 uint32_t g_cc_who = 0;  // whose choices are loaded: every story character has their own file
@@ -372,6 +385,8 @@ bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
         cpy_write(f);  // copy modes: whose clothes, hair and makeup
         if (g_walk_pick.rfind("walkstyle 0", 0) != 0)
             fprintf(f, "%s\n", g_walk_pick.c_str());  // walkstyle: a pick of another's walk (older builds skip the line)
+        if (!slot)
+            sleep_in::write(f);  // what they wear in bed is theirs, not a saved look's
         fprintf(f, "size %.4f\n", g_cc_size);
         if (g_cc_warmth) fprintf(f, "warmth %d\n", g_cc_warmth);
         if (g_cc_skin)
@@ -503,6 +518,8 @@ void cc_apply_profile(const modmee::Document& document, std::string* look, int p
         g_walk_pick = "walkstyle 0";
         g_wear_cross = false;
         g_cc_head = 0;
+        if (!look)
+            sleep_in::forget();
     }
     if (all || part==saved_part::Body) {
         if (look) body_preset::select({}); else body_preset::forget();
@@ -554,6 +571,7 @@ void cc_apply_profile(const modmee::Document& document, std::string* look, int p
         } else if (cpy_read_from(line)) {  // copy modes: "copyfrom <part> <model> <name>"
         } else if (!strncmp(line, "walkstyle ", 10)) {  // walkstyle: the pick (walkstyle.inc checks it before use)
             g_walk_pick = trim(line);
+        } else if (!look && sleep_in::read(line)) {  // the outfit for bed, from the character's own file alone
         } else if (wd_read_line(line, g_wear)) {
         } else if (facecopy::read_line(line, g_wear.face)) {  // Copy face: "copyface ...", checked again before it goes on
         } else if (cm_read_line(line)) {  // "cloth <piece> <row> <metres>"
@@ -2288,6 +2306,7 @@ DWORD WINAPI cc_ui_thread(void*)
                 ShowWindow(wnd, SW_HIDE);
                 shown = false;
                 g_sush.pic.forget();  // (it comes up with a whole picture; nothing is kept for a closed menu)
+                su_glass_hide();
                 if (fg == wnd && game)
                     SetForegroundWindow(game);  // the game hears keys and mouse again
             }
@@ -2324,6 +2343,7 @@ DWORD WINAPI cc_ui_thread(void*)
             if (shown) ShowWindow(wnd,SW_HIDE);
             shown=false;
             g_sush.pic.forget();
+            su_glass_hide();
             cg_hide();
             panel_says::g_wide = W, panel_says::g_high = H;
             panel_says::step(seen, true, modmee::panel::Unseen::Small);
@@ -2368,16 +2388,13 @@ DWORD WINAPI cc_ui_thread(void*)
             g_ty_active = g_ty_hook && front;
             cc_type_poll(!g_ty_hook && front);  // the key-state way only when the hook could not be set
         }
-        {  // the search box's caret blinks: the page is drawn again at each half beat while one is on it
+        {  // the search box's caret blinks: the page is drawn again at each half beat while it can be seen there
             static ULONGLONG beat = 0;
             const ULONGLONG nb = GetTickCount64() / 530;
             if (nb != beat) {
                 beat = nb;
-                for (const auto& r : v.rows)
-                    if (r.kind == 3) {
-                        g_ccw.dirty = true;
-                        break;
-                    }
+                if (g_sua.caret)
+                    g_ccw.dirty = true;
             }
         }
         if (g_sua.again && GetTickCount64() >= g_sua.again)
@@ -3006,9 +3023,10 @@ enum CcAct {
     , A_SAVED_PART, A_KEEP_PART, A_RESTORE_ENTRY, A_LOCAL_REPORT
     , A_SHAPES_REFRESH, A_SHAPES_HIDE, A_SHAPES_BLEND, A_SHAPES_APPLY, A_FINISH, A_FINISH_OPEN
     , A_UI3_SLOT  // ui3: a strip place's MORE fold (arg 0 Replace, 1 Rename, 2 Remove, 3 Load a part; the place: g_ui3_slot_more)
-    , A_UI3_OUTFIT  // ui3: a saved outfit's MORE fold (arg 0 Replace, 2 Remove, 5 Copy to 1-60; the outfit: g_ui3_outfit_more)
+    , A_UI3_OUTFIT  // ui3: a saved outfit's MORE fold (arg 0 Replace, 2 Remove, 5 Copy to 1-60, 6 Sleep in this outfit; the outfit: g_ui3_outfit_more)
     , A_COPY_HEIGHT  // copy modes: "Their height too" under Copy > Body (chip 0 off, 1 on; copy_height)
     , A_COPY_HEAD_BODY  // copy modes: "Their body too" under Copy > Head (chip 0 off, 1 on; copy_head_body)
+    , A_SLEEP_IN  // the Outfits page's "Lucia sleeps in": the next saved outfit, after the last one the game's own (sleep_in.inc)
 };
 struct CcState {
     bool open = false, loaded = false, cmp = false;
@@ -3846,6 +3864,7 @@ struct CcSnap {
     uint64_t hm = 0;
     std::string what;
     std::string walk;  // walkstyle: the Walking style pick ("" in the base: a reset leaves the walk as it is)
+    std::shared_ptr<const struct PersonRead> street;  // look -3: who that is (street_undo.inc, look_click)
     // shop-ui (12-10): whose look was worn (cc_look_now). Put back by Undo/Redo only for a step that changed it
     // ("Surprise me: everything" picks a new person; before, its Undo kept that person on)
     int look = -2;
@@ -4042,8 +4061,13 @@ bool cc_mark(int key)  // true: a new step was made (not merged into the last on
     return made;
 }
 void su_surprise_cancel();  // (with "Surprise me", below)
+void street_keep(CcSnap& s);        // street_undo.inc: the step of somebody who is not on the list knows who it was
+bool street_step(const CcSnap& s);  // ... it does
+bool street_on(const CcSnap& s);    // ... that very person is worn now
+bool street_undo(const CcSnap& s);  // ... they are worn, or asked for
 void full_snapshot(CcSnap& s)
 {
+    street_keep(s);
     s.entire = s.look_ok = true;
     s.saved_head = g_cc_head;
     s.native_set = g_wear_cross ? g_wear_alt : g_wear;
@@ -4060,8 +4084,11 @@ bool undo_waits(bool redo)
     const bool whole = lc_unconfirmed();
     if (!g_cfg.undo_waits || fc_pending())
         return false;  // (Undo only takes the preview of a face back)
-    if (!whole) {
-        if (from.empty() || g_cc_who != PERSCHAR_JASON || !from.back().look_ok || from.back().look < -1)
+    // look_click: a click and Undo in the same tick. Lucia's look is asked for and not taken yet, so the step would find the look
+    // from before the click still on, ask for nothing, and the look of the click came on without its sliders
+    const bool asked = g_cfg.look_click && !whole && g_cc_who == PERSCHAR_LUCIA && !from.empty() && from.back().look_ok && g_bc_want.load() != -1;
+    if (!whole && !asked) {
+        if (from.empty() || g_cc_who != PERSCHAR_JASON || !from.back().look_ok || (from.back().look < -1 && !street_step(from.back())))
             return false;
         const CcSnap& f = from.back();
         ol_stop_replay();  // his look going on again by itself gives way, as for a pick
@@ -4070,13 +4097,13 @@ bool undo_waits(bool redo)
             return false;
         // a look on its way (or a character just changed to): whose look he wears cannot be said yet
         const bool unsure = g_who_played != PERSCHAR_JASON || g_ol.who != PERSCHAR_JASON || (ol_busy() && !g_ol.read_only);
-        if (!unsure && f.look == cc_look_now() && !(f.look >= 0 && f.group_ok && group_undo_other(f.group)))
+        if (!unsure && (street_step(f) ? street_on(f) : f.look == cc_look_now() && !(f.look >= 0 && f.group_ok && group_undo_other(f.group))))
             return false;  // the look he wears: nothing of him is asked for
     }
-    g_cc_note = !whole && hv_on() ? "Still reading everyone (" + hv_status() + "): wait for it, or stop it on Saved characters."
-                                  : "Still loading the previous look. Try again in a moment.";
+    g_cc_note = !whole && !asked && hv_on() ? "Still reading everyone (" + hv_status() + "): wait for it, or stop it on Saved characters."
+                                            : "Still loading the previous look. Try again in a moment.";
     logf("creator: %s - not yet (%s), the step stays on the list", redo ? "redo" : "undo",
-         whole ? "a whole look is not confirmed" : "Jason cannot change his look now");
+         whole ? "a whole look is not confirmed" : asked ? "Lucia's look was asked for a moment ago" : "Jason cannot change his look now");
     return true;
 }
 void cc_undo(bool redo)
@@ -4102,6 +4129,7 @@ void cc_undo(bool redo)
     to.back().hm_step = from.back().hm_step;
     const CcSnap& f = from.back();
     if (f.entire) full_snapshot(to.back());
+    else if (f.look_ok) street_keep(to.back());
     if (f.orig) {
         CcSnap& t = to.back();
         t.orig = true, t.orig_who = f.orig_who, t.was_keep = f.was_keep, t.alt_keep_on = f.alt_keep_on, t.alt_keep = f.alt_keep, t.head_keep = f.head_keep;
@@ -4145,7 +4173,7 @@ void cc_undo(bool redo)
         cc_touch();
     }
     picks_again(f.picks);
-    const bool look_left = f.look_ok && f.look == -3 && cc_look_now() != -3;  // (cc_snap_put cannot ask for them)
+    const bool look_left = f.look_ok && f.look == -3 && !street_undo(f) && cc_look_now() != -3;  // (cc_snap_put cannot ask for them)
     from.pop_back();
     g_cc_undo_key = 0;
     logf("creator: %s - %zu sliders before, %zu now, size %.3f, skin tone %d %%", redo ? "redo" : "undo", had, g_cc_over.size(), g_cc_size, g_cc_skin);
@@ -4645,6 +4673,7 @@ void cc_pick_person(int k)
 }
 
 #include "street_look.inc"  // a saved look of somebody who is not on the list (#51)
+#include "street_undo.inc"  // Undo, Redo and Esc / B bring them back as well
 
 // ---- saved characters: the sliders and the person they sit on, one file each, per story character ----
 namespace sharing {
@@ -4908,6 +4937,7 @@ void cc_slot_cuts()
     const int n = wd_own_cuts(g_wear.kinds, body_preset::cross_saved() ? 3 - own : own) + wd_own_cuts(g_wear_alt.kinds, 3 - own);
     if (n) logf("wardrobe: %d saved accessories were in the other body's cut - this body's own go on (saved_cut=1)", n);
 }
+namespace look_click { bool waits(const modmee::Document& document); }  // look_click.inc: the person of that place cannot be put on just now
 void cc_slot_load(int n)
 {
     if (slotsave::wait_for(n)) return;
@@ -4925,6 +4955,10 @@ void cc_slot_load(int n)
     if (!body_preset::slot_ok(document)) {
         group_slot_refused();
         g_cc_note = "Body preset or head unavailable. Current character unchanged.";
+        return;
+    }
+    if (look_click::waits(document)) {
+        group_slot_refused();
         return;
     }
     lc_cancel();
@@ -8261,6 +8295,7 @@ float g_npc_reach = 12.f;
 uintptr_t g_doll_leaving = 0;  // the stand-in between the end of its edit and its deletion: never a person of the world
 void commit_outfit(uint32_t who);
 void owe_pick(uint32_t who);  // dressgate.inc
+bool gt_cover_settling();     // change_cover.inc: clothes put on the played character a moment ago are not in yet
 std::map<int,std::vector<Item>> g_game_open_clothes, g_game_open_set;
 bool g_game_open_fit = false;
 facecopy::Face g_game_open_face;  // 12-15: a copied face (Copy -> Head) counts as a changed set at the close (it never reached the world)
@@ -9121,6 +9156,8 @@ void cc_doll_tick()
         const uintptr_t me = real_player_ptr();
         if (!me)
             return;
+        if (d.who == g_who_played && !g_subj.on && g_now - d.at < 1.0 && gt_cover_settling())
+            return;  // clothes the game gave him right before F5 opened show on him first (change_cover.inc, clothes_arrive)
         vise::Vec3 pos = coords_of(entity_guid(me));
         if (pos.x == 0 && pos.y == 0 && pos.z == 0)
             return;
@@ -10358,13 +10395,16 @@ void cc_cam_tick(uintptr_t custom=0)  // open: every tick the point the camera c
             {  // 0.42.3: what the menu's own thread did meanwhile, and how often its rows were built
                 const uint32_t whole = g_suct.whole.exchange(0), part = g_suct.part.exchange(0), same = g_suct.same.exchange(0), faded = g_suct.faded.exchange(0);
                 const uint64_t points = g_suct.points.exchange(0), us = g_suct.us.exchange(0), end_us = g_suct.end_us.exchange(0), give_us = g_suct.give_us.exchange(0);
-                const uint32_t longest = g_suct.longest.exchange(0), drawn = whole + part + same;
+                const uint32_t direct = g_suct.direct.exchange(0), all = g_suct.all.exchange(0);
+                const uint32_t longest = g_suct.longest.exchange(0), drawn = direct ? all : whole + part + same;  // (straight to the screen: a mask handed over is no picture)
                 static uint32_t built0 = 0;
                 const uint32_t built = cc_rows_builds();
                 logf("editor menu: %u pictures drawn, %.1f ms each (longest %.1f): %u handed over whole, %u in part, %u not at all (nothing changed), %u steps of the fade; %.1f MB to Windows; "
                      "its rows were built %u times; of each picture %.1f ms were Direct2D's last call (panel_software %s) and %.1f ms the hand-over",
                      drawn, drawn ? us / 1000.0 / drawn : 0.0, longest / 1000.0, whole, part, same, faded, points * 4 / 1e6, built - built0,
                      drawn ? end_us / 1000.0 / drawn : 0.0, g_su.by_cpu ? "on" : g_cfg.panel_software ? "refused by Windows" : "off", drawn ? give_us / 1000.0 / drawn : 0.0);
+                if (direct)
+                    logf("editor menu: %u of these pictures went straight to the screen (panel_direct); the ones handed over are what takes the mouse below them", direct);
                 built0 = built;
             }
         }
@@ -10659,6 +10699,7 @@ struct SuSet {
     std::vector<std::string> chips;
 };
 #include "body_swap_ui.inc"
+#include "clock_still.inc"
 // #98: the controller buttons that open and close the editor (modmee.ini pad_open). A combination of the player's own from
 // the file stands beside the offered ones, for as long as this copy of the mod runs.
 constexpr const char* SU_PAD_BUTTONS[] = {"RB+RIGHT", "LB+RIGHT", "L3+R3", "off"};
@@ -10721,6 +10762,7 @@ std::vector<SuSet> su_settings()
         out.back().chips.push_back(std::to_string(k) + "%");
     if (g_su_size_own)
         out.back().chips.push_back(std::to_string(g_su_size_own) + "%");
+    out.push_back(su_time());
     su_pad_now();  // (a combination of the player's own gets its choice)
     out.push_back({"Controller", "Open with a controller",
                    "The buttons that open and close the editor: hold the first, then press the second. Off if another mod needs them.",
@@ -10754,6 +10796,7 @@ int su_setting_now(const SuSet& s)
     if (i == SU_PAD_OPEN) return su_pad_now();
     if (i == SU_BODY_SWAP) return bs_enabled() ? 1 : 0;
     if (i == SU_MENU_SIZE) return su_size_now();
+    if (i == SU_TIME) return g_cfg.f5_stops_time ? 1 : 0;
     if (i == 3) return g_cfg.stock_cards ? 1 : 0;
     return (i == 0 ? g_cfg.enabled : i == 1 ? g_cfg.custom_looks : un_manual_on()) ? 1 : 0;
 }
@@ -10807,6 +10850,10 @@ void su_setting_press(int idx, int chip)
     }
     if (i == SU_BODY_SWAP) {
         su_body_swap_press(pick == 1);
+        return;
+    }
+    if (i == SU_TIME) {
+        su_time_press(pick == 1);
         return;
     }
     if (i == SU_PAD_OPEN) {
@@ -11512,6 +11559,7 @@ void su_surprise_all()
     if (!again) {
         if (cc_mark(-10)) {
             g_cc_undo.back().look_ok = true;  // this step can change the person: Undo puts the one before back on
+            street_keep(g_cc_undo.back());
             if (g_cfg.look_waits)
                 g_cc_undo.back().look = before;
         }
@@ -12553,6 +12601,7 @@ void cc_defaults(int arg)
     logf("creator: Return to Defaults - %s (page %d kind %d): %zu put back, the other categories untouched (Undo brings it back)", what.c_str(), pg, k, n);
 }
 #include "editor_tools.inc"
+#include "look_click.inc"  // a click, Enter or A on a saved look of the Character page
 #include "shape_library.inc"
 #include "regional.inc"
 bool g_finish_open=false;
@@ -13035,6 +13084,7 @@ void cc_build(CcView& v)
 #ifndef MODMEE_CHARACTER
         gtaward::row(v);
 #endif
+        sleep_in::row(v);
         if (cc_ui3_on()) {  // ui3 (12-19): the saved outfits as tiles ("Save here" first: a new outfit in the next free place)
             v.keys = "Arrows choose   Enter: try on, again: keep   Menu or pad X: more   Esc: back   Type a name: find a person's outfit   F5 close";
             su_outfit_rows(v, body, who);
@@ -13265,7 +13315,7 @@ void cc_build(CcView& v)
     v.top = g_cc.top;
     const bool busy = ol_busy() || (g_who_played != 0x072B3FF4u && g_cfg.enabled && (g_bc_want.load() != -1 || g_stage == Stage::WaitModel || g_stage == Stage::BuildSrc));
     v.busy = busy ? 1 + static_cast<int>(g_now * 10.0) % 8 : 0;
-    if (g_cfg.place_loads)
+    if (g_cfg.look_click)
         tb_card_keys(v);  // a click on a card finds its row again (thumbs.inc)
 }
 // shop logic: each category frames the character the way a shop does (face for hair and makeup, the upper body for
@@ -14484,6 +14534,7 @@ void cc_toggle()
     g_cc.open = !g_cc.open;
     cc_menu_controls();  // claim the opening frame and release the trainer page on close
     if (g_cc.open) {
+        look_click::new_visit();
         copy_warm::opened();
         ++g_shape_starts;  // slider_return: what the game has taken of the body is asked for once more
         g_cc_note.clear();  // shop-ui: a note from the last visit (or from the world while it was closed) is old news
@@ -14529,6 +14580,7 @@ void cc_original()
     if (cc_mark(-14)) {
         CcSnap& u = g_cc_undo.back();
         u.look_ok = true;  // Undo puts the person's look back on too
+        street_keep(u);    // street_undo.inc
         u.orig = true, u.orig_who = who, u.was_keep = wd_cur().was;
         u.head_keep = who == PERSCHAR_LUCIA ? g_cfg.head_model : 0;
         if (g_wear_cross)
@@ -14829,6 +14881,8 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
     default:
         return;
     }
+    if (reset)  // without a line, a slider somebody put back by accident looks like one that did not keep (fit_holds)
+        logf("creator: the slider \"%s\" is put back to its start (a right click, Del, or A held on a controller)", r.text.c_str());
     cc_touch();
 }
 void finder_ui::cc_set_bridge(const CcRow& r,float f){cc_set_row(r,true,f,0,false);}
@@ -15649,9 +15703,14 @@ void cc_press_do(const CcRow& r, int chip)
         } else if (r.arg == 5) {
             su_outfit_copy_listed(n);
             g_ui3_outfit_more = 0;
-        }
+        } else if (r.arg == 6)
+            sleep_in::only(n);
         break;
     }
+    case A_SLEEP_IN:
+        if (!r.transaction || r.transaction == g_cc_who)
+            sleep_in::next();
+        break;
     case A_FINISH_OPEN: g_finish_open=!g_finish_open; break;
     case A_SHAPES_REFRESH: case A_SHAPES_HIDE: case A_SHAPES_BLEND: case A_SHAPES_APPLY:
         shape_library::press(r,chip);
@@ -15677,27 +15736,7 @@ void cc_press_do(const CcRow& r, int chip)
             break;
         }
         if (g_cc.page==P_WHO && cc_ui3_on() && r.kind==8 && r.gx>=0) {  // ui3: a place of the strip - tried on here
-            std::string title = su_look_title({}, r.arg);
-            for (const CcSlot& x : g_cc_slots)
-                if (x.n == r.arg && !x.custom.empty())
-                    title = x.custom;
-            g_ui3_slot_more = 0;
-            if (g_ui3_try.n == r.arg && g_ui3_try.page == P_WHO && su_ui3_try_live()) {  // again, or KEEP: kept
-                g_ui3_try = {};
-                g_cc_note = "Kept: " + title + ".";
-                logf("ui3: saved character %d kept", r.arg);
-                break;
-            }
-            cc_options().part=saved_part::All;
-            if (!cc_saved_ready() || !sharing::beforeLoad()) break;
-            g_cc_undo_key = 0;  // (cc_slot_load makes its step with key -1 at this g_now: that tells a load from a refusal)
-            cc_load_part(r.arg);
-            if (g_cc_undo_key == -1 && g_cc_undo_at == g_now && !g_cc_undo.empty()) {  // (its undo step: Esc / B or UNDO goes back to before it)
-                g_cc_undo.back().what = title;
-                g_ui3_try = {r.arg, g_cc_who, g_cc_undo.size(), title, P_WHO};
-                g_cc_note = "Trying on " + title + ". KEEP (or Enter / A again) keeps it, Esc / B goes back.";
-            }
-            logf("ui3: saved character %d tried on", r.arg);
+            look_click::press(r.arg);  // look_click.inc
             break;
         }
         if (g_cc.page==P_WHO) {
@@ -16629,8 +16668,12 @@ void cc_tick()
     // ui3: the Esc / B prompt clicked - one step of the back chain below, as the key (the loop has no branch for it)
     const bool evBack = std::any_of(evs.begin(), evs.end(), [](const CcEv& e) { return e.type == editor_input::Back; });
     for (const CcEv& e : evs) {
-        if (!e.matches_row(now))
-            continue;  // a rebuild can put Apply to all at the index of an unrelated button
+        if (!e.matches_row(now)) {  // a rebuild can put Apply to all at the index of an unrelated button
+            static int told = 0;
+            if (e.type == 4 && told < 20)
+                ++told, logf("creator: a press on row %d is dropped - the page has changed since, another row stands there now", e.a);
+            continue;
+        }
         if (e.type == 5) {
             if (g_cc.open && g_wd_close_fit.take(true))
                 cc_toggle();
@@ -17223,7 +17266,8 @@ void cc_tick()
                 const std::string t = g_ui3_try.what;  // ui3: then a saved character / outfit tried on goes back off (its own undo step)
                 g_ui3_try = {};
                 cc_undo(false);
-                g_cc_note = "Back to before " + t + ".";
+                const auto stays = g_cc_note.find(" Only the look stays:");  // (that person cannot be asked for: cc_undo)
+                g_cc_note = "Back to before " + t + "." + (stays == std::string::npos ? "" : g_cc_note.substr(stays));
                 logf("ui3: the saved %s tried on went back off (Esc / B)", g_cc.page == P_OUTFITS ? "outfit" : "character");
             } else if (cc_ui3_on() && now.tab > 0 && now.tab < static_cast<int>(now.tabs.size())) {
                 // ui3 (one back chain): a sub-page goes back to its group's first page, a group's page to the Character page;

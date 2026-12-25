@@ -79,7 +79,13 @@ int main(int argc, char** argv) {
     const std::string fill(size_t(wide_line), 'x');
     std::vector<std::thread> others;
     std::atomic<int> alive{threads - 1};
-    auto write = [&](int who) { for (int n = 0; n < lines; ++n) { logf("w%d n%d %s", who, n, fill.c_str()); if (who == 0 && n % 50 == 0) core_tick(0); } };
+    auto write = [&](int who, bool wait = false) {
+        for (int n = 0; n < lines; ++n) {
+            logf("w%d n%d %s", who, n, fill.c_str());
+            if (who == 0 && n % 50 == 0) core_tick(0);
+            if (wait && n % 50 == 0) g_disk.wait();
+        }
+    };
     for (int k = 1; k < threads; ++k) others.emplace_back([&, k] { write(k); --alive; });
     uint64_t top = 0;
     if (!gone) write(0);
@@ -90,7 +96,7 @@ int main(int argc, char** argv) {
         g_disk.wait();
         printf("away %llu\n", (unsigned long long)std::filesystem::file_size(away));
         std::filesystem::rename(away, log);
-        write(0);
+        write(0, true);  // (the disk's thread may start late: more would have come by then, and more goes)
     }
     while (alive > 0) core_tick(0), std::this_thread::sleep_for(std::chrono::milliseconds(1));
     for (auto& t : others) t.join();

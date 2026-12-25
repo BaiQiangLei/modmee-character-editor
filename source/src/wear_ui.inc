@@ -4304,6 +4304,7 @@ struct WdReadback {
 };
 WdReadback g_wd_readback;
 namespace garment { void tick(bool preserve); bool pending(); }
+namespace her_clothes { bool on_its_way(); }  // her_clothes.inc
 void wd_keep_tick()
 {
     // Reopening releases the request, but a visit without edits can still
@@ -4554,6 +4555,10 @@ void wd_keep_tick()
     // built from the body it left - never from the body before it (that one still wore the person's head and body).
     if (g_who_played == PERSCHAR_JASON && (g_ol_back_real || g_ol_backing_real)) {
         held("his own look is going back on him (the set goes on after it)");
+        return;
+    }
+    if (g_who_played == PERSCHAR_LUCIA && her_clothes::on_its_way()) {
+        held("her own look is going back on her (the set goes on after it)");
         return;
     }
     if (g_now - g_ol_put_at < 0.5) {

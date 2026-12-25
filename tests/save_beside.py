@@ -10,6 +10,7 @@ import re
 import subprocess
 
 import _in_time
+import _sleep_in
 import _slots
 
 root = Path(__file__).resolve().parents[1]
@@ -103,6 +104,7 @@ namespace body_preset { void write(FILE*) {} }
 void street_write(FILE*) {}  // tests/street_look.py
 uint64_t g_full_model = 0;
 void cpy_write(FILE*) {}
+""" + _sleep_in.profile + r"""
 std::string g_walk_pick = "walkstyle 0", g_cc_note;
 float g_cc_size = 1.0f;
 int g_cc_warmth = 0, g_cc_skin = 12, g_cc_zone[3] = {}, g_cc_wet = 0, g_cc_marks = 0;

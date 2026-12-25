@@ -3,7 +3,8 @@
 //
 // The game stores clothes and appearance separately. Dressing a ped by itself
 // does not restore the record that will supply their body after removing the plugin.
-// Back to the original restores identity only. The game still chooses the outfit.
+// Back to the original restores identity only. The game still chooses the outfit: clothes that somebody's look brought give
+// way to their own (undo_clothes.inc for Jason, her_clothes.inc for Lucia), everything else they wear stays.
 // A verified per-load appearance snapshot takes priority over a fabricated default.
 //
 // Both lists are kept in modmee_original_lucia.txt / modmee_original_jason.txt (the mod's folder; delete the file to
@@ -351,7 +352,11 @@ std::string orig_what(uint32_t who)
 {
     if (g_subj.on && g_subj.real_who != who && orig_slot(who))
         return std::string("Reset editor choices only. Play ") + orig_name(who) + " in free roam to repair the stored body.";
-    return orig_slot(who) ? "restore their appearance and keep their current clothes" : "";
+    if (!orig_slot(who))
+        return "";
+    return (who == PERSCHAR_LUCIA ? g_cfg.lucia_clothes_back : g_cfg.own_clothes_back)
+               ? "restore their appearance; a look's clothes give way to their own"
+               : "restore their appearance and keep their current clothes";
 }
 void orig_ask(uint32_t who)
 {
@@ -1234,6 +1239,8 @@ void orig_tick_one(OrigDue& d)
     const auto me = player_ped();
     if (!me.valid())
         return;
+    // Lucia: clothes a look left on her give way to her own (Jason's look machine has done it by now)
+    const auto clothed = [&](const std::vector<Item>& l, bool tell = false) { return d.who == PERSCHAR_LUCIA ? her_clothes::own(l, tell) : l; };
     auto done = [&] {
         d.put.drop();
         if (copy) d.copy_done = true;
@@ -1241,7 +1248,7 @@ void orig_tick_one(OrigDue& d)
     };
     if (d.put.st == 1) {
         if (me.lo != d.on.lo || me.hi != d.on.hi || copy != d.on_copy ||
-            d.load != g_load_over_gen || !gt_same_clothes(capture(me), d.list)) {
+            d.load != g_load_over_gen || !gt_same_clothes(clothed(capture(me)), d.list)) {
             d.put.drop();  // the game replaced the outfit while the assets streamed
             return;
         }
@@ -1275,8 +1282,9 @@ void orig_tick_one(OrigDue& d)
     }
     // The ordinary own-look path usually already did the entire job.
     // Never put the editor's default clothes on top of that result.
-    d.list = reset_outfit(d.who, d.return_body, worn);
-    if (d.list.empty()) d.list = reset_body(d.who, worn, true);
+    const auto dressed = clothed(worn, true);
+    d.list = reset_outfit(d.who, d.return_body, dressed);
+    if (d.list.empty()) d.list = reset_body(d.who, dressed, true);
     if (d.list.empty()) return;
     if (orig_sorted(d.list) == orig_sorted(worn)) {
         done();

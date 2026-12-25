@@ -380,6 +380,7 @@ Choose the game folder	选择游戏文件夹
 Choose what to load in 'Load from saved character', then Enter on	在“从已保存角色加载”中选择要加载的内容，然后按 Enter
 Choose who to edit	选择要编辑的人
 Choppy Mullet fitted for this session.	已为本次游戏适配 Choppy Mullet 发型。
+Chosen for bed. It goes on the next time you go to sleep, without shoes, hats and bags.	已选为睡觉时的服装。下次睡觉时会穿上，不含鞋子、帽子和包。
 Clear hair pick	清除发型选择
 Cleavage	乳沟
 Cleavage: less	乳沟：更浅
@@ -476,6 +477,7 @@ Could not save the clothing mode.	无法保存服装模式。
 Could not save the controller setting.	无法保存手柄设置。
 Could not save the language setting.	无法保存语言设置。
 Could not save the menu size.	无法保存菜单大小。
+Could not save the time setting.	无法保存时间设置。
 Could not save this character.	无法保存此角色。
 Could not save your starred outfits. The list is unchanged.	无法保存你的星标服装。列表未更改。
 Could not start the request. Try again.	无法开始请求。请再试一次。
@@ -782,6 +784,7 @@ Jason   /   Review	Jason   /   查看
 Jason is on the screen.	Jason 正在画面中。
 Jason needs the updated slot module. Refresh this slot with the game closed.	Jason 需要更新过的存档位模块。请在游戏关闭时刷新此存档位。
 Jason or a man's look	Jason 或男性外观
+Jason sleeps in	Jason 睡觉时穿
 Jason's own	Jason 自己的
 Jason's own head and body are going back on. Undo (Ctrl+Z) goes back.	正在恢复 Jason 自己的头部和身体。撤销（Ctrl+Z）可返回。
 Jason, the one you play.	Jason，你正在操控的角色。
@@ -897,6 +900,7 @@ Lucia	Lucia
 Lucia   /   Review	Lucia   /   查看
 Lucia is on the screen.	Lucia 正在画面中。
 Lucia or a woman's look	Lucia 或女性外观
+Lucia sleeps in	Lucia 睡觉时穿
 Lucia's own	Lucia 自己的
 Lucia's own hair	Lucia 自己的头发
 Lucia's own head and body are going back on. Undo (Ctrl+Z) goes back.	正在恢复 Lucia 自己的头部和身体。撤销（Ctrl+Z）可返回。
@@ -1038,6 +1042,7 @@ No matching fit for this body. Outfit unchanged.	此身体没有匹配的版型�
 No matching models. Check the search and people list.	没有匹配的模型。请检查搜索和人物列表。
 No matching presets. Clear the search to see all colours.	没有匹配的预设。清空搜索可查看所有颜色。
 No matching styles. Clear the search to see all styles.	没有匹配的款式。清空搜索可查看所有款式。
+No outfit is saved for this body yet. Dress this character on the Clothes page and save it here first.	尚未为此身体保存任何服装。请先在「衣服」页为此角色穿好衣服，然后在此保存。
 No ped texture pools in the base game or packs. Retry Preview after loading.	基础游戏或资源包中没有角色贴图池。请在加载完成后重试预览。
 No person of the list has clothes of their own for this body.	列表中没有人拥有适合此身体的自有衣服。
 No piece worn now can be reshaped here (tops, trousers, dresses and suits can).	当前所穿单品都无法在这里调整形状（上衣、裤子、连衣裙和套装可以）。
@@ -1065,6 +1070,7 @@ Nobody here fits '	这里没有符合的人 '
 Nobody near you can be edited (adults only). Stand next to the person, then press this again.	你附近没有可编辑的人（仅限成年人）。请站到那个人旁边，再按一次。
 Nobody of that name.	没有叫这个名字的人。
 None	无
+None of the saved outfits for this body has something that is worn in bed. Save one with a top, a bottom or underwear first.	此身体的已保存服装中没有睡觉时穿的衣物。请先保存一套包含上衣、下装或内衣的服装。
 None of these pieces can go on now. Nothing changed.	这些单品现在都无法穿上。没有任何更改。
 Nose	鼻子
 Nose bridge	鼻梁
@@ -1101,8 +1107,10 @@ Off uses the game's clothing slots and keeps saved picks. Experimental layers ma
 Off: a person's look goes on without its freckles, moles and age spots there. Lucia's and Jason's own are not touched.	关：套用他人外观时不带其雀斑、痣和老年斑。Lucia 和 Jason 自己的不受影响。
 Older	老年
 On	开
+On. During a mission time goes on.	已开启。任务期间时间照常流逝。
 On: a whole look of the other sex plays on that person's own body; hair and clothes sit as made. Turn it off for missions: the story does not know that body. Takes effect when you close F5.	开：异性的整套外观使用对方自己的身体，头发和服装会按原样贴合。做任务时请关闭：剧情不认识那个身体。关闭 F5 后生效。
 On: the character wears the look of the person you picked (page Someone's look). Off: their own look.	开：角色使用你所选之人的外观（见「他人外观」页）。关：使用自己的外观。
+On: the time of day and its light stand still while the editor is open. Not in missions and cutscenes. The weather goes on.	开：编辑器打开期间，游戏时间和光照保持不变。任务和过场动画中不会停止。天气仍会变化。
 One click or Enter switches. What you changed on the one in the editor stays on them.	点击一次或按 Enter 即可切换。你在编辑器中对当前角色的修改会保留在其身上。
 One per category. An extra layer may lower FPS.	每个分类一件。额外衣层可能降低帧率。
 Only adults' faces can be copied.	只能复制成年人的面部。
@@ -1481,6 +1489,7 @@ Skin: the head and body worn now are close in tone - no shift needed.	皮肤：�
 Skin: the head or body worn now is not measured - no match for it.	皮肤：当前的头部或身体未测量 - 无法匹配。
 Skin: the head's tone is moved to meet the body's.	皮肤：头部肤色已调整为接近身体。
 Skirt	裙子
+Sleep in this outfit	睡觉时穿这套服装
 Snapshot in modmee_variants/	快照位于 modmee_variants/
 Snapshot invalid or could not be written. Existing presets kept.	快照无效或无法写入。现有预设已保留。
 Socks	袜子
@@ -1508,6 +1517,7 @@ Stomach	肚子
 Stomach, centre	肚子，中间
 Stop looking	停止查看
 Stop reading everyone	停止读取所有人
+Stop time while editing	编辑时停止时间
 Story backups appear on their own character. Restore keeps current edits.	剧情备份显示在其所属角色下。恢复会保留当前修改。
 Story character	剧情角色
 Story character, in the clothes he wears in the game	剧情角色，穿着他在游戏中的衣服
@@ -1582,6 +1592,7 @@ The current outfit doesn't match the active character. Wait for the outfit to fi
 The download is complete, but another program has the file open, so Windows did not let Modmee store it. Retry does not download it again.	下载已完成，但另一个程序正打开着该文件，因此 Windows 不允许 Modmee 保存它。点击“重试”会直接保存，不会重新下载。
 The face shape is back at the game's own (Undo brings it back).	脸型已恢复为游戏自带的（撤销可还原）。
 The game could not draw the extra garment. The original stays on.	游戏无法绘制额外的衣服。原来的仍然穿着。
+The game did not take the outfit chosen for bed. The game's own bed clothes stay on.	游戏未采用为睡觉选择的服装。将保留游戏自带的睡衣。
 The game did not take these pieces just now: nothing was put on	游戏刚才没有接受这些单品：没有穿上任何东西
 The game dropped a tattoo. Previous selection restored. Try another placement.	游戏丢弃了一个纹身。已恢复之前的选择。请尝试其他位置。
 The game had no room for that look just now: pick it again.	游戏刚才没有空间加载那个外观：请重新选择。
@@ -1595,6 +1606,7 @@ The game refused the outfit. Previous choice kept.	游戏拒绝了这套服装�
 The game still has no usable meshes for this character.	游戏仍然没有此角色可用的网格。
 The game took this person away. Choose Next or Previous again.	游戏移除了此人。请再次选择“下一个”或“上一个”。
 The game's own	游戏自带
+The game's own bed clothes go on again the next time you go to sleep.	下次睡觉时会重新穿上游戏自带的睡衣。
 The garment is lifted over the ticked imports. An import shows here while it is worn.	这件衣物会套在已勾选的导入衣物外面。导入衣物只有穿在身上时才会显示在这里。
 The head, hair, skin and clothes of the person you pick go onto	你选择的人的头部、头发、皮肤和衣服会套到
 The iris wheel needs its own track	虹膜色轮需要单独的轨道
@@ -1609,6 +1621,9 @@ The one with packs.rpf	包含 packs.rpf 的那个
 The other character's last changes are not saved yet. Modmee keeps trying.	另一个角色的最后更改尚未保存。Modmee 会继续尝试保存。
 The other person's head is off: this body has its own head again.	已取下他人的头部：这个身体恢复了自己的头部。
 The other way round	反过来
+The outfit chosen for bed has nothing that is worn in bed. The game's own bed clothes stay on.	为睡觉选择的服装中没有睡觉时穿的衣物。将保留游戏自带的睡衣。
+The outfit chosen for bed is for the other body. The game's own bed clothes stay on.	为睡觉选择的服装适用于另一种身体。将保留游戏自带的睡衣。
+The outfit chosen for bed is gone or was changed. The game's own bed clothes stay on. Choose an outfit again.	为睡觉选择的服装已不存在或已更改。将保留游戏自带的睡衣。请重新选择服装。
 The outfit could not be saved (modmee_saved is not writable).	无法保存服装（modmee_saved 不可写入）。
 The people's outfits come once the wardrobe has read the game's pieces (a few seconds after the game loads).	衣柜读取完游戏单品后（游戏加载后几秒钟），他人的服装就会出现。
 The picture shows once the copy is ready.	副本就绪后会显示图片。
@@ -1658,6 +1673,8 @@ This list picks who is in the editor. Pick anyone in the game: Save keeps a priv
 This list picks who is in the editor. Pick anyone in the game: what you change (body, size) stays on them in the world.	这个列表决定谁在编辑器中。可以选择游戏中的任何人：你的修改（身体、体型）会保留在世界中的此人身上。
 This look needs the donor body. Enable body_meshes first.	这个外观需要捐赠者的身体。请先启用 body_meshes。
 This look's sunglasses	此外观的墨镜
+This outfit could not be read. Nothing changed.	无法读取这套服装。未做任何更改。
+This outfit has nothing that is worn in bed. Choose one with a top, a bottom or underwear.	这套服装中没有睡觉时穿的衣物。请选择包含上衣、下装或内衣的服装。
 This page works for Lucia and Jason.	此页面适用于 Lucia 和 Jason。
 This person	此人
 This person cannot be copied (adults only). Nothing changed.	无法复制此人（仅限成年人）。未做任何更改。
@@ -1673,6 +1690,9 @@ Thumb	拇指
 Thumb, right	拇指，右
 Tighter around the body (looser does not fit in the space the game keeps for the piece).	更贴身（更宽松会超出游戏为该单品预留的空间）。
 Tighter or looser around the body.	贴身或宽松。
+Time cannot be stopped in this version of the game.	此游戏版本无法停止时间。
+Time goes on while the editor is open.	编辑器打开时，时间照常流逝。
+Time stands still while the editor is open.	编辑器打开期间，时间停止。
 Tip colour	发梢颜色
 Tips	发梢
 Tips follow the base palette.	发梢跟随基础色板。
@@ -1862,6 +1882,7 @@ a remove of imported pieces is still waiting (a few seconds).	导入单品的移
 a weapon was reached for (aim or the weapon wheel) - his weapons are on his own body	他拿起了武器（瞄准或武器轮）——他的武器在他自己的身体上
 additem_host=1 but no host list (kit\additem-hosts.txt or hosts.txt in the kit folder - hosts.py makes it)	additem_host=1 但没有宿主列表（kit\additem-hosts.txt 或 kit 文件夹里的 hosts.txt——由 hosts.py 生成）
 as made	原始状态
+boxers swimwear nightwear sleepwear pajamas pyjamas	平角裤 四角裤 泳裤 泳衣 睡衣 睡裤 家居服
 changed on disk since the list was read (or is gone). Nothing replaced.	自读取列表以来已在磁盘上更改（或已消失）。未替换任何内容。
 changed on disk since the list was read. Nothing removed.	自读取列表以来已在磁盘上更改。未移除任何内容。
 choose with Next or Previous first	先用“下一个”或“上一个”选择
@@ -1898,12 +1919,16 @@ modmee_saved has too many outfit files to list them all.	modmee_saved 中的服�
 mounted, but the record or the key lookup does not match	已挂载，但记录或按键查找不匹配
 moving about (falling, swimming, jumping, climbing)	移动中（下落、游泳、跳跃、攀爬）
 names them anew: about 8 min, stand still	重新命名它们：约 8 分钟，保持静止
+nightwear sleepwear nightdress	睡衣 睡裙
+nightwear sleepwear pajamas pyjamas	睡衣 睡裤 睡裙 家居服
 no additem.txt in the folder (mkaddon.py makes it)	文件夹中没有 additem.txt（由 mkaddon.py 生成）
 no checked record of this person on this PC yet (Read everyone once on Saved characters)	这台电脑上还没有此人已验证的记录（在“已保存角色”中读取所有人一次）
 no look of the other sex is on any more: the character's own body	不再有异性的外观：角色自身的身体
 none yet	暂无
 now holds this look (the one before is in modmee_saved\removed).	现在拥有这个外观（之前的那个在 modmee_saved\removed 中）。
 now: walking, running and jumping. Fighting, aiming and weapons stay	现在：走路、跑步和跳跃。战斗、瞄准和武器保持
+off	关
+on	开
 on now	当前使用
 our key already resolves before the mount (collision)	我们的键在挂载前就已解析（冲突）
 outfit places are taken: remove one first (select it, press Delete).	个服装位置都被占用：请先移除一个（选中后按 Delete）。
@@ -1918,6 +1943,7 @@ remove the active whole look and restore the played character's own body after c
 reset the body: every body slider, the size and the skin tone go back to the base look	重置身体：所有身体滑块、体型和肤色恢复为基础外观
 restore the original look and check the played character's stored body. A damaged body is backed up before repair	恢复原始外观并检查游玩角色储存的身体。损坏的身体会在修复前备份
 restore their appearance and keep their current clothes	恢复其外观并保留当前服装
+restore their appearance; a look's clothes give way to their own	恢复其外观；外观带来的服装换回其自己的服装
 save it if you like it	喜欢就保存它
 saved locally. Backup failed. Check modmee_saved/recovery.	已保存到本地。备份失败。请检查 modmee_saved/recovery。
 still unseen 3 s after the editor let him go or the mod started	编辑器放开他或 mod 启动 3 秒后仍未出现
@@ -1944,6 +1970,9 @@ three tries did not show it in full: put on again at the game's next re-dress or
 to meet the body's tone (the head and body worn now).	以匹配身体的肤色（当前佩戴的头和身体）。
 to meet the head's tone (the head and body worn now).	以匹配头部的肤色（当前佩戴的头和身体）。
 type a new name	输入新名称
+underwear lingerie panties briefs boxers swimwear	内衣 内裤 三角裤 平角裤 泳衣 泳装 比基尼
+underwear lingerie swimwear bikini	内衣 文胸 胸罩 泳衣 泳装 比基尼
+underwear lingerie swimwear swimsuit	内衣 连体内衣 泳衣 泳装
 unreadable entries. Check file version and folder access.	无法读取的条目。请检查文件版本和文件夹访问权限。
 walks as the game's default: no walking style of their own to copy. Nothing changed.	按游戏默认的步态行走：没有可复制的自身走路风格。未做任何更改。
 walks, runs and jumps like them. Fighting, aiming and weapons stay	像他们一样走路、跑步和跳跃。战斗、瞄准和武器保持

@@ -2,6 +2,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess, sys
+
+import _sleep_in
 root = Path(__file__).resolve().parents[1]
 fixture = (root/'tests/garment.py').read_text()
 exec(fixture[:fixture.index('# Exercise the production transaction')])
@@ -65,7 +67,7 @@ const Row* story_look(uint32_t w){  // story_repair.inc (hollow_fix): the played
     if(w==PERSCHAR_JASON && g_ol.who==w && ol_on() && !g_ol.items.empty()) return &g_ol.items;
     return nullptr;
 }
-struct {Row outfit,asked;uint32_t who=0;}g_activity;
+""" + _sleep_in.gate + r"""struct {Row outfit,asked;uint32_t who=0;sleep_in::Bed bed;}g_activity;
 bool keep_whole_layers(unsigned,const Row&,const Row&){return false;}
 const Row& person_cloth(uint64_t){static const Row v;return v;}
 Row gt_game_cloth(unsigned){return {};}

@@ -29,7 +29,7 @@ bool g_load_screen,g_load_now,g_bs_on,g_cc_busy,g_lab_model,g_wd_slots_done=true
 struct {bool on=false, cross=false, tick=true, look_in=true; uint32_t who=0,real_who=0; uintptr_t ptr=0; double since=1;} g_subj;
 struct {bool open=false,cmp=false,loaded=true;} g_cc;
 struct {bool on=false,base_ok=false; int skin=0; uint64_t model=0;} g_pe;
-struct {bool enabled=true,body_meshes=true; uint64_t src_model=71,head_model=0;} g_cfg;
+struct {bool enabled=true,body_meshes=true,fit_holds=true; uint64_t src_model=71,head_model=0;} g_cfg;
 enum class Stage {Ready,Broken};
 Stage g_stage=Stage::Ready;
 enum class OlState {On,Apply,Off};

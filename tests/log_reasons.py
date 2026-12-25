@@ -15,6 +15,8 @@ from tempfile import TemporaryDirectory
 import subprocess
 import sys
 
+import _sleep_in
+
 root = (Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parents[1]).resolve()
 world = {'__name__': 'salon', '__file__': str(root / 'tests/salon_picks.py')}
 salon = (root / 'tests/salon_picks.py').read_text()
@@ -90,7 +92,7 @@ bool shower=false,ready=false,dressed=true,native=false;
 bool shower_active(uint32_t){return shower;}
 bool gt_copy_activity(uint32_t){return ready;}
 bool gt_active(uint32_t){return dressed;}
-struct{Row outfit;}g_activity;
+''' + _sleep_in.gate + r'''struct{Row outfit;sleep_in::Bed bed;}g_activity;
 Row ours,both;uint32_t spoils=0;int body=0;
 Row gt_want(uint32_t,const Row&){return ours;}
 bool story_ok(uint32_t,const Row& r){return !spoils || !contains(r,spoils);}

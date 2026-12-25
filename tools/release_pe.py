@@ -1,4 +1,5 @@
 """Offline x64 release contract. Inspect bytes only, never load the modules."""
+from hashlib import sha256
 from pathlib import Path
 import re
 from struct import unpack_from
@@ -35,6 +36,11 @@ IMPORTS["modmee_garment.exe"] = {"kernel32.dll"}
 IMPORTS["modmee_online.exe"] = {"kernel32.dll", "ole32.dll", "shell32.dll", "user32.dll", "advapi32.dll"}
 NOT_IN_PROGRAMS = {"CredReadW", "CredWriteW", "CredDeleteW", "ShellExecuteW", "ShellExecuteExW"}
 PRODUCT = "Modmee Character Editor"
+# A program that did not change since an older release is not packed anew: the package keeps the file of that release, byte for
+# byte. Per program the SHA-256 of that file, the version it names, and the SHA-256 of its source without the comments. When
+# that source changes, tests/program_parts.py is red until the entry is gone and the new build is packed.
+KEPT = {"modmee_garment.exe": ("ab9902915de700d88d2c2eba7092b532b719abe42b675798460482af32845004", "0.42.7",
+                               "a9e1bcfcab8d22ef98e42f2f4ef3f6b2232d1b43df0fe6bbc5aaa3067b160c86")}
 
 
 def source_version():
@@ -69,6 +75,9 @@ def version_strings(data):
 
 
 def verify(name, data, version=None):
+    if version is None and name in KEPT and sha256(data).hexdigest() == KEPT[name][0]:
+        version = KEPT[name][1]
+
     def require(ok, what):
         if not ok:
             raise ValueError(f"{name}: {what}")

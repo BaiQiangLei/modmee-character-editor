@@ -141,6 +141,7 @@ void insert_items(uint32_t c, const std::vector<Item>& items, int*, std::string*
 bool wd_preview_complete(const std::vector<Item>& a, const std::vector<Item>& b) { return a == b; }
 bool wd_exact_same(const std::vector<Item>& a, const std::vector<Item>& b) { return a == b; }
 namespace group_pick { void shutdown() {} }
+namespace look_click { void new_visit() {} }  // a saved look that was tried on when F5 closed: look_click.py
 ''' + stand_in("group_kits_of", "group_kit_of") + cut("struct OutfitHold {\n", "// An outfit asked for only to try it") + cut("void holds_tick()\n{", "// A person's putting back ends") + \
     cut("bool mirror_loading(const CcDoll& d)\n{", "\n}\n", True) + \
     ('#define MODMEE_LOCAL_GARMENTS\n#include "copy_warm.inc"\nbool copy_warm::import_piece(uint32_t h) { return h == 0xAD000001; }\n' if later else "") + r'''

@@ -19,7 +19,7 @@ swap('std::set<uint32_t> refused,loading_files;', 'bool loading_all=false,slow=f
 swap('    for(const auto& i:it->second)if(loading_files.count(i.h))return -1;\n', '    if(loading_all || late.count(number(look)))return -1;\n')
 swap('collections[id]=w;g_gt_outs.push_back(o);', 'collections[id]=w;g_gt_outs.push_back(o);if(slow)late.insert(id);')
 swap('Row story_restore(uint32_t,Row,Row){return {};}', 'Row restored;\nRow story_restore(uint32_t,Row,Row){return restored;}')
-swap('dress_v2=false,salon_picks=true,', 'dress_v2=false,calm_change=true,piece_on_top=true,salon_picks=true,')
+swap('dress_v2=false,salon_picks=true,', 'dress_v2=false,calm_change=true,clothes_arrive=true,piece_on_top=true,salon_picks=true,')
 swap('struct Ped{uintptr_t ptr=0;bool valid()const{return ptr!=0;}};',
      'struct Ped{uintptr_t ptr=0;bool valid()const{return ptr!=0;}operator vise::NativeHandle()const{return {ptr,1};}};')
 # the mod's own put-on goes through the callback too, as in the game
@@ -48,6 +48,8 @@ bool apply_request(vise::NativeHandle h,std::pair<uint64_t,uint64_t> id){
 }
 Row capture(vise::NativeHandle h){return h.lo==player?on_body:on_copy[h.lo];}
 struct {bool allowed(){return true;}} g_copy_recovery;
+bool g_load_black=false;
+vise::NativeHandle entity_guid(uintptr_t ped){return {ped,1};}
 """ + code[b:]
 if has:
     text, top = cover.read_text(), tops.read_text()
@@ -55,7 +57,7 @@ if has:
     swap(no_cover, top[:top_cut] + text[:cut])
     ticks = top[top_cut:] + text[cut:]
 else:
-    ticks = 'void gt_cover_tick(){}  // 0.42.6 has neither\nvoid gt_top_tick(){}\nstd::atomic<uint32_t> g_gt_copy_tops{0};\n'
+    ticks = 'void gt_cover_tick(){}  // 0.42.6 has none of them\nvoid gt_cover_fade(){}\nvoid gt_top_tick(){}\nstd::atomic<uint32_t> g_gt_copy_tops{0};\n'
 code += r"""
 void copies(){
     const uint32_t who=g_who_played;const char* name="";const char* why_not=gt_why_not(who);
@@ -176,7 +178,9 @@ int main(int argc,char**){
             asks(ped,other);
             if(after){
                 if(f5)g_cc.open=true;else (cut?g_game_cut:g_load_now)=true;
-                goes_on(.05);
+                // while the screen fades or is black the program returns before the gate's tick (plugin.cpp, in_load();
+                // cover_fade.py runs that part of it)
+                if(cut||f5)goes_on(.05);else{g_now+=.05;gt_cover_fade();}
             }
             expect("the game's own clothes are there at once, as in 0.42.6",games(ped) && holds(body(ped),hat));
         }

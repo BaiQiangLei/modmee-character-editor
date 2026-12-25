@@ -155,6 +155,7 @@ bool internal_request(uint32_t){return true;}
 std::pair<uint64_t,uint64_t> coll_request_id(uint32_t){return {7,7};}
 List g_ol_base_own;
 uintptr_t player_ptr(){return 123;}
+namespace undo_clothes{void forget(const List&){g_ol.brought.clear();} void note(){}}  // a watch of the look: tests/watch_goes_too.py
 void hold(){
     const auto owner=[]{return OlState::Owner{player_ptr(),g_load_over_gen,g_ol.who,g_wd_gen,g_subj.on,0.0};};
     auto& o=g_ol;const double keep=o.at;(void)keep;

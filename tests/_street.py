@@ -6,6 +6,7 @@ tree that has them, group_pick.inc with group_pick_menu.inc. Made up: the game (
 threads) and what a press does in the end, which asks for the record of the model as the real code does."""
 from pathlib import Path
 
+import _sleep_in
 import _slots
 
 root = Path(__file__).resolve().parents[1]
@@ -193,6 +194,7 @@ bool slot_ok(const modmee::Document&) { return true; }
 namespace facecopy { bool face_key(const char*) { return true; } }
 namespace sharing { bool backup(const fs::path&, uint32_t) { return true; } }
 void cpy_write(FILE*) {}
+""" + _sleep_in.profile + r"""
 std::string g_walk_pick = "walkstyle 0";
 float g_cc_size = 1.0f;
 int g_cc_warmth = 0, g_cc_skin = 12, g_cc_zone[3] = {}, g_cc_wet = 0, g_cc_marks = 0;

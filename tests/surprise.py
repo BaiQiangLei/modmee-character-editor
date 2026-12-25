@@ -151,7 +151,8 @@ float cc_size_base(){return 1.f;}
 float g_cc_size=0;
 int g_cc_warmth=0, g_cc_skin=0, g_cc_undo_key=0;
 uint32_t g_full_model=0;
-struct Step { bool look_ok=false; int look=-1; };
+struct Step { bool look_ok=false; int look=-1; bool who=false; };
+void street_keep(Step& s){s.who=s.look_ok;}  // street_undo.inc: who somebody of the street was (tests/look_click.py)
 std::vector<Step> g_cc_undo;
 bool cc_mark(int){g_cc_undo.push_back({});return true;}
 void cc_random_face(){g_cc_undo.push_back({});}
@@ -290,6 +291,7 @@ int main(){
         pick=newlook ? 1 : 0;  // (look 0 is on: the same look composes at the press, look 1 comes after 1 s)
         frame(SURPRISE);
         assert(g_su_surp.on && covered);
+        assert(std::any_of(g_cc_undo.begin(),g_cc_undo.end(),[](const Step& s){return s.look_ok && s.who;}));  // its step knows who was worn
         int tries=0;
         while(g_su_surp.on){frame(); if((g_su_surp.st==1 || g_su_surp.st==2) && g_sup.active()) ++tries; assert(g_now-t_case<60);}
         const uint32_t at_release=mask(g_wear);

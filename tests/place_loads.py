@@ -1,7 +1,8 @@
-"""0.42.7 place_loads: Enter or a click on a saved look on the Character page puts it on.
+"""look_click (0.42.8; place_loads in 0.42.7): Enter or a click on a saved look on the Character page puts it on.
 Up to 0.42.6 nothing happened there except "Wait for the current character change to finish.", every time: the question whether a
 saved character may be put on now knew the page Saved characters only. Runs the press on a saved character (creator.inc A_SLOT), that
 question, the start of the load and the try-on's own state (ui1.inc) as the mod has them; what a load does to the body is a stand-in.
+What the press does with the real load and the real Undo, and every way back, is in tests/look_click.py.
 The second program is the way of a click (seen in the game on 25 December: two clicks on a saved look did nothing and left no line): the
 cards of the Character page as they are built and as they are on the screen (thumbs.inc), the click stamped on the screen's row and
 compared with the built one (core/menu.hpp). Up to 0.42.6 a click on Lucia, on Jason or on a saved look fitted no row and was dropped.
@@ -28,6 +29,10 @@ def fn(text, start):
 
 
 press = part(creator, '    case A_SLOT:\n        if (g_pe.on', '    case A_RESET_ALL:\n')
+look = (src / 'look_click.inc').read_text() if (src / 'look_click.inc').is_file() else ''
+own = 'using CcSnap=Step;\nnamespace look_click {\n' + ''.join(part(look, x, '\n') + '\n' if x.endswith('}') else fn(look, x) for x in (
+    'bool trying() { return g_ui3_try.n && g_ui3_try.page == P_WHO && su_ui3_try_live(); }', 'std::string title(int n)',
+    'std::string worth_saying(', 'void press(int n)')) + '}\n' if look else ''
 load = part(tools, 'void cc_load_part(int n)\n{', '    if (part<1 || part>=saved_part::Count') + '    ++sections;\n}\n'
 code = r"""
 #include <cstdint>
@@ -41,7 +46,7 @@ constexpr uint32_t PERSCHAR_LUCIA=1, PERSCHAR_JASON=2;
     part(creator, 'inline std::string su_look_title(', '\n') + '\n' + part(creator, 'struct Ui3Try {', 'int g_ui3_slot_more') + r"""
 enum { A_SLOT=7 };
 struct Model { bool on=false; };
-struct { bool place_loads=true, ui3=true; } g_cfg;
+struct { bool look_click=true, place_loads=true, ui3=true; } g_cfg;
 struct { bool on=false; } g_pe;
 struct { int page=0; bool cmp=false; std::string search; } g_cc;
 struct { bool on=false; } g_su_surp;
@@ -54,7 +59,7 @@ std::vector<Step> g_cc_undo;
 uint32_t g_cc_who=PERSCHAR_LUCIA;
 bool g_load_screen=false, g_load_now=false, look_busy=false, whole=false, face=false, saving=false, copy_kept=true, g_npc_browse=false;
 int g_ui3_slot_more=0, g_focus_slot=0, g_cc_undo_key=0, sections=0, copies=0;
-double g_now=100, g_cc_undo_at=-1;
+double g_now=100, g_cc_undo_at=-1, g_cc_slots_at=0;
 std::string g_cc_note, said;
 std::vector<int> loads;
 template <class... A> void logf(const char* f,A... a){char b[300];snprintf(b,sizeof b,f,a...);said=b;}
@@ -68,7 +73,7 @@ saved_part::Options chosen;
 saved_part::Options& cc_options(){return chosen;}
 void cc_slot_load(int n){g_cc_undo_key=-1;g_cc_undo_at=g_now;g_cc_undo.push_back({"load"});loads.push_back(n);}  // (its step, as the real one)
 """ + part(ui1, 'bool su_ui3_try_live()', '\n}\n') + '\n}\n' + \
-    (fn(tools, 'bool cc_saved_page()\n{') if 'bool cc_saved_page()' in tools else '') + fn(tools, 'bool cc_saved_ready()\n{') + load + \
+    (fn(tools, 'bool cc_saved_page()\n{') if 'bool cc_saved_page()' in tools else '') + fn(tools, 'bool cc_saved_ready()\n{') + load + own + \
     'void act(const Row& r)\n{\n    switch (r.act) {\n' + press + r"""    }
 }
 int total=0, passed=0;
@@ -93,7 +98,8 @@ int main(){
         press(2,1);
         check("another place after that",loads==std::vector<int>({1,2})&&g_cc_note.rfind("Trying on Look 2.",0)==0);
         press(1);
-        check("and another one while that is only tried on",loads==std::vector<int>({1,2,1})&&g_ui3_try.n==1&&g_cc_undo.size()==4);
+        check("and another one while that is only tried on",loads==std::vector<int>({1,2,1})&&g_ui3_try.n==1);
+        check("... in its place: one step back is before both",g_cc_undo.size()==3&&g_cc_undo.back().what=="calmtest"&&su_ui3_try_live());
     }
     // While something is on its way the press waits, as on the page Saved characters, and nothing changes.
     const auto waits=[&](const char* name,auto&& busy){fresh();busy();press(1);check(name,loads.empty()&&g_cc_undo.size()==1&&!g_ui3_try.n&&g_cc_note==WAIT);};
@@ -113,7 +119,7 @@ int main(){
     fresh();g_cc.page=P_SAVED;chosen.part=saved_part::Face;act({A_SLOT,6,2,-1,g_cc_who});check("... and only a part when one is chosen",loads.empty()&&sections==1);
     fresh();g_cfg.ui3=false;act({A_SLOT,6,2,-1,g_cc_who});check("ui3=0: the press leads to that page and loads there",loads==std::vector<int>{2}&&g_cc.page==P_SAVED);
 #ifndef OLD
-    fresh();g_cfg.place_loads=false;press(1);check("0: it only says to wait, as in 0.42.6",loads.empty()&&g_cc_note==WAIT&&g_cc_undo.size()==1);
+    fresh();g_cfg.look_click=false;press(1);check("0: it only says to wait, as in 0.42.6",loads.empty()&&g_cc_note==WAIT&&g_cc_undo.size()==1);
     for(int page:{int(P_FACE),int(P_PEOPLE),int(P_BODY),int(P_WD)}){fresh();g_cc.page=page;check("no other page",!cc_saved_ready());}
 #endif
     printf("%d/%d passed\n",passed,total);
@@ -137,7 +143,7 @@ click = r"""
 using CcEv=editor_input::Event;
 constexpr uint32_t PERSCHAR_LUCIA=1, PERSCHAR_JASON=2;
 enum { A_NONE, A_SLOT=7, A_SLOT_NEW=8, A_UI3_SLOT=9, A_WD_PIECE=10 };
-struct { bool place_loads=true, stock_cards=false; } g_cfg;
+struct { bool look_click=true, place_loads=true, stock_cards=false; } g_cfg;
 struct { bool on=false; uint32_t who=0x5a5a1234; std::string label="Vicki"; } g_pe;
 struct { int page=0; } g_cc;
 struct { bool on=false; int slot=0; } g_sul;
@@ -210,14 +216,14 @@ int main(){
         q.push(ev,CcEv{editor_input::Press,at,-1.f},screen);
         auto kept=g_cc_slots;g_cc_slots.erase(g_cc_slots.begin());check("a click on a place that is empty by now",!ev[0].matches_row(built()));g_cc_slots=kept;
         g_cc_who=PERSCHAR_LUCIA;check("a click on the saved look of somebody else",!ev[0].matches_row(built()));g_cc_who=PERSCHAR_JASON;
-        check("(and it is taken when nothing changed)",ev[0].matches_row(built())==(g_cfg.place_loads&&!OLD_TREE));
+        check("(and it is taken when nothing changed)",ev[0].matches_row(built())==(g_cfg.look_click&&!OLD_TREE));
     }
 #if !OLD_TREE
     {   // The pictures of the cards are the same as before, with the switch and without it.
-        CcView a=built();tb_fill(a);g_cfg.place_loads=false;CcView b=built();tb_fill(b);
+        CcView a=built();tb_fill(a);g_cfg.look_click=false;CcView b=built();tb_fill(b);
         check("the pictures of the cards do not change",a==b&&a.rows[0].key==TB_PK_LUCIA&&a.rows[1].key==TB_PK_JASON);
         check("0: the click is lost, as in 0.42.6",!taken(A_SLOT,1)&&!taken(A_WHO_CARD,1)&&taken(A_WHO_CARD,4)&&taken(A_SLOT_NEW,2));
-        g_cfg.place_loads=true;
+        g_cfg.look_click=true;
     }
 #endif
     printf("%d/%d clicks passed\n",passed,total);

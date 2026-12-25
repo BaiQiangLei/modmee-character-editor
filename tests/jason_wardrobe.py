@@ -3,6 +3,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+import _sleep_in
+
 root = Path(__file__).resolve().parents[1]
 src = root / "source/src"
 look = (src / "other_look.inc").read_text()
@@ -78,7 +80,7 @@ uint32_t gt_who_of(uintptr_t){return g_who_played;}
 bool gt_active(uint32_t){return true;}
 bool gt_copy_activity(uint32_t){return false;}
 bool shower_active(uint32_t){return false;}
-struct {List outfit;} g_activity;
+""" + _sleep_in.gate + r"""struct {List outfit;sleep_in::Bed bed;} g_activity;
 List want_from(const List&){assert(false);return {};}
 bool g_wear_cross=false,g_gt_test=false;
 int g_wear;

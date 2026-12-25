@@ -63,10 +63,10 @@ for line in said:
         wrong.append(f"{first[1]}: seen and not played in one line")
     if "not played" in first[3] and "Not tried in the game yet" not in row[1]:  # (a row can tell of the game in words of its own)
         wrong.append(f"{first[1]}: the log says 'not played', the README has no 'Not tried in the game yet'")
-    if any(v in first[3] for v in ("0.42.5", "0.42.6", "0.42.7")):  # the newest ones say one of the two, always
+    if any(v in first[3] for v in ("0.42.5", "0.42.6", "0.42.7", "0.42.8")):  # the newest ones say one of the two, always
         if not (here or "not played" in first[3] or "GUESS" in first[3]):
             wrong.append(f"{first[1]}: the log says nothing about the game")
-for table, version in (("MEND_KEYS", "0.42.5"), ("MEND_0426_KEYS", "0.42.6"), ("MEND_0427_KEYS", "0.42.7")):
+for table, version in (("MEND_KEYS", "0.42.5"), ("MEND_0426_KEYS", "0.42.6"), ("MEND_0427_KEYS", "0.42.7"), ("MEND_0428_KEYS", "0.42.8")):
     part = cut(f"constexpr MendKey {table}[]", "\n};")
     for key in re.findall(r'\{"(\w+)", &Config::', part):
         if sum(x.startswith(f"config: {key}=") and f"({version}, " in x for x in said) != 1:

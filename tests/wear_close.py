@@ -109,6 +109,7 @@ vise::NativeHandle g_pending_ped{};
 std::pair<uint64_t, uint64_t> g_pending_id{};
 double g_pending_at = 0;
 std::vector<Item> g_pending_reset;
+namespace her_clothes { std::vector<Item> own(const std::vector<Item>& worn, bool = false) { return worn; } double put_at = 0; }  // tests/her_clothes.py
 std::map<uint32_t, std::vector<Item>> g_asked;
 int g_replaced = 0, g_applied = 0, g_dropped = 0;
 bool coll_valid(uint32_t c) { return c != 0xFFFFFFFF; }

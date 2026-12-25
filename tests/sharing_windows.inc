@@ -173,6 +173,11 @@ static int sharing_test(const std::string& mode)
             cc_press(row,-1);
             VERIFY_SHARE(g_cc_skin==44 && g_cc_note.find("Target changed")!=std::string::npos);
             row.transaction=lead;
+            if (lead==PERSCHAR_JASON) {  // nobody stands on a street in this program: look_click waits for him (tests/look_click.py)
+                cc_press(row,-1);
+                VERIFY_SHARE(g_cc_skin==44 && g_cc_note.find("Still loading")==0);
+                g_cfg.look_click=false;  // the load itself, as in 0.42.7
+            }
             cc_press(row,-1);
             VERIFY_SHARE(g_cc_skin==(lead==PERSCHAR_JASON?23:17) && g_cc_over.at(42)==.35f && g_cc_size==1.08f);
             VERIFY_SHARE(g_cc_zone[0]==8 && g_cc_zone[1]==-2 && g_finish.v[0]==105 && g_cpy_from.part[1].model==21);

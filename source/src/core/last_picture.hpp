@@ -25,29 +25,31 @@ public:
     }
     // The smallest rectangle around every point that differs, looked for in the columns before `cols` only (the caller
     // drew nothing right of them); empty: the same picture. Without a kept picture of this size: all of it.
-    PicBox changed(const uint32_t* now, int w, int h, int cols) const
+    PicBox changed(const uint32_t* now, int w, int h, int cols) const { return changed(now, w, h, PicBox{0, 0, cols, h}); }
+    // ... looked for in this part of it only (the caller drew nothing outside of it)
+    PicBox changed(const uint32_t* now, int w, int h, const PicBox& look) const
     {
         if (!now || w <= 0 || h <= 0)
             return {};
         if (!fits(w, h))
             return {0, 0, w, h};
-        cols = std::clamp(cols, 0, w);
+        const int first = std::clamp(look.x0, 0, w), cols = std::clamp(look.x1, first, w);
         const auto differs = [&](int y, int a, int b) {
             const size_t at = static_cast<size_t>(y) * w + a;
             return b > a && std::memcmp(now + at, px.data() + at, static_cast<size_t>(b - a) * 4) != 0;
         };
-        int top = 0, bottom = h;
-        while (top < h && !differs(top, 0, cols))
+        int top = std::clamp(look.y0, 0, h), bottom = std::clamp(look.y1, top, h);
+        while (top < bottom && !differs(top, first, cols))
             ++top;
-        if (top == h)
+        if (top == bottom)
             return {};
-        while (!differs(bottom - 1, 0, cols))
+        while (!differs(bottom - 1, first, cols))
             --bottom;
-        int left = cols, right = 0;
+        int left = cols, right = first;
         for (int y = top; y < bottom; ++y) {  // only what lies outside the box so far can make it wider
             const uint32_t *a = now + static_cast<size_t>(y) * w, *b = px.data() + static_cast<size_t>(y) * w;
-            if (differs(y, 0, left)) {
-                int x = 0;
+            if (differs(y, first, left)) {
+                int x = first;
                 while (a[x] == b[x])
                     ++x;
                 left = x;

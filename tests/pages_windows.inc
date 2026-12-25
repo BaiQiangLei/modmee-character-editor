@@ -127,7 +127,7 @@ static int pages_test(const char* dirArg){
                 g_ui3_try={};g_ui3_slot_more=0;g_cc_undo.clear();
                 if(r){printf("FAIL strip %d (%d)\n",W,r);++fails;}else ++shots;
             }
-            if(ui3){  // the Outfits page: outfit 2 tried on, outfit 61's MORE open (Replace, Copy to 1-60, Remove)
+            if(ui3){  // the Outfits page: outfit 2 tried on, outfit 61's MORE open (Replace, Copy to 1-60, Sleep in this outfit, Remove)
                 g_cc.page=P_OUTFITS;g_cc.search.clear();su_outfits_scan(true);
                 CcSnap step;step.what="Outfit 2";g_cc_undo.push_back(step);
                 g_ui3_try={2,g_cc_who,g_cc_undo.size(),"Outfit 2",P_OUTFITS};
@@ -140,7 +140,7 @@ static int pages_test(const char* dirArg){
                 }
                 char fn[64];snprintf(fn,sizeof fn,"zz-outfit-try-%d.png",W);
                 int r=0;
-                if(tiles!=4||save!=1||at<0||fold!=3||probe.rows[at].value!="trying on"){
+                if(tiles!=4||save!=1||at<0||fold!=4||probe.rows[at].value!="trying on"){
                     printf("FAIL outfits %d: %d tiles, %d save, outfit 2 at %d, %d fold rows\n",W,tiles,save,at,fold);r=11;
                 }else{
                     g_cc.sel=at;

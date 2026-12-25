@@ -1736,6 +1736,7 @@ struct ActivityPlan {
     bool leave = false;
     bed_look::Have have;  // bed_look.inc: what the outfit was put together with
     bool again = false;
+    sleep_in::Bed bed;  // sleep_in.inc: the saved outfit that was chosen for bed, and what the game's own would be
 };
 ActivityPlan g_activity;
 // The native wardrobe sends a complete outfit. It can omit a layer, reuse
@@ -1774,6 +1775,14 @@ std::vector<Item> gt_copy_want(uint32_t who, const std::vector<Item>& game, cons
             (who == PERSCHAR_JASON ? story_body::identity_piece(story_body::lucia,i.h)
                                   : story_body::identity_piece(story_body::jason,i.h)))
             return none("a body part of the other lead is in the game's own list");
+    // sleep_in: up again, and this copy is still in the outfit chosen for bed. It gets the clothes of the day.
+    if (sleep_in::left_over(who,game)) {
+        const auto& day = sleep_in::day();
+        auto out = gt_want(who,day);
+        if (wd_main_sex(who) == (who == PERSCHAR_JASON ? 2 : 1)) out = ShowerOutfit::combine(out,day,gt_preview_piece);
+        for (const auto& i : out) if (!i.h || in(zt::CHILD_ITEMS,i.h)) return none("a piece is in it that no adult wears, or one without a number");
+        return out.empty() || out.size() > GT_MAX || !story_ok(who,out) ? none("the clothes of the day cannot be put together after the bed") : out;
+    }
     const bool held = shower_active(who);
     if (held ? !gt_copy_activity(who) : !gt_active(who))
         return none(held ? "a bed or shower scene is on, and no outfit of ours is ready for it" :
@@ -1781,6 +1790,8 @@ std::vector<Item> gt_copy_want(uint32_t who, const std::vector<Item>& game, cons
     auto selected = held ? g_activity.outfit : gt_want(who,game);
     if (selected.empty()) return none("our outfit cannot be put together over the game's own list");
     if (!story_ok(who,selected)) return none("our outfit lacks a head and body that belong together");
+    // sleep_in: a copy of them in the game's bed clothes gets the outfit chosen for bed too.
+    if (held && sleep_in::same_bed(g_activity.bed,game)) return selected;
     // An opposite-body look still needs its compatible set.
     if (wd_main_sex(who) != (who == PERSCHAR_JASON ? 2 : 1)) return selected;
     // A partial body repair without any clothes is not a preview.
@@ -1809,10 +1820,12 @@ bool activity_answer(GtRegs* r, uint32_t who, uint64_t token, bool copy, const s
     if (from.mixed(who)) return false;
     if (!again && (!from.h.h || from.h == to.h)) return false;
     if (!again && from.h.h != (who==PERSCHAR_JASON ? 0x1ffa54dcu : 0x144e6ee3u)) return false;
-    if ((activity_layers(incoming) & ~activity_layers(a.outfit)) != 0) return false;
+    // sleep_in: with an outfit chosen for bed, a request is still measured by the game's own bed clothes.
+    const auto& own = a.bed.on ? a.bed.game : a.outfit;
+    if ((activity_layers(incoming) & ~(activity_layers(own) | (again ? activity_layers(a.outfit) : 0u))) != 0) return false;
     // The sleep slot can stay active while browsing. The cached bed clothes
     // are only valid on a copy requesting those exact pieces and variants.
-    if (copy && ShowerOutfit::combine(a.outfit,incoming,gt_preview_piece) != a.outfit) return false;
+    if (copy && ShowerOutfit::combine(own,incoming,gt_preview_piece) != own) return false;
     const int match = gt_out_find(a.outfit);
     if (match < 0) return false;
     auto& out = g_gt_outs[static_cast<size_t>(match)];
@@ -2187,6 +2200,7 @@ void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
     // The game's shower accessory can arrive one frame before the outfit slot changes.
     if (contains(game, 0x7998a2d4))
         g_shower.observe(who, r->rcx, g_load_over_gen, g_now, ShowerOutfit::key);
+    sleep_in::heard(who, game);
     if (shower_active(who)) {
         g_gt_cur = g_gt_pend = -1;
         g_gt_seen_seq.fetch_add(1);
@@ -2194,6 +2208,14 @@ void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
         if (g_activity.who == who) g_activity.asked = game;
         ++g_gt_left;
         gt_say("game activity outfit on %08x: game request passed through", who);
+        return;
+    }
+    if (sleep_in::left_over(who, game)) {  // made of what is still worn after the bed: never their outfit for the day (bed_up_tick)
+        g_gt_cur = g_gt_pend = -1;
+        g_gt_seen_seq.fetch_add(1);
+        ++g_gt_left;
+        gt_say("the game dresses %s in the outfit chosen for bed again, after the bed - left as it is, the clothes of the day follow",
+               who == PERSCHAR_JASON ? "Jason" : "Lucia");
         return;
     }
     gt_note_game(who, game, !g_gt_test && !(g_gt_test_last.size() == game.size() && wd_same(g_gt_test_last, game)));
@@ -3235,7 +3257,8 @@ void gt_missed_me()
     if (!original_check(who).same(note.ped,g_load_over_gen,g_wd_gen) &&
         wheel_answer(nullptr,who,game,0,&note)) return;
     g_wheel_picked=false;
-    if (shower_active(who)) return;
+    sleep_in::heard(who, game);
+    if (shower_active(who) || sleep_in::left_over(who, game)) return;
     if (story_body::inspect(game).mixed(who)) {
         gt_say("the game dressed %s while the mod's tick ran - left as it is: it brings pieces of the other lead (%s)",
                who == PERSCHAR_JASON ? "Jason" : "Lucia", story_body::foreign(who, game).c_str());
@@ -3346,6 +3369,12 @@ void activity_tick(uint32_t who, uintptr_t actor, uint32_t id)
         }
         plan.have = have;
     }
+    if (sleep_in::owners_came(who,plan.bed)) {  // sleep_in: now the game knows the people's own pieces of the outfit chosen for bed
+        plan.done = false;
+        plan.again = true;
+        plan.deadline = g_now + 5.0;
+    }
+    if (sleep_in::rising()) return;  // sleep_in: the clothes of the day were asked for, the bed's slot goes any moment
     if (plan.done || g_now > plan.deadline || *gt_why_not(who,true)) return;
     if (g_now >= plan.hand_at && g_now - plan.hand_at < 0.5) return;  // ours went on in the game's call: looked at when it is settled
     const auto me = real_player_ped();
@@ -3380,16 +3409,28 @@ void activity_tick(uint32_t who, uintptr_t actor, uint32_t id)
                 return;
             }
         if (id != ShowerOutfit::key && !std::any_of(native.begin(),native.end(),clothing)) return;
+        if (id != ShowerOutfit::key) sleep_in::lay(who,plan.bed,want,GT_MAX);  // the bed's two slots, never the shower
         plan.outfit = std::move(want);
         plan.again = false;
         logf("wardrobe: activity slot %08x has %zu items, selected body with game clothing %zu",id,native.size(),plan.outfit.size());
     }
+    // sleep_in: the outfit chosen for bed that cannot be made, or not whole, or that the game does not know after a second,
+    // gives way to the game's own bed clothes, from the next tick on.
+    const auto own_again = [&] {
+        if (!sleep_in::give_up(who,plan.bed,plan.outfit)) return false;
+        plan.deadline = g_now + 2.0;
+        return true;
+    };
     int k = gt_out_find(plan.outfit);
     if (k < 0) k = gt_out_make(plan.outfit,nullptr);
+    if ((k < 0 || g_gt_outs[static_cast<size_t>(k)].want != plan.outfit) && own_again()) return;
     if (k < 0) { plan.done=true; return; }
     auto& out = g_gt_outs[static_cast<size_t>(k)];
     uint64_t token = 0;
-    if (gt_fits_raw(out.look,0,&token) != 1) return;
+    if (gt_fits_raw(out.look,0,&token) != 1) {
+        if (sleep_in::late(plan.bed)) own_again();
+        return;
+    }
     if (!story_ok(who,out.want) || real_player_ptr()!=actor || plan.seq!=g_story_dresses.load()) return;
     Item raw[GT_MAX];
     uint32_t count = 0;
@@ -3407,6 +3448,11 @@ void activity_tick(uint32_t who, uintptr_t actor, uint32_t id)
         // Eight times in a row taken off again within a moment: the game will not have it. Its own outfit stays on, as long
         // as it shows the chosen head on a whole body.
         plan.turns = g_now >= plan.put_at && g_now - plan.put_at < 0.6 ? plan.turns + 1 : 0;
+        if (plan.turns >= 8 && own_again()) {
+            plan.turns = 0;
+            plan.done = false;
+            return;
+        }
         if ((plan.leave || plan.turns >= 8) && shown.h == target.h && story_ok(who,worn)) {
             if (!plan.leave)
                 logf("wardrobe: activity %08x keeps the game's outfit, it took ours off %d times in a row (modmee.ini sleep_look=0: go on)",id,plan.turns);
@@ -3419,6 +3465,8 @@ void activity_tick(uint32_t who, uintptr_t actor, uint32_t id)
     if (ok) {
         plan.ready = true;
         if (!already) plan.put_at = g_now, plan.over = plan.asked;
+        const auto day = g_gt_game.find(who);
+        sleep_in::slept(who,actor,plan.bed,plan.outfit,day == g_gt_game.end() ? nullptr : &day->second.pieces);
         if (who == PERSCHAR_JASON && ol_on() && !g_ol.dofs.empty() &&
             !g_shape_hold && g_cfg.shape && g_shape_ok) {
             g_shape_base = &g_ol.dofs;
@@ -3444,6 +3492,69 @@ bool activity_holds_target(uint32_t who)
     const bool preview = g_subj.on && g_subj.tick && g_subj.who == who &&
                          g_subj.ptr && g_subj.ptr != real_player_ptr();
     return !preview && shower_active(who);
+}
+// sleep_in.inc, "up again": the bed is over, and the outfit chosen for it is still on. The clothes of the day go on, as if the
+// game had asked for them now (gt_tick puts them on). It looks for about a second, at a body that nothing else is dressing.
+void bed_up_tick(uint32_t who, uintptr_t actor, uint32_t id)
+{
+    auto& up = sleep_in::g_up;
+    if (!up.who) return;
+    const bool in_bed = ShowerOutfit::named(who,id);
+    const bool same = up.who == who && up.actor == actor &&
+        (up.load == g_load_over_gen || (up.load + 1 == g_load_over_gen && !g_load_had_screen));  // a black screen can lie between
+    if (!same || g_cc.open || g_subj.on || g_bs_on || g_pe.on || (up.over > 0 && (in_bed || g_now > up.over + 20.0))) {
+        up = {};
+        return;
+    }
+    up.load = g_load_over_gen;
+    if (in_bed || !id) return;
+    if (up.over <= 0) {
+        up.over = g_now;
+        auto kept = up.before.empty() ? up.before : ShowerOutfit::combine(up.before,orig_stored(who,id),gt_preview_piece);
+        if (sleep_in::legs(kept) && !sleep_in::only_ours(kept)) up.kept = std::move(kept);
+    }
+    if (shower_active(who)) return;
+    if (up.until <= 0) {  // shower_tick ends the activity right after this, and drops what is on its way
+        up.until = g_now + 1.0;
+        return;
+    }
+    const auto me = real_player_ped();
+    if (g_gt_pend >= 0 || g_wd_keep.st == 1 || coll_valid(g_pending) || *gt_why_not(who) || !who_fresh() || !me.valid() || !exists(me)) {
+        up.next = g_now + 0.5;
+        up.until = std::max(up.until,g_now + 1.0);
+        return;
+    }
+    if (g_now < up.next) return;
+    up.next = g_now + 0.1;
+    const char* name = who == PERSCHAR_JASON ? "Jason" : "Lucia";
+    const auto& day = sleep_in::day();
+    auto want = day.empty() ? day : gt_want(who,day);
+    if (want.empty() || want.size() > GT_MAX || !story_ok(who,want)) want = day;  // as in the game's own call: its list as it is
+    bool complete = false;
+    const auto worn = capture(me,&complete);
+    if (!complete || want.empty() || !sleep_in::still(worn,want,!up.puts)) {
+        if (g_now < up.until) return;
+        if (up.puts) logf("sleeps in: %s wears the clothes of the day, %.1f s after the bed",name,g_now - up.over);
+        up = {};
+        return;
+    }
+    std::string why = up.puts < 3 ? "their list is not one whole person" : "the game took them off three times";
+    int hit = -1;
+    if (up.puts < 3 && want.size() <= GT_MAX && story_ok(who,want) && (hit = gt_out_find(want)) < 0) hit = gt_out_make(want,&why);
+    if (hit < 0) {
+        logf("sleeps in: %s keeps the outfit for bed on, the clothes of the day do not go on: %s",name,why.c_str());
+        up = {};
+        return;
+    }
+    logf("sleeps in: %s is up and still in the outfit for bed - the clothes of the day go on, %zu pieces (%s):%s",name,want.size(),
+         &day == &up.asked ? "the game asked for them" : &day == &up.kept ? "the game keeps them" : "as before the bed",gt_diff(worn,want).c_str());
+    const auto game = g_gt_game.find(who);
+    if (game == g_gt_game.end() || !gt_same_clothes(game->second.pieces,day)) gt_note_game(who,day,false);
+    gt_queue_story(hit,actor,who);
+    g_gt_outs[static_cast<size_t>(hit)].used = g_now;
+    ++up.puts;
+    up.next = g_now + 0.5;
+    up.until = g_now + 1.0;
 }
 // While the played one sleeps or has a shower nobody is dressed and no look is put on (since 0.31.4). Their body
 // sliders waited with that (#29): Jason, asleep when the player switched to him, had the game's body until his own next
@@ -3559,6 +3670,7 @@ void shower_tick()
     // A grace period may suppress street clothes, but never authorizes
     // applying an old request after the game has changed slots.
     if (!g_subj.on) activity_tick(who,actor,id);
+    bed_up_tick(who,actor,id);
     if (held == current && (!current || same_actor)) return;
     g_gt_pend = g_gt_cur = -1;
     for (auto& cp : g_gt_copies) cp.pend = cp.cur = -1;

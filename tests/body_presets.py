@@ -3,6 +3,7 @@ and undo stack. Synthetic actors, native requests, UI and filesystem only."""
 from pathlib import Path
 from _group import stand_in
 from _slots import IDLE
+import _sleep_in
 import subprocess
 import tempfile
 
@@ -31,7 +32,7 @@ def fn(text, start):
 fixture = (root/'tests/story_visibility.cpp').read_text().split('int main()')[0]
 fixture = fixture.replace('bool wd_piece_of_item(uint32_t) { return false; }','const Item* wd_piece_of_item(uint32_t) { return nullptr; }')
 fixture = fixture.replace('struct WdExact {};','struct WdExact {uint32_t who=0,gen=0,load=0;double at=0;uintptr_t actor=0;List items,before;};')
-fixture = fixture.replace('body_meshes=true;', 'save_worker=false,save_keeps_look=true,saves_beside=false,street_looks=true,clear_words=true,body_keeps_face=true,shape_goes_too=true,undo_keeps_look=true,undo_waits=true,body_meshes=true,look_stays=true,skin_owner=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,copy_height=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false,refused_outfit=true;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
+fixture = fixture.replace('body_meshes=true;', 'save_worker=false,save_keeps_look=true,saves_beside=false,street_looks=true,clear_words=true,body_keeps_face=true,shape_goes_too=true,undo_keeps_look=true,undo_waits=true,place_loads=true,look_click=true,body_meshes=true,look_stays=true,skin_owner=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,copy_height=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false,refused_outfit=true;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
 fixture = fixture.replace('List items; uint64_t model=0;', 'List items,settled,own,own_cloth,brought; uint64_t model=0,cloth_model=0; bool loaded=true,kill=false,read_only=false;struct {uintptr_t actor; unsigned load; List source;} played;')
 fixture = fixture.replace('uint32_t real_who=0;', '''uint32_t real_who=0,who=0;
     void changed(){assert(false);} bool tick=true,cross=false,look_in=true; double since=1;''')
@@ -218,8 +219,10 @@ void cc_slot_cuts(){}  // tests/saved_cut.py
     part(editor,'struct CcName {','bool g_cc_ctl_v2') + fn(editor,'int cc_look_now()\n{') + \
     (fn(editor,'uint64_t cc_look_coming()\n{') if 'uint64_t cc_look_coming()\n{' in editor else '') + \
     fn(editor,'std::string cc_look_name()\n{') + fn(editor,'int cc_head_now()') + fn(editor,'std::string cc_head_name()\n{') + \
-    part(editor,'namespace body_preset {','void cc_load()') + \
+    _sleep_in.profile + part(editor,'namespace body_preset {','void cc_load()') + \
     'constexpr unsigned WD_BASE_HISTORY=0x44e21c90u;\n'+part(catalog,'bool wd_restore_cut(', 'bool wd_salon_cut(' if 'bool wd_salon_cut(' in catalog else 'Item wd_salon_cut(').replace('WD_BASE','WD_BASE_HISTORY')+part(editor,'struct CutHistory {','CcSnap g_cc_cmp_keep') + (part(editor,'PicksThen picks_then(const std::map<int, std::vector<Item>>& kinds)\n{','// A copy that goes: everything the mod keeps') if 'struct PicksThen {' in editor else '') + fn(editor,'void cc_slot_load(int n)') + r"""
+void street_keep(CcSnap&){} bool street_step(const CcSnap&){return false;} bool street_on(const CcSnap&){return false;}
+bool street_undo(const CcSnap&){return false;}  // Undo back to somebody who is not on the list: tests/look_click.py
 List wd_merge(const List& w,const WearSet&,bool,bool=false){assert(false);return w;}
 namespace hairwear {
 constexpr uint32_t choppy=0x5063c02a;

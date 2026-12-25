@@ -982,6 +982,8 @@ void ol_tick()
             if (g_ol_real_cloth_model) {  // the clothes of a look of the other sex come off him with it, his own go back on
                 o.cloth_model = g_ol_real_cloth_model, o.own_cloth = g_ol_real_own_cloth, o.brought = g_ol_real_brought;
                 g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear(), g_ol_real_brought.clear();
+            } else if (g_cfg.watch_goes_too) {  // a look without its clothes can have brought a watch (undo_clothes.inc)
+                o.brought = std::move(g_ol_real_brought), g_ol_real_brought.clear();
             }
             o.st = OlState::Back, o.t0 = o.at = g_now, o.tries = 0;
             g_ol_backing_real = true;
@@ -1322,8 +1324,9 @@ void ol_tick()
                         mine.push_back(i);
                 }
             if (!theirs_on)
-                o.own_cloth = std::move(mine), o.brought.clear();
+                o.own_cloth = std::move(mine), undo_clothes::forget(cur);
         }
+        undo_clothes::note();
         if (!g_cfg.body_meshes && (hers || ol_cross())) {
             ol_fail("This look needs the donor body. Enable body_meshes first.");
             return;

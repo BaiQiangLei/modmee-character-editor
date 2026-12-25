@@ -8,6 +8,7 @@ for the person, Lucia's request after a load, and the request for a copied head 
 load drops every request, a person comes in a while after one, and a piece goes on only while its person is in memory.
 Run python3 tests/bed_look.py.
 """
+import _sleep_in
 import wheel
 from _group import stand_in
 
@@ -212,7 +213,7 @@ bool story_ok(uint32_t who,const List& l){  // whole, with a head this character
                    h==own_head(who)||(g_wear.face.on()&&h==g_wear.face.head);
     return !s.mixed(who)&&s.f.h&&may&&s.u.h&&s.l.h;
 }
-""" + section(gate, "struct ShowerOutfit {", "// May the gate change what the game puts on the played one now?") + section(
+""" + _sleep_in.gate + section(gate, "struct ShowerOutfit {", "// May the gate change what the game puts on the played one now?") + section(
     gate, "const char* gt_why_not(", "bool ol_recovery_wait(") + ('#include "bed_look.inc"\n' if new else "") + section(
     gate, "struct ActivityPlan {", "bool gt_copy_activity(") + r"""
 std::vector<Item> orig_stored(uint32_t who, uint32_t key);

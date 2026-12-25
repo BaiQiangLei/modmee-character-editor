@@ -156,6 +156,8 @@ bool su_outfit_write_over(int n, const WearSet& o, int sex, const std::string& l
                 : m == olib::Made::Verify ? t + " could not be checked after the write. The one before is kept in modmee_saved\\removed."
                                           : t + " could not be replaced (modmee_saved is not writable). It is as it was.";
     logf("creator: outfit %d replace -> %d (kept %s)", n, static_cast<int>(m), kept.empty() ? "-" : kept.filename().string().c_str());
+    if (m == olib::Made::Ok)
+        sleep_in::replaced(n);
     return m == olib::Made::Ok;
 }
 // ui3: Copy to a free place 1-60 from a saved outfit's MORE (the file as listed; the original stays)
@@ -180,6 +182,8 @@ void su_outfit_del(int n)
                                            : "Outfit " + std::to_string(n) + " could not be removed.";
     logf("creator: outfit %d %s", n, g == olib::Gone::Ok ? "moved to modmee_saved\\removed" : g == olib::Gone::Changed ? "changed since listed, kept" : "not removed");
     su_outfits_scan(true);
+    if (g == olib::Gone::Ok)
+        sleep_in::removed(n);
 }
 void su_outfit_copy_classic(int n)
 {
@@ -234,6 +238,7 @@ void su_outfit_rows(CcView& v, int body, const std::string& who)
         cc_row(v, 2, "Outfit " + std::to_string(n) + ": more");
         cc_row(v, 0, "Replace with what " + who + " wears now", A_UI3_OUTFIT, 0, armed && g_ui3_arm_op == 0 ? "press again" : "press twice");
         v.rows.back().transaction = g_cc_who;
+        sleep_in::more(v, n);
         if (n > static_cast<int>(olib::kClassicMax)) {
             cc_row(v, 0, "Copy to a free place 1-60", A_UI3_OUTFIT, 5, "older builds");
             v.rows.back().transaction = g_cc_who;

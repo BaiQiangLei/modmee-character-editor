@@ -2310,8 +2310,8 @@ int tb_card_status(int body,int look,uint32_t key)
     return tb_in_flight_ticket(key) ? 1 : 0;
 }
 // The Character page's cards: which picture each one shows. A click carries the key of the row it was made on (core/menu.hpp row_key).
-// Up to 0.42.6 only the rows on the screen had one: a click on Lucia, on Jason or on a saved look fitted no row the game's thread had
-// built, and was dropped without a word. place_loads: the rows have it from the moment they are built (cc_build).
+// Up to 0.42.7 only the rows on the screen had one: a click on Lucia, on Jason or on a saved look fitted no row the game's thread had
+// built, and was dropped without a word. look_click: the rows have it from the moment they are built (cc_build).
 void tb_card_keys(CcView& v)
 {
     const bool jason = g_cc_who == PERSCHAR_JASON;

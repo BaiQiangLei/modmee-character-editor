@@ -17,11 +17,65 @@
 std::map<int, std::vector<Item>> wardrobe_clothes();  // creator.inc: the clothes chosen in F5
 bool gt_preview_piece(const Item& i);                 // dressgate.inc: a garment
 namespace undo_clothes {
-// The look was on him. `worn` as it is when nothing of it is left on this body and it has clothes of its own.
-std::vector<Item> before_look(const std::vector<Item>& worn)
+// 0.42.8, watch_goes_too: many people of the street wear a watch, a bracelet or an earring that is in no list of the game: no
+// wardrobe entry and no item definition. Only its place on the body says what it is, so ol_clothing says no, and the look machine
+// took it for a part of the body. It went on with the look and nothing noted that the look had brought it: the way back counted it
+// as put on since and left it on him (the watch f60f7b11 of 24 December, "1 put on since stay").
+bool by_place(const Item& i)
+{
+    const int kind = wd_kind_of(i.h);
+    return kind >= 0 && kind <= 30 && gt_preview_piece(i) && !ol_clothing(i.h);
+}
+// A look goes on: what it brings of that kind is noted with the clothes it brings.
+void note()
+{
+    if (!g_cfg.watch_goes_too)
+        return;
+    for (const auto& i : g_ol.items)
+        if (by_place(i) && !contains(g_ol.brought, i.h))
+            g_ol.brought.push_back(i);
+}
+// His own clothes were noted anew, so what earlier looks brought is over - but for a piece that is still on F5's copy or on him.
+void forget(const std::vector<Item>& cur)
+{
+    auto& brought = g_ol.brought;
+    if (!g_cfg.watch_goes_too || brought.empty())
+        return brought.clear();
+    const auto real = real_player_ped();
+    const auto street = g_subj.on && real.valid() && exists(real) ? capture(real) : std::vector<Item>{};
+    std::erase_if(brought, [&](const Item& i) { return !contains(cur, i.h) && !contains(street, i.h); });
+}
+// His own before the look, noted with his own body: the way back puts it on again, and never takes it for the look's.
+bool his(const Item& i) { return std::find(g_ol.own.begin(), g_ol.own.end(), i) != g_ol.own.end(); }
+// `worn` without the watch and the like that a look brought. The clothes are the business of the two below.
+std::vector<Item> without(const std::vector<Item>& worn)
+{
+    if (!g_cfg.watch_goes_too || g_ol.brought.empty())
+        return worn;
+    std::vector<Item> out;
+    std::string off;
+    for (const auto& i : worn) {
+        if (!by_place(i) || !contains(g_ol.brought, i.h) || his(i)) {
+            out.push_back(i);
+            continue;
+        }
+        char b[16];
+        snprintf(b, sizeof b, " %08x", i.h);
+        off += b;
+    }
+    if (!off.empty() && g_ol.reset_clothes.empty())
+        logf("whole look: a watch or the like, known by its place only, came with the look and comes off %s too:%s "
+             "(watch_goes_too=1, GUESS, not tried in the game yet)", g_subj.on ? "the editor's copy" : "him", off.c_str());
+    return out;
+}
+// The look was on him. `all` as it is when nothing of it is left on this body and it has clothes of its own.
+std::vector<Item> before_look(const std::vector<Item>& all)
 {
     const OlState& o = g_ol;
-    if (!g_cfg.own_clothes_back || g_subj.cross || !o.cloth_model || o.own_cloth.empty())
+    if (!g_cfg.own_clothes_back || g_subj.cross)
+        return all;
+    const auto worn = without(all);
+    if (!o.cloth_model || o.own_cloth.empty())
         return worn;
     const auto brought = [&](const Item& i) {  // by the look on this body, or by the one on Jason himself
         const auto by = [&](uint64_t model) { return model && contains(person_cloth(model), i.h); };
@@ -50,6 +104,10 @@ std::vector<Item> before_look(const std::vector<Item>& worn)
     for (const auto& i : o.own_cloth)
         if (!taken(i))
             out.push_back(i), ++back;
+    if (g_cfg.watch_goes_too)
+        for (const auto& i : o.own)  // a watch of his own that is in no list either
+            if (by_place(i) && !taken(i))
+                out.push_back(i), ++back;
     out.insert(out.end(), since.begin(), since.end());
     if (o.reset_clothes.empty())
         logf("whole look: his own look again - %zu garments of the look come off %s, %zu he wore before it go back on, %zu put on since stay "
@@ -62,8 +120,10 @@ std::vector<Item> own(const std::vector<Item>& worn)
     const OlState& o = g_ol;
     if (g_ol_real_model)
         return before_look(worn);
-    if (!g_cfg.undo_clothes || !g_subj.on || g_subj.cross || g_ol_backing_real || !o.cloth_model || o.own_cloth.empty())
+    if (!g_cfg.undo_clothes || !g_subj.on || g_subj.cross || g_ol_backing_real)
         return worn;
+    if (!o.cloth_model || o.own_cloth.empty())
+        return without(worn);
     const auto real = real_player_ped();
     const auto street = real.valid() && exists(real) ? capture(real) : std::vector<Item>{};
     const auto has = [](const std::vector<Item>& l, const Item& i) { return std::find(l.begin(), l.end(), i) != l.end(); };

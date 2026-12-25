@@ -204,6 +204,7 @@ struct { int st=0; } g_ccm;
 void cc_meas_end(const char*) { assert(false); } // NPC editing cannot run a lead slider scan.
 namespace finder_ui {struct Dialog{} box;int quietRow=-1;}
 namespace copy_warm { void opened() {} }  // the line about an opening in the log: copy_warm.py
+namespace look_click { void new_visit() {} }  // a saved look that was tried on when F5 closed: look_click.py
 ''' + extract('void cc_toggle()', 'void cc_reset_all()') + r'''
 void save(int session){
     struct {int type,a;} e{28,session};

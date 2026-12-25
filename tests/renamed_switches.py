@@ -1,16 +1,28 @@
-"""A switch that got a new name in 0.42.7 is decided by the new name only.
+"""A switch that got a new name in 0.42.7 or later is decided by the new name only.
 
 0.42.6 wrote group_people=0 into every modmee.ini, because the game had made none of the other people of a group. 0.42.7 shows
 them, and a player who updates keeps the old file: so the switch is called group_rows now, and a line with the old name changes
 nothing, whatever it says and wherever it stands. The same for eye_jason, which is jason_eyes since 0.42.7. The settings, their
-tables and the loop that goes through modmee.ini run here as they stand in plugin.cpp.
+tables and the loop that goes through modmee.ini run here as they stand in plugin.cpp. Since 0.42.8 modmee.log names such a line.
 """
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
-RENAMED = {"group_people": "group_rows", "eye_jason": "jason_eyes"}
+RENAMED = {
+    # 0.42.7
+    "group_people": "group_rows",
+    "eye_jason": "jason_eyes",
+    # 0.42.8, one line per switch, under the line of its part
+    # - clothes and looks in the game
+    # - the Character page and saved looks
+    "place_loads": "look_click",
+    # - F5 on Linux
+    # - how F5 opens and draws
+    # - the time while F5 is open, and the way from a person to a saved look
+    # - what the log says for a test in the game
+}
 root = Path(__file__).resolve().parents[1]
 plugin = (root / "source/src/plugin.cpp").read_text()
 readme = (root / "README.md").read_text()
@@ -23,6 +35,9 @@ def cut(start, end):
 
 ini = cut("const char* DEFAULT_INI =", ";\n") + ";\n"
 source = "\n".join(p.read_text(errors="replace") for p in sorted((root / "source/src").rglob("*")) if p.suffix in (".inc", ".cpp", ".hpp"))
+names = cut("constexpr RenamedKey RENAMED_KEYS[] = {", "\n};")
+assert dict(re.findall(r'\{"(\w+)", "(\w+)"\}', names)) == RENAMED, "RENAMED_KEYS of plugin.cpp and this list are not the same"
+source = source.replace(names, "")
 for old, new in RENAMED.items():
     assert f"Config::{old}" not in source and f"g_cfg.{old}" not in source and f'"{old}"' not in source, f"{old}: the code still knows it"
     assert f'"{old}=' not in ini and f'"{new}=' in ini, f"{old}: Modmee still writes it, or does not write {new}"
@@ -66,9 +81,11 @@ bool ini_line(const std::string& text, size_t& at, char* line, size_t room)
     at = end + 1;
     return true;
 }
+std::string g_old_names;  // what the log says of lines with an old name
 Config read(const std::string& text)
 {
-""" + reader + r"""    return c;
+""" + reader + r"""    g_old_names = old_names;
+    return c;
 }
 std::string all(const Config& c)  // every switch of every table, and what else a file of 0.42.6 decides
 {
@@ -77,7 +94,7 @@ std::string all(const Config& c)  // every switch of every table, and what else 
         for (const auto& k : table)
             s += std::string(" ") + k.key + (c.*k.at ? "=1" : "=0");
     };
-    add(SMOOTH_KEYS), add(MEND_KEYS), add(QUIET_KEYS), add(MEND_0426_KEYS), add(MEND_0427_KEYS), add(STEADY_KEYS);
+    add(SMOOTH_KEYS), add(MEND_KEYS), add(QUIET_KEYS), add(MEND_0426_KEYS), add(MEND_0427_KEYS), add(MEND_0428_KEYS), add(STEADY_KEYS);
     return s;
 }
 int bad = 0, good = 0;
@@ -86,6 +103,10 @@ void renamed(const std::string& was, const std::string& now, bool Config::*at)
 {
     const std::string whole = DEFAULT_INI, mine = "enabled=1\r\nsource_model=95460bfdb3907738\r\neditor_key=F7\r\nundo_waits=0\r\n";
     const bool on = Config{}.*at;
+    read(mine);
+    check(g_old_names.empty(), "the log names an old switch where there is none: " + g_old_names);
+    read(mine + was + "=1\r\n");
+    check(g_old_names == was + " (it is called " + now + " now)", was + ": the log does not say what became of it: " + g_old_names);
     for (const std::string v : {"0", "1", "2", "true", "", " 1 # mine"}) {
         const std::string line = was + "=" + v + "\r\n", say = line.substr(0, line.size() - 2) + ": ";
         for (const std::string& file : {std::string(), mine, whole})
