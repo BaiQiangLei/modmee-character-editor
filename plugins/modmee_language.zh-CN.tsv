@@ -195,6 +195,8 @@ Back to meshes	返回网格列表
 Back to outfits	返回服装
 Back to saved NPCs	返回已保存的 NPC
 Back to the fit	返回适配
+Back to the original Jason	恢复原版 Jason
+Back to the original Lucia	恢复原版 Lucia
 Back to the wardrobe	返回衣柜
 Backup failed. Draft kept in memory. Check modmee_saved and retry Save.	备份失败。草稿保留在内存中。请检查 modmee_saved 并重试保存。
 Backup still unavailable. Check space and write access.	备份仍不可用。请检查空间和写入权限。
@@ -1571,7 +1573,21 @@ Pose held. You can still move the camera and adjust sliders.	姿势已定格。�
 Poses and angles	姿势和角度
 Preparing the preview...	正在准备预览...
 Press F5 to play. Open it again to keep editing.	按 F5 开始游玩。再次打开可继续编辑。
+Press again to give everything on this page back.	再按一次以归还本页的所有内容。
+Press again to give everything on this page back. Undo also brings it back.	再按一次以归还本页的所有内容。撤销也能恢复。
+Press again to put them back as the game made them: every change not saved goes.	再按一次以将他们恢复为游戏生成的样子：所有未保存的修改都会丢失。
+Press again to put them back as the game made them: every change not saved goes. Undo also brings it back.	再按一次以将他们恢复为游戏生成的样子：所有未保存的修改都会丢失。撤销也能恢复。
 Press again to remove	再按一次以删除
+Press again to remove the active whole look and restore the played character's own body after closing.	再按一次以移除当前的整体外观，并在关闭后恢复所操控角色自己的身体。
+Press again to remove the active whole look and restore the played character's own body after closing. Undo also brings it back.	再按一次以移除当前的整体外观，并在关闭后恢复所操控角色自己的身体。撤销也能恢复。
+Press again to reset everything to the base look.	再按一次以全部重置为基础外观。
+Press again to reset everything to the base look. Undo also brings it back.	再按一次以全部重置为基础外观。撤销也能恢复。
+Press again to reset the body: every body slider, the size and the skin tone go back to the base look.	再按一次以重置身体：所有身体滑块、体型和肤色都会回到基础外观。
+Press again to reset the body: every body slider, the size and the skin tone go back to the base look. Undo also brings it back.	再按一次以重置身体：所有身体滑块、体型和肤色都会回到基础外观。撤销也能恢复。
+Press again to reset the face shape.	再按一次以重置脸部形状。
+Press again to reset the face shape. Undo also brings it back.	再按一次以重置脸部形状。撤销也能恢复。
+Press again to restore the original look and check the played character's stored body. A damaged body is backed up before repair.	再按一次以恢复原始外观并检查所操控角色存储的身体。受损的身体会在修复前备份。
+Press again to restore the original look and check the played character's stored body. A damaged body is backed up before repair. Undo also brings it back.	再按一次以恢复原始外观并检查所操控角色存储的身体。受损的身体会在修复前备份。撤销也能恢复。
 Preview	预览
 Preview (updating the exact fit...)	预览（正在更新精确适配...）
 Preview RGB	预览 RGB
@@ -1687,6 +1703,8 @@ Remove game layers	移除游戏图层
 Remove the star	移除星标
 Rename	重命名
 Repair	修复
+Repair Jason body	修复 Jason 的身体
+Repair Lucia body	修复 Lucia 的身体
 Repair needs the played story character. Finish the current change and switch Naked off.	修复需要当前操控的剧情角色。请完成当前修改并关闭裸体。
 Replace with this look	替换为此形象
 Requires copy_any_sex=1	需要 copy_any_sex=1
