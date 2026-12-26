@@ -84,6 +84,7 @@ ANY AGE	任意年龄
 ANY SKIN	任意肤色
 APPLY TO ALL	应用到全部
 AREA	区域
+ARMOR	护甲
 AS MEASURED	按测量值
 AS THE BODY	跟随身体
 AVATAR	虚拟形象
@@ -135,6 +136,10 @@ Arm length	臂长
 Arm sleeve, left	袖套，左
 Arm sleeve, right	袖套，右
 Armor	护甲
+Armor: Jason's original	护甲：Jason 的原版
+Armor: Jason's own	护甲：Jason 的自有
+Armor: Lucia's original	护甲：Lucia 的原版
+Armor: Lucia's own	护甲：Lucia 的自有
 Armpit	腋下
 Armpit + Pectoralis lo	腋下 + 胸大肌下部
 Armpit + Tricep lower	腋下 + 肱三头肌下部
@@ -153,7 +158,10 @@ BAG	包
 BAGS	包袋
 BARE SKIN	裸露皮肤
 BASE	基础
+BEARD	胡须
+BEARD COLOUR	胡须颜色
 BEFORE	之前
+BIKINI	比基尼
 BLACK	黑色
 BODY	身体
 BODY DOTS: OFF	身体控制点：关
@@ -164,6 +172,7 @@ BODYSUITS	连体衣
 BONE PROPORTIONS	骨骼比例
 BOTH SEXES	男女皆可
 BOTTOMS	下装
+BRACELETS	手链
 BRAS	文胸
 BUILD (THE BODY AND THE CLOTHES TOGETHER)	体型（身体与衣服一起）
 Back	返回
@@ -189,6 +198,10 @@ Backup failed. Draft kept in memory. Check modmee_saved and retry Save.	备份�
 Backup still unavailable. Check space and write access.	备份仍不可用。请检查空间和写入权限。
 Backups written. Open Recovery copies.	备份已写入。请打开「恢复副本」。
 Bag	包
+Bags: Jason's original	包袋：Jason 的原版
+Bags: Jason's own	包袋：Jason 的自有
+Bags: Lucia's original	包袋：Lucia 的原版
+Bags: Lucia's own	包袋：Lucia 的自有
 Bare skin	皮肤
 Base	基础
 Base and visible clothes differ. Finish dressing or try a stock outfit.	基础服装与可见服装不一致。请完成换装，或试试原版服装。
@@ -197,6 +210,15 @@ Beard	胡须
 Beard and eyebrow colour	胡须与眉毛颜色
 Beard and eyebrows	胡须与眉毛
 Beard colour	胡须颜色
+Beard colour: Jason's original	胡须颜色：Jason 的原版
+Beard colour: Jason's own	胡须颜色：Jason 的自有
+Beard colour: Lucia's original	胡须颜色：Lucia 的原版
+Beard colour: Lucia's own	胡须颜色：Lucia 的自有
+Beard colour: the game's own colour	胡须颜色：游戏自带的颜色
+Beard: Jason's original	胡须：Jason 的原版
+Beard: Jason's own	胡须：Jason 的自有
+Beard: Lucia's original	胡须：Lucia 的原版
+Beard: Lucia's own	胡须：Lucia 的自有
 Before F5	F5 之前
 Before your changes (let go to see them again).	修改之前的样子（松开即可再次看到修改）。
 Belly	腹部
@@ -210,6 +232,10 @@ Belly roundness	腹部圆润度
 Biceps	二头肌
 Biceps muscle	二头肌肌肉
 Bikini	比基尼
+Bikini: Jason's original	比基尼：Jason 的原版
+Bikini: Jason's own	比基尼：Jason 的自有
+Bikini: Lucia's original	比基尼：Lucia 的原版
+Bikini: Lucia's own	比基尼：Lucia 的自有
 Black	黑色
 Blend from current shape	从当前体型混合
 Blonde	金色
@@ -229,6 +255,10 @@ Body swap is off. Your character keeps their own body.	身体切换已关闭。�
 Body swap is on. It takes effect when you close F5.	身体切换已开启。关闭 F5 后生效。
 Body to head	身体配合头部
 Bodysuit	连体衣
+Bodysuits: Jason's original	连体衣：Jason 的原版
+Bodysuits: Jason's own	连体衣：Jason 的自有
+Bodysuits: Lucia's original	连体衣：Lucia 的原版
+Bodysuits: Lucia's own	连体衣：Lucia 的自有
 Bone missing	骨骼缺失
 Bot breast + Cleavage	下胸 + 乳沟
 Both	两者
@@ -237,6 +267,14 @@ Both sexes	男女皆可
 Bounce off first (it keeps the body moving); about 8 min, stand still	请先关闭「弹跳」（它会让身体保持活动）；约 8 分钟，保持静止
 Bra	文胸
 Bracelet	手镯
+Bracelets: Jason's original	手链：Jason 的原版
+Bracelets: Jason's own	手链：Jason 的自有
+Bracelets: Lucia's original	手链：Lucia 的原版
+Bracelets: Lucia's own	手链：Lucia 的自有
+Bras: Jason's original	文胸：Jason 的原版
+Bras: Jason's own	文胸：Jason 的自有
+Bras: Lucia's original	文胸：Lucia 的原版
+Bras: Lucia's own	文胸：Lucia 的自有
 Breast	胸部
 Breast bounce	胸部弹跳
 Breast height	胸部高度
@@ -274,6 +312,7 @@ CHANGE	更改
 CHANGED	已更改
 CHARACTER PRESETS	角色预设
 CHARACTERS	角色
+CHEST HAIR	胸毛
 CHOOSE	选择
 CHOOSE A CHARACTER FILE	选择角色文件
 CHOOSE A CHARACTER TO REPLACE	选择要替换的角色
@@ -286,6 +325,8 @@ CLASSIC	经典
 CLEAR	清除
 CLOSE MORE	收起更多
 CLOTHES	衣服
+CLOTHES - JASON	服装 - JASON
+CLOTHES - LUCIA	服装 - LUCIA
 CLOTHES FIT	衣服贴合度
 CLOTHING	服装
 COLOURS & PATTERNS	颜色与图案
@@ -362,6 +403,10 @@ Chest fat	胸口脂肪
 Chest fat: less	胸口脂肪：更少
 Chest fat: more	胸口脂肪：更多
 Chest hair	胸毛
+Chest hair: Jason's original	胸毛：Jason 的原版
+Chest hair: Jason's own	胸毛：Jason 的自有
+Chest hair: Lucia's original	胸毛：Lucia 的原版
+Chest hair: Lucia's own	胸毛：Lucia 的自有
 Chest height	胸口高度
 Chest muscle	胸肌
 Chest, centre	胸口，中间
@@ -514,6 +559,10 @@ Could not start the request. Try again.	无法开始请求。请再试一次。
 Could not verify the player and F5 copy. Reopen F5 on the played character.	无法验证玩家和 F5 副本。请在当前游玩角色上重新打开 F5。
 Couple outfit. Pieces tagged for this character are selected. Choose shared pieces.	情侣套装。已选中为此角色标记的单品。请选择要共享的单品。
 Coverall	连体工作服
+Coveralls: Jason's original	连体工装：Jason 的原版
+Coveralls: Jason's own	连体工装：Jason 的自有
+Coveralls: Lucia's original	连体工装：Lucia 的原版
+Coveralls: Lucia's own	连体工装：Lucia 的自有
 Create preview pictures	生成预览图
 Credits	鸣谢
 Cross-body preview needs copy_any_sex=1 in modmee.ini.	跨性别身体预览需要在 modmee.ini 中设置 copy_any_sex=1。
@@ -542,6 +591,10 @@ Drag	拖动
 Drag to adjust   Right-click to reset   PgUp/PgDn tabs   F5 play	拖动调整   右键重置   PgUp/PgDn 翻页   F5 播放
 Dress	连衣裙
 Dressed	已穿衣
+Dresses: Jason's original	连衣裙：Jason 的原版
+Dresses: Jason's own	连衣裙：Jason 的自有
+Dresses: Lucia's original	连衣裙：Lucia 的原版
+Dresses: Lucia's own	连衣裙：Lucia 的自有
 Dressing	穿衣中
 Dye worn pieces	给已穿单品染色
 EAST ASIAN	东亚裔
@@ -550,6 +603,7 @@ EDITING	编辑中
 EVERYONE	所有人
 EVERYTHING	全部
 EXPORT	导出
+EYEBROWS	眉毛
 Ear height	耳朵高度
 Ear size	耳朵大小
 Ear tips: height	耳尖：高度
@@ -570,6 +624,7 @@ Elbow	手肘
 Elbow, left back	手肘，左后
 Elbow, right back	手肘，右后
 Enter adds a piece, again takes it off.	按 Enter 添加单品，再按一次取下。
+Enter adds a piece, again takes it off. It stays in every look and through the story; what you choose in a shop or at a barber's is kept too.	Enter 添加一件，再按一次脱下。它会保留在每个外观中并贯穿剧情；你在商店或理发店做的选择也会保留。
 Enter imports a local copy. Select the saved copy separately to load.	按 Enter 导入本地副本。加载时需单独选择已保存的副本。
 Enter keeps a cut. Follow game hairstyle clears just the cut. Default can select the original cut. A swapped look may supply its own hair.	按 Enter 保留发型。「跟随游戏发型」只清除发型选择。「默认」可选择原始发型。换过的外观可能自带头发。
 Enter saves this name. Esc cancels.	按 Enter 保存名称，Esc 取消。
@@ -596,6 +651,10 @@ Eye map missing from the available pools. Check the game packs and retry Preview
 Eye size	眼睛大小
 Eyebrow, left	眉毛，左
 Eyebrows	眉毛
+Eyebrows: Jason's original	眉毛：Jason 的原版
+Eyebrows: Jason's own	眉毛：Jason 的自有
+Eyebrows: Lucia's original	眉毛：Lucia 的原版
+Eyebrows: Lucia's own	眉毛：Lucia 的自有
 Eyes	眼睛
 Eyes apart	两眼间距
 F5 closed	F5 已关闭
@@ -683,6 +742,8 @@ GAME PRESETS	游戏预设
 GAME WARDROBE	游戏衣柜
 GARMENT STUDIO	服装工坊
 GLASSES	眼镜
+GLOVES	手套
+GRILLS	牙饰
 GROUP 1	第 1 组
 GROUP 2	第 2 组
 GROUP 3	第 3 组
@@ -715,20 +776,38 @@ Getting ready	准备中
 Getting the next pieces ready	正在准备下一批单品
 Give it a name	起个名字
 Glasses	眼镜
+Glasses: Jason's original	眼镜：Jason 的原版
+Glasses: Jason's own	眼镜：Jason 的自有
+Glasses: Lucia's original	眼镜：Lucia 的原版
+Glasses: Lucia's own	眼镜：Lucia 的自有
 Gloves	手套
+Gloves: Jason's original	手套：Jason 的原版
+Gloves: Jason's own	手套：Jason 的自有
+Gloves: Lucia's original	手套：Lucia 的原版
+Gloves: Lucia's own	手套：Lucia 的自有
 Goes over	叠穿于
 Green	绿色
 Grill	牙套
+Grills: Jason's original	牙饰：Jason 的原版
+Grills: Jason's own	牙饰：Jason 的自有
+Grills: Lucia's original	牙饰：Lucia 的原版
+Grills: Lucia's own	牙饰：Lucia 的自有
 Groin	腹股沟
 Group 1	第 1 组
 Group 2	第 2 组
 Group 3	第 3 组
 Group 4	第 4 组
 HAIR	头发
+HAIR AND BEARD - JASON	发型与胡须 - JASON
+HAIR AND BEARD - LUCIA	发型与胡须 - LUCIA
 HAIR COLOUR	发色
+HAIRSTYLE	发型
 HAT	帽子
+HATS	帽子
 HEAD	头部
 HEAD TO BODY	头部配合身体
+HEADPHONES	耳机
+HELMETS	头盔
 HIDE	隐藏
 HOLD	保持
 HOLD: BEFORE	按住：修改前
@@ -737,10 +816,19 @@ HUMANOID	人形
 Hair	头发
 Hair and beard	头发与胡须
 Hair colour	发色
+Hair colour: Jason's original	发色：Jason 的原版
+Hair colour: Jason's own	发色：Jason 的自有
+Hair colour: Lucia's original	发色：Lucia 的原版
+Hair colour: Lucia's own	发色：Lucia 的自有
+Hair colour: the game's own colour	发色：游戏自带的颜色
 Hair: back to the selected game preset.	头发：已恢复为所选的游戏预设。
 Haircut selected again.	已重新选择发型。
 Hairstyle	发型
 Hairstyle pick cleared. The next cut comes from the game or your look. Colour unchanged.	已清除发型选择。之后的发型来自游戏或你的外观。颜色不变。
+Hairstyle: Jason's original	发型：Jason 的原版
+Hairstyle: Jason's own	发型：Jason 的自有
+Hairstyle: Lucia's original	发型：Lucia 的原版
+Hairstyle: Lucia's own	发型：Lucia 的自有
 Hamstrings + Knee	腘绳肌 + 膝盖
 Hand	手
 Hand, left	手，左
@@ -748,6 +836,10 @@ Hand, right	手，右
 Hands	双手
 Has a picture on a garment. It shows once the garment is installed from FurrVI Studio.	图片在一件服装上。从 FurrVI Studio 安装该服装后显示。
 Hat	帽子
+Hats: Jason's original	帽子：Jason 的原版
+Hats: Jason's own	帽子：Jason 的自有
+Hats: Lucia's original	帽子：Lucia 的原版
+Hats: Lucia's own	帽子：Lucia 的自有
 He already wears his own look.	他已经是自己的外观了。
 Head	头部
 Head & neck	头部与颈部
@@ -761,10 +853,18 @@ Head size: smaller	头部大小：更小
 Head to body	头部配合身体
 Head width	头部宽度
 Headphones	耳机
+Headphones: Jason's original	耳机：Jason 的原版
+Headphones: Jason's own	耳机：Jason 的自有
+Headphones: Lucia's original	耳机：Lucia 的原版
+Headphones: Lucia's own	耳机：Lucia 的自有
 Heel	脚跟
 Height and build	身高与体型
 Held until you close F5 or switch characters	保持到你关闭 F5 或切换角色为止
 Helmet	头盔
+Helmets: Jason's original	头盔：Jason 的原版
+Helmets: Jason's own	头盔：Jason 的自有
+Helmets: Lucia's original	头盔：Lucia 的原版
+Helmets: Lucia's own	头盔：Lucia 的自有
 Hidden	隐藏
 Hidden: these move nothing visible	隐藏：这些不会带来可见变化
 Hide list	隐藏列表
@@ -790,6 +890,10 @@ His own look is back, but the previous save could not be cleared.	他自己的�
 His own look is back.	他自己的外观已恢复。
 Hold the preview still while editing	编辑时保持预览不动
 Hoodie	连帽衫
+Hoodies: Jason's original	连帽衫：Jason 的原版
+Hoodies: Jason's own	连帽衫：Jason 的自有
+Hoodies: Lucia's original	连帽衫：Lucia 的原版
+Hoodies: Lucia's own	连帽衫：Lucia 的自有
 I have permission / Add character	我有授权 / 添加角色
 IMPORT AFTER A RESTART	重启后导入
 IMPORT CLOTHING	导入服装
@@ -841,15 +945,67 @@ Its bones are recognised: it follows the body's joints.	已识别其骨骼：它
 Its decoded files are checked	其解码文件会被检查
 JACKET	夹克
 JACKETS	夹克
+JEWELLERY AND ACCESSORIES - JASON	珠宝与配饰 - JASON
+JEWELLERY AND ACCESSORIES - LUCIA	珠宝与配饰 - LUCIA
 Jacket	夹克
+Jackets: Jason's original	夹克：Jason 的原版
+Jackets: Jason's own	夹克：Jason 的自有
+Jackets: Lucia's original	夹克：Lucia 的原版
+Jackets: Lucia's own	夹克：Lucia 的自有
 Jason	Jason
 Jason   /   Review	Jason   /   查看
 Jason is on the screen.	Jason 正在画面中。
 Jason needs the updated slot module. Refresh this slot with the game closed.	Jason 需要更新过的存档位模块。请在游戏关闭时刷新此存档位。
 Jason or a man's look	Jason 或男性外观
 Jason sleeps in	Jason 睡觉时穿
+Jason's original	Jason 的原版
+Jason's original outfit	Jason 的原版套装
 Jason's own	Jason 自己的
+Jason's own armor	Jason 的自有护甲
+Jason's own bags	Jason 的自有包袋
+Jason's own beard	Jason 的自有胡须
+Jason's own beard colour	Jason 的自有胡须颜色
+Jason's own bikini	Jason 的自有比基尼
+Jason's own bodysuits	Jason 的自有连体衣
+Jason's own bracelets	Jason 的自有手链
+Jason's own bras	Jason 的自有文胸
+Jason's own chest hair	Jason 的自有胸毛
+Jason's own coveralls	Jason 的自有连体工装
+Jason's own dresses	Jason 的自有连衣裙
+Jason's own eyebrows	Jason 的自有眉毛
+Jason's own glasses	Jason 的自有眼镜
+Jason's own gloves	Jason 的自有手套
+Jason's own grills	Jason 的自有牙饰
+Jason's own hair colour	Jason 的自有发色
+Jason's own hairstyle	Jason 的自有发型
+Jason's own hats	Jason 的自有帽子
 Jason's own head and body are going back on. Undo (Ctrl+Z) goes back.	正在恢复 Jason 自己的头部和身体。撤销（Ctrl+Z）可返回。
+Jason's own headphones	Jason 的自有耳机
+Jason's own helmets	Jason 的自有头盔
+Jason's own hoodies	Jason 的自有连帽衫
+Jason's own jackets	Jason 的自有夹克
+Jason's own leggings	Jason 的自有紧身裤
+Jason's own look	Jason 的自有外观
+Jason's own makeup	Jason 的自有妆容
+Jason's own masks	Jason 的自有面具
+Jason's own nails	Jason 的自有美甲
+Jason's own necklaces	Jason 的自有项链
+Jason's own other	Jason 的自有其他
+Jason's own outfit	Jason 的自有套装
+Jason's own outfits	Jason 的自有套装
+Jason's own pants	Jason 的自有裤子
+Jason's own piercings	Jason 的自有穿孔饰品
+Jason's own rings	Jason 的自有戒指
+Jason's own shirts	Jason 的自有衬衫
+Jason's own shoes	Jason 的自有鞋子
+Jason's own shorts	Jason 的自有短裤
+Jason's own skirts	Jason 的自有裙子
+Jason's own socks	Jason 的自有袜子
+Jason's own sweatshirts	Jason 的自有卫衣
+Jason's own tattoos	Jason 的自有纹身
+Jason's own tops	Jason 的自有上装
+Jason's own vests	Jason 的自有背心
+Jason's own watches	Jason 的自有手表
 Jason, the one you play.	Jason，你正在操控的角色。
 Jason, then Lucia	Jason，然后 Lucia
 Jason: what you choose here is his. You stay Lucia.	Jason：你在这里的选择属于他。你仍然是 Lucia。
@@ -882,6 +1038,7 @@ LAYERED	叠穿
 LB + Right	LB + 右
 LBRB	LBRB
 LEFT	左
+LEGGINGS	紧身裤
 LESS	更少
 LINKED TIPS	发梢联动
 LIVE	实时
@@ -904,6 +1061,10 @@ Leg sleeve, left	腿套，左
 Leg sleeve, right	腿套，右
 Legacy NPC unavailable on this installation.	此安装中无法使用旧版 NPC。
 Leggings	紧身裤
+Leggings: Jason's original	紧身裤：Jason 的原版
+Leggings: Jason's own	紧身裤：Jason 的自有
+Leggings: Lucia's original	紧身裤：Lucia 的原版
+Leggings: Lucia's own	紧身裤：Lucia 的自有
 Legs	腿部
 Less	更少
 Let go of Compare first.	请先松开「对比」。
@@ -970,13 +1131,63 @@ Lucia   /   Review	Lucia   /   查看
 Lucia is on the screen.	Lucia 正在画面中。
 Lucia or a woman's look	Lucia 或女性外观
 Lucia sleeps in	Lucia 睡觉时穿
+Lucia's original	Lucia 的原版
+Lucia's original outfit	Lucia 的原版套装
 Lucia's own	Lucia 自己的
+Lucia's own armor	Lucia 的自有护甲
+Lucia's own bags	Lucia 的自有包袋
+Lucia's own beard	Lucia 的自有胡须
+Lucia's own beard colour	Lucia 的自有胡须颜色
+Lucia's own bikini	Lucia 的自有比基尼
+Lucia's own bodysuits	Lucia 的自有连体衣
+Lucia's own bracelets	Lucia 的自有手链
+Lucia's own bras	Lucia 的自有文胸
+Lucia's own chest hair	Lucia 的自有胸毛
+Lucia's own coveralls	Lucia 的自有连体工装
+Lucia's own dresses	Lucia 的自有连衣裙
+Lucia's own eyebrows	Lucia 的自有眉毛
+Lucia's own glasses	Lucia 的自有眼镜
+Lucia's own gloves	Lucia 的自有手套
+Lucia's own grills	Lucia 的自有牙饰
 Lucia's own hair	Lucia 自己的头发
+Lucia's own hair colour	Lucia 的自有发色
+Lucia's own hairstyle	Lucia 的自有发型
+Lucia's own hats	Lucia 的自有帽子
 Lucia's own head and body are going back on. Undo (Ctrl+Z) goes back.	正在恢复 Lucia 自己的头部和身体。撤销（Ctrl+Z）可返回。
+Lucia's own headphones	Lucia 的自有耳机
+Lucia's own helmets	Lucia 的自有头盔
+Lucia's own hoodies	Lucia 的自有连帽衫
+Lucia's own jackets	Lucia 的自有夹克
+Lucia's own leggings	Lucia 的自有紧身裤
+Lucia's own look	Lucia 的自有外观
 Lucia's own look.	Lucia 自己的外观。
+Lucia's own makeup	Lucia 的自有妆容
+Lucia's own masks	Lucia 的自有面具
+Lucia's own nails	Lucia 的自有美甲
+Lucia's own necklaces	Lucia 的自有项链
+Lucia's own other	Lucia 的自有其他
+Lucia's own outfit	Lucia 的自有套装
+Lucia's own outfits	Lucia 的自有套装
+Lucia's own pants	Lucia 的自有裤子
+Lucia's own piercings	Lucia 的自有穿孔饰品
+Lucia's own rings	Lucia 的自有戒指
+Lucia's own shirts	Lucia 的自有衬衫
+Lucia's own shoes	Lucia 的自有鞋子
+Lucia's own shorts	Lucia 的自有短裤
+Lucia's own skirts	Lucia 的自有裙子
+Lucia's own socks	Lucia 的自有袜子
+Lucia's own sweatshirts	Lucia 的自有卫衣
+Lucia's own tattoos	Lucia 的自有纹身
+Lucia's own tops	Lucia 的自有上装
+Lucia's own vests	Lucia 的自有背心
+Lucia's own watches	Lucia 的自有手表
 Lucia, the one you play.	Lucia，你正在操控的角色。
 Lucia: what you choose here is hers. You stay Jason.	Lucia：你在这里的选择属于她。你仍然是 Jason。
+MAKEUP	妆容
 MAKEUP & TATTOOS	妆容与纹身
+MAKEUP AND NAILS - JASON	妆容与美甲 - JASON
+MAKEUP AND NAILS - LUCIA	妆容与美甲 - LUCIA
+MASKS	面具
 MEN	男性
 MENU	菜单
 MESHES	网格
@@ -995,8 +1206,16 @@ Makeup & tattoos	妆容与纹身
 Makeup and nails	妆容与美甲
 Makeup and nails are made for women: on a man's body they may not show.	妆容和美甲是为女性设计的：在男性身体上可能不显示。
 Makeup and nails do not show on a man's body, so nothing was changed.	妆容和美甲在男性身体上不显示，因此未做更改。
+Makeup: Jason's original	妆容：Jason 的原版
+Makeup: Jason's own	妆容：Jason 的自有
+Makeup: Lucia's original	妆容：Lucia 的原版
+Makeup: Lucia's own	妆容：Lucia 的自有
 Making the copy	正在制作副本
 Mask	面具
+Masks: Jason's original	面具：Jason 的原版
+Masks: Jason's own	面具：Jason 的自有
+Masks: Lucia's original	面具：Lucia 的原版
+Masks: Lucia's own	面具：Lucia 的自有
 Mastoid (left)	乳突（左）
 Mastoid (left) 2	乳突（左）2
 Mastoid (left) 3	乳突（左）3
@@ -1055,6 +1274,8 @@ Moves nothing visible	没有可见效果
 Much more	多很多
 Mullet fit	鲻鱼头贴合
 Muscle (all parts together)	肌肉（所有部位一起）
+NAILS	美甲
+NECKLACES	项链
 NEWEST	最新
 NO COMPATIBLE ITEMS	没有兼容的单品
 NOD	点头
@@ -1072,6 +1293,10 @@ NPC variants	NPC 变体
 NPCS / ENTER LOADS A PRIVATE PREVIEW	NPC / 按 ENTER 加载私有预览
 NPCs / Enter loads a private preview	NPC / 按 Enter 加载私有预览
 Nails	美甲
+Nails: Jason's original	美甲：Jason 的原版
+Nails: Jason's own	美甲：Jason 的自有
+Nails: Lucia's original	美甲：Lucia 的原版
+Nails: Lucia's own	美甲：Lucia 的自有
 Naked (to adjust the body)	裸体（用于调整身体）
 Naked while adjusting	调整时裸体
 Name saved. New backup failed. Previous copy kept.	名称已保存。新备份失败。保留之前的副本。
@@ -1088,6 +1313,10 @@ Neck, front	颈部，前
 Neck, left	颈部，左
 Neck, right	颈部，右
 Necklace	项链
+Necklaces: Jason's original	项链：Jason 的原版
+Necklaces: Jason's own	项链：Jason 的自有
+Necklaces: Lucia's original	项链：Lucia 的原版
+Necklaces: Lucia's own	项链：Lucia 的自有
 Needs the game files	需要游戏文件
 New outfit	新套装
 New slot	新槽位
@@ -1190,7 +1419,9 @@ ON	开
 ON NOW	当前
 ORIGINAL	原始
 ORIGINAL CUT	原始发型
+OTHER	其他
 OTHER CLOTHES	其他服装
+OUTFITS	套装
 Off	关
 Off in modmee.ini (walk_style=0): the game's own walk.	已在 modmee.ini 中关闭（walk_style=0）：使用游戏自带的走路姿势。
 Off keeps saved pictures and blocks new captures. On lets the editor take pictures from the game window.	关：保留已存图片并阻止新的截图。开：允许编辑器从游戏窗口截图。
@@ -1228,6 +1459,10 @@ Original snapshot	原始快照
 Other	其他
 Other clothes	其他衣服
 Other places	其他部位
+Other: Jason's original	其他：Jason 的原版
+Other: Jason's own	其他：Jason 的自有
+Other: Lucia's original	其他：Lucia 的原版
+Other: Lucia's own	其他：Lucia 的自有
 Outfit	服装
 Outfit IDs select clothes. Save a preview to freeze readable appearance.	套装 ID 用于选择服装。保存预览可固定可读取的外观。
 Outfit changed or incomplete under the body request	身体请求期间服装已更改或不完整
@@ -1241,10 +1476,17 @@ Outfit read back from GTA. Check the wardrobe before your next normal save.	已�
 Outfit verification failed. Choose another slot.	服装验证失败。请选择另一个存档位。
 Outfit, character or wardrobe changed. Save cancelled.	服装、角色或衣柜已更改。保存已取消。
 Outfits	服装
+Outfits: Jason's original	套装：Jason 的原版
+Outfits: Jason's own	套装：Jason 的自有
+Outfits: Lucia's original	套装：Lucia 的原版
+Outfits: Lucia's own	套装：Lucia 的自有
+Own look	自有外观
 PAGE	翻页
+PANTS	裤子
 PENIS	阴茎
 PEOPLE OF THE WORLD	世界中的人
 PEOPLE'S OUTFITS	他人的服装
+PIERCINGS	穿孔饰品
 PLAIN copy (nothing written: draws the donor's look)	普通副本（不写入任何内容：绘制捐赠者的外观）
 PLAY	播放
 PREPARING CHARACTER	正在准备角色
@@ -1259,6 +1501,10 @@ PUT SOMEONE'S LOOK ON	套用他人外观
 Pad: D-pad Left/Right colour   A held + D-pad Up/Down brightness, Left/Right strength   A held alone: the game's own colour   D-pad Up/Down choose   LB/RB page   B close	手柄：十字键左/右 颜色   按住 A + 十字键上/下 亮度、左/右 强度   只按住 A：游戏自带颜色   十字键上/下 选择   LB/RB 翻页   B 关闭
 Pad: D-pad choose, move a slider   A pick (hold on a slider: back to its start)   LB/RB page   right stick turn, zoom   R3 view   B back, close	手柄：十字键选择、移动滑块   A 选择（在滑块上按住：回到初始值）   LB/RB 翻页   右摇杆旋转、缩放   R3 视角   B 返回、关闭
 Pants	裤子
+Pants: Jason's original	裤子：Jason 的原版
+Pants: Jason's own	裤子：Jason 的自有
+Pants: Lucia's original	裤子：Lucia 的原版
+Pants: Lucia's own	裤子：Lucia 的自有
 Part by part: Chest, Belly and the other parts in the strip at the top, or drag the dots on the body itself.	逐个部位：在顶部栏中选择胸口、腹部等部位，或直接拖动身体上的控制点。
 Part by part: Chest, Belly and the other parts in the strip at the top.	逐个部位：在顶部栏中选择胸口、腹部等部位。
 Partial appearance. Colours, height and hidden details may differ. F2 saves a named copy.	外观不完整。颜色、高度和隐藏细节可能不同。F2 保存命名副本。
@@ -1285,6 +1531,9 @@ Person	人
 Person changed or left. Scan again. Nobody captured.	目标已变化或离开。请重新扫描。未捕捉到任何人。
 PgUp/PgDn page   Esc or F5 close	PgUp/PgDn 翻页   Esc 或 F5 关闭
 Pick a kind above (Left/Right).	在上方选择一个种类（左/右）。
+Pick a kind above (Left/Right). Enter adds a piece, again takes it off. It stays in every look and through the story; what you choose in a shop or at a barber's is kept too.	在上方选择类别（左/右）。Enter 添加一件，再按一次脱下。它会保留在每个外观中并贯穿剧情；你在商店或理发店做的选择也会保留。
+Pick a kind above (Left/Right). Rest on a piece to try it on, Enter keeps it. It stays in every look and through the story; what you choose in a shop or at a barber's is kept too.	在上方选择类别（左/右）。悬停在单品上试穿，Enter 保留。它会保留在每个外观中并贯穿剧情；你在商店或理发店做的选择也会保留。
+Pick a kind above (Left/Right). Rest on a watch to preview. Enter keeps it or removes a worn watch. It stays in every look and through the story; what you choose in a shop or at a barber's is kept too.	在上方选择类别（左/右）。悬停在手表上预览，Enter 保留它或摘下已戴的手表。它会保留在每个外观中并贯穿剧情；你在商店或理发店做的选择也会保留。
 Pick a place.	选择一个位置。
 Pick someone to preview. Only a confirmed Apply to all updates matching NPCs.	选择一个人来预览。只有确认「应用到全部」后才会更新匹配的 NPC。
 Pick the pieces to wear   Enter select   Undo reverts a try-on	挑选要穿的单品   Enter 选择   Undo 撤销试穿
@@ -1292,6 +1541,10 @@ Pictures	图片
 Piece	单件
 Pieces made for the other sex's body go on too. Some sit loosely or cut into the body, and a few do not show at all.	为异性身体设计的单品也会穿上。有些会松垮或穿模，少数完全不显示。
 Piercing	穿孔饰品
+Piercings: Jason's original	穿孔饰品：Jason 的原版
+Piercings: Jason's own	穿孔饰品：Jason 的自有
+Piercings: Lucia's original	穿孔饰品：Lucia 的原版
+Piercings: Lucia's own	穿孔饰品：Lucia 的自有
 Places 1-60 are all taken. Nothing copied.	位置 1-60 已全部占用。未复制任何内容。
 Platinum	铂金色
 Platinum Undercut Mullet can float on this head. Fit uses Choppy Mullet for this session and keeps your saved cut.	Platinum Undercut Mullet 在这个头上可能悬空。本次游戏中贴合将使用 Choppy Mullet，并保留你保存的发型。
@@ -1375,6 +1628,7 @@ RESET EVERYTHING (PRESS TWICE)	全部重置（按两次）
 REVIEW	查看
 RIGGED	带骨骼
 RIGHT	右
+RINGS	戒指
 ROOTS	发根
 ROTATE	旋转
 RUN	跑步
@@ -1430,7 +1684,9 @@ Reset irises	重置虹膜
 Reset not confirmed.	重置未确认。
 Reset preview	重置预览
 Rest on a piece to try it on, Enter keeps it.	停在一件单品上即可试穿，按 Enter 保留。
+Rest on a piece to try it on, Enter keeps it. It stays in every look and through the story; what you choose in a shop or at a barber's is kept too.	悬停在单品上试穿，Enter 保留。它会保留在每个外观中并贯穿剧情；你在商店或理发店做的选择也会保留。
 Rest on a watch to preview. Enter keeps it or removes a worn watch.	停在一块手表上即可预览。按 Enter 保留，或取下已戴的手表。
+Rest on a watch to preview. Enter keeps it or removes a worn watch. It stays in every look and through the story; what you choose in a shop or at a barber's is kept too.	悬停在手表上预览，Enter 保留它或摘下已戴的手表。它会保留在每个外观中并贯穿剧情；你在商店或理发店做的选择也会保留。
 Restart normally to load the new slot. If still unavailable, check VISE and the slot module.	请正常重启以加载新存档位。如果仍不可用，请检查 VISE 和存档位模块。
 Restore	恢复
 Restore as new	恢复为新副本
@@ -1463,6 +1719,10 @@ Ribs, left	肋部，左
 Ribs, right	肋部，右
 Right click	右键
 Ring	戒指
+Rings: Jason's original	戒指：Jason 的原版
+Rings: Jason's own	戒指：Jason 的自有
+Rings: Lucia's original	戒指：Lucia 的原版
+Rings: Lucia's own	戒指：Lucia 的自有
 Room for the game's clothes	给游戏衣服留的空间
 Roots	发根
 Rose	玫瑰色
@@ -1485,11 +1745,13 @@ SHARED CHARACTERS	共享的角色
 SHARED IRIS RGB	共享虹膜 RGB
 SHIRTS	衬衫
 SHOES	鞋子
+SHORTS	短裤
 SHOW	显示
 SKETCHFAB API TOKEN	SKETCHFAB API 令牌
 SKETCHFAB DOWNLOADS	SKETCHFAB 下载
 SKIN SURFACE	皮肤表面
 SKIRTS	裙子
+SOCKS	袜子
 SOLO	单件
 SOMETHING IN THE WAY at every height - the least crowded taken	每个高度都有遮挡 - 已选最不拥挤的
 SOUTH ASIAN	南亚裔
@@ -1574,8 +1836,20 @@ Shared characters	共享的角色
 Shared map. Affects matching people after installation. No live preview.	共享映射。安装后影响匹配的人。无实时预览。
 Shin	小腿前侧
 Shirt	衬衫
+Shirts: Jason's original	衬衫：Jason 的原版
+Shirts: Jason's own	衬衫：Jason 的自有
+Shirts: Lucia's original	衬衫：Lucia 的原版
+Shirts: Lucia's own	衬衫：Lucia 的自有
 Shoes	鞋子
+Shoes: Jason's original	鞋子：Jason 的原版
+Shoes: Jason's own	鞋子：Jason 的自有
+Shoes: Lucia's original	鞋子：Lucia 的原版
+Shoes: Lucia's own	鞋子：Lucia 的自有
 Shorts	短裤
+Shorts: Jason's original	短裤：Jason 的原版
+Shorts: Jason's own	短裤：Jason 的自有
+Shorts: Lucia's original	短裤：Lucia 的原版
+Shorts: Lucia's own	短裤：Lucia 的自有
 Shoulder	肩膀
 Shoulder blade	肩胛骨
 Shoulder width (each side)	肩宽（每侧）
@@ -1626,10 +1900,18 @@ Skin: the head and body worn now are close in tone - no shift needed.	皮肤：�
 Skin: the head or body worn now is not measured - no match for it.	皮肤：当前的头部或身体未测量 - 无法匹配。
 Skin: the head's tone is moved to meet the body's.	皮肤：头部肤色已调整为接近身体。
 Skirt	裙子
+Skirts: Jason's original	裙子：Jason 的原版
+Skirts: Jason's own	裙子：Jason 的自有
+Skirts: Lucia's original	裙子：Lucia 的原版
+Skirts: Lucia's own	裙子：Lucia 的自有
 Sleep in this outfit	睡觉时穿这套服装
 Snapshot in modmee_variants/	快照位于 modmee_variants/
 Snapshot invalid or could not be written. Existing presets kept.	快照无效或无法写入。现有预设已保留。
 Socks	袜子
+Socks: Jason's original	袜子：Jason 的原版
+Socks: Jason's own	袜子：Jason 的自有
+Socks: Lucia's original	袜子：Lucia 的原版
+Socks: Lucia's own	袜子：Lucia 的自有
 Solo	单件
 Solo preview hides outer layers while browsing.	单独预览会在浏览时隐藏外层衣物。
 Some clothing could not be indexed. See Saved characters for diagnostics.	部分服装无法编入索引。诊断信息见「已保存角色」。
@@ -1686,6 +1968,10 @@ Surprise: still busy with the choice before - try again in a moment.	随机：�
 Surprise: that look could not be taken - try again.	随机：无法套用那个外观 - 请再试一次。
 Surprise: the look did not come in 25 s, so nothing else was changed.	随机：外观在 25 秒内未加载，因此未做其他更改。
 Sweatshirt	卫衣
+Sweatshirts: Jason's original	卫衣：Jason 的原版
+Sweatshirts: Jason's own	卫衣：Jason 的自有
+Sweatshirts: Lucia's original	卫衣：Lucia 的原版
+Sweatshirts: Lucia's own	卫衣：Lucia 的自有
 Switch	切换
 Switch Naked off first.	请先关闭裸体。
 Switch bodies	切换身体
@@ -1693,6 +1979,9 @@ Switch cancelled.	已取消切换。
 Switch to Layered and wear	切换到叠穿并穿上
 Switch to Layered and wear now	立即切换到叠穿并穿上
 TAKING PICTURES	正在拍照
+TATTOOS	纹身
+TATTOOS - JASON	纹身 - JASON
+TATTOOS - LUCIA	纹身 - LUCIA
 THE WHOLE BODY	整个身体
 THIS CHARACTER	此角色
 TILT	侧头
@@ -1711,6 +2000,10 @@ Target changed. Reselect the saved character.	目标已变化。请重新选择�
 Target changed. Select the intended character and retry Load.	目标已变化。请选择目标角色并重试加载。
 Tattoo	纹身
 Tattoos	纹身
+Tattoos: Jason's original	纹身：Jason 的原版
+Tattoos: Jason's own	纹身：Jason 的自有
+Tattoos: Lucia's original	纹身：Lucia 的原版
+Tattoos: Lucia's own	纹身：Lucia 的自有
 Teal	青色
 Teeth	牙齿
 Teeth additive bot	附加牙·下
@@ -1910,6 +2203,10 @@ Tools	工具
 Top	上衣
 Top and bottom overlap. Current outfit kept. Try another.	上衣与下装重叠。保留当前服装。请换一套试试。
 Top of the shoulder	肩膀顶部
+Tops: Jason's original	上装：Jason 的原版
+Tops: Jason's own	上装：Jason 的自有
+Tops: Lucia's original	上装：Lucia 的原版
+Tops: Lucia's own	上装：Lucia 的自有
 Torso, centre	躯干，中间
 Torso, front	躯干，前
 Torso, right	躯干，右
@@ -2011,10 +2308,15 @@ VULVA	外阴
 Variant unavailable or not confirmed by game. No fallback applied.	变体不可用或未得到游戏确认。未应用回退。
 Variant unavailable. Check the model, adult eligibility and outfit APIs.	变体不可用。请检查模型、成年人资格和套装接口。
 Vest	背心
+Vests: Jason's original	背心：Jason 的原版
+Vests: Jason's own	背心：Jason 的自有
+Vests: Lucia's original	背心：Lucia 的原版
+Vests: Lucia's own	背心：Lucia 的自有
 VicePeds characters	VicePeds 角色
 Vulva	外阴
 WALK	走路姿势
 WALKING STYLE	走路姿势
+WATCHES	手表
 WEAR	穿上
 WEARING	穿着中
 WHITE	白色
@@ -2063,6 +2365,10 @@ Wardrobe changed. Review the list again.	衣柜已变化。请重新检查列表
 Wardrobe still loading. Retry Import shortly.	衣柜仍在加载。请稍后重试导入。
 Wardrobe unavailable. Save diagnostics under Saved characters and check the launcher.	衣柜不可用。请在「已保存角色」中保存诊断信息，并检查启动器。
 Watch	手表
+Watches: Jason's original	手表：Jason 的原版
+Watches: Jason's own	手表：Jason 的自有
+Watches: Lucia's original	手表：Lucia 的原版
+Watches: Lucia's own	手表：Lucia 的自有
 Wear	穿戴
 Wear now	立即穿上
 Wear one item per category over this model. Select again to remove.	在此模型上每个类别穿戴一件。再次选择可移除。
@@ -2121,12 +2427,14 @@ boxers swimwear nightwear sleepwear pajamas pyjamas	平角裤 四角裤 泳裤 �
 changed on disk since the list was read (or is gone). Nothing replaced.	自读取列表以来已在磁盘上更改（或已消失）。未替换任何内容。
 changed on disk since the list was read. Nothing removed.	自读取列表以来已在磁盘上更改。未移除任何内容。
 choose with Next or Previous first	先用“下一个”或“上一个”选择
+clothes	服装
 could not be checked after the write. The one before is kept in modmee_saved\removed.	写入后无法检查。之前的版本保留在 modmee_saved\removed 中。
 could not be kept in modmee_saved\removed. Nothing changed.	无法保留到 modmee_saved\removed。未做任何更改。
 could not be replaced (modmee_saved is not writable). It is as it was.	无法替换（modmee_saved 不可写）。保持原样。
 could not confirm the selected body on this character	无法在此角色上确认所选身体
 did not come (the look machine rests on another one)	没有来（外观处理程序正在处理另一个）
 e.g. the character importer's rig folder	例如角色导入器的骨架文件夹
+every slider on this page	本页所有滑块
 every slider; the look and clothes stay	所有滑块；外观和服装保留
 everything back	全部恢复
 face, body, hair, clothes...	脸、身体、发型、衣服...
@@ -2136,6 +2444,7 @@ gets their hairstyle, hair colour, beard and eyebrows. Nothing else changes.	只
 gets their makeup, nails and tattoos. Nothing else changes.	只获得他们的妆容、指甲和纹身。其他都不变。
 gets their whole look - head, body, hair, makeup - and their clothes.	获得他们的整套外观——头部、身体、头发、妆容——以及衣服。
 going on ...	正在穿戴 ...
+hair, beard, eyebrows and chest hair	发型、胡须、眉毛和胸毛
 has 40 saved characters. Free a slot and retry. Nothing replaced.	已有 40 个已保存角色。请释放一个位置后重试。未替换任何内容。
 has) yet. Use 'Read everyone once', then Copy face again.	有）尚未。请使用“读取所有人一次”，然后再次“复制面部”。
 height, shape and skin tone here do not change it (wet skin does).	此处的高度、体型和肤色不会改变它（湿润皮肤会改变）。
@@ -2148,9 +2457,11 @@ in the editor now	正在编辑器中
 in the world? Press Apply to all again to confirm.	在世界中？请再次按“应用到全部”确认。
 is back as the game made them here. Press Apply to all to keep it that way for everyone of them.	已恢复为游戏原本的样子。按“应用到全部”为他们所有人保持这样。
 is wearing another person's whole look. Copy face goes on	正佩戴另一个人的整套外观。“复制面部”会作用于
+jewellery, hats, glasses and accessories	珠宝、帽子、眼镜和配饰
 loading their face...	正在加载其脸部...
 look, face, body, clothes	外观、脸、身体、服装
 make-up, skin, body, clothes, jewellery and tattoos stay	妆容、皮肤、身体、衣服、首饰和纹身保持
+makeup and nails	妆容和美甲
 missing items/controls. Height, colours and hidden details unverified. World unchanged.	缺少单品/控件。高度、颜色和隐藏细节未验证。世界未改变。
 modmee_garment.exe is missing from plugins\modmee_core (reinstall this build)	plugins\modmee_core 中缺少 modmee_garment.exe（请重新安装此版本）
 modmee_online.exe is missing from plugins\modmee_core (reinstall this build)	plugins\modmee_core 中缺少 modmee_online.exe（请重新安装此版本）
@@ -2173,14 +2484,18 @@ on	开
 on now	当前使用
 our key already resolves before the mount (collision)	我们的键在挂载前就已解析（冲突）
 outfit places are taken: remove one first (select it, press Delete).	个服装位置都被占用：请先移除一个（选中后按 Delete）。
+own look	自有外观
 own look first	先恢复自己的外观
 pieces to a free GTA outfit slot. Press Confirm to save.	件单品添加到空的 GTA 服装存档位。按“确认”保存。
 press again	再按一次
 press again to remove	再按一次以移除
 press twice	按两次
 put them back as the game made them: every change not saved goes	把它们恢复为游戏原本的样子：所有未保存的修改都会
+random accessories	随机配饰
 random hair	随机发型
+random makeup and nails	随机妆容和美甲
 random sliders on this page	本页随机滑块
+random tattoos	随机纹身
 registered pool missing or stale, keeping current eyes until a fresh session	已注册的池缺失或过期，保持当前眼睛直到新会话
 remove the active whole look and restore the played character's own body after closing	关闭后移除当前整套外观并恢复游玩角色自己的身体
 reset the body: every body slider, the size and the skin tone go back to the base look	重置身体：所有身体滑块、体型和肤色恢复为基础外观
@@ -2191,19 +2506,24 @@ save it if you like it	喜欢就保存它
 saved	已保存
 saved locally. Backup failed. Check modmee_saved/recovery.	已保存到本地。备份失败。请检查 modmee_saved/recovery。
 selected	已选择
+size, skin tone, every body slider	体型、肤色、所有身体滑块
+size, skin, wet skin, every body slider	体型、皮肤、湿润皮肤、所有身体滑块
 stand within 4 m of them	站在其 4 米范围内
 still unseen 3 s after the editor let him go or the mod started	编辑器放开他或 mod 启动 3 秒后仍未出现
 still unseen 6 s after the played character changed	游玩角色切换 6 秒后仍未出现
 stopped (no polled re-applies) until the outfit, the load or a new Repair press changes it	已停止（不再轮询重新套用），直到服装、加载或新的“修复”按下后才会改变
+tattoos	纹身
 that fits. Use 'Read everyone once' on Saved characters. Nothing changed.	合适的。请在“已保存角色”中使用“读取所有人一次”。未做任何更改。
 the body died: the story character takes the death	身体死亡了：由故事角色承受这次死亡
 the captured look is unavailable. Please try again	捕获的外观不可用。请重试
 the character moved away from where the body stands	角色已离开身体所在的位置
 the character switch was reached for - the game switches from his own body	已请求切换角色——游戏会从他的自身身体切换
 the copy's states ARE the donor's array (alias, review 12) - nothing written, taken out again	副本的状态就是捐赠者的数组（别名，审核 12）——未写入任何内容，已再次取出
+the face as the game made it	游戏生成的原脸
 the file has no record of the person whose look they wear	文件里没有他们所佩戴外观之人的记录
 the game says the other character is not ready for a switch	游戏说另一个角色还没准备好切换
 the game's camera routine is not what this build expects	游戏的镜头例程与这个版本预期的不同
+the game's own fit and motion	游戏自带的体型和动作
 the game's picture routine is not what this build expects	游戏的画面例程与这个版本预期的不同
 the game's stored outfit is put on once (GUESS T-BB10)	游戏储存的服装会套用一次（推测 T-BB10）
 the loaded outfit does not contain the selected body	已加载的服装不包含所选身体
