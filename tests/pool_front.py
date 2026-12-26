@@ -105,6 +105,9 @@ code = r"""
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <iterator>
+#include <sstream>
+#include "core/settings_text.hpp"
 #include <map>
 #include <string>
 #include <vector>
@@ -251,6 +254,7 @@ bool editor_reads()
     if (!f) return true;
     std::string text;
     for (int c; (c = fgetc(f)) != EOF;) text += char(c);
+    modmee::settings_text(text);  // (as ini_all, which load_cfg reads with)
     rewind(f);
 """ + reader + r"""}
 namespace figure {
@@ -586,7 +590,8 @@ int main(int argc, char** argv)
     iris_live::note_front();
     WANT(!said("stands in front"));
     // a character's module starts with its switch on and asks the editor's settings itself, by the editor's rules
-    const struct { const char *name, *ini; bool on; } FILES[] = {
+    const auto utf16 = [](const std::string& s) { std::string b; for (const char c : s) b += c, b += '\0'; return b; };
+    const struct { const char *name, *ini; bool on; std::string added; } FILES[] = {
         {"a character: the settings as Modmee writes them", DEFAULT_INI, true},
         {"a character: lookup_front=0", "# a line\r\nenabled=1\r\nlookup_front=0\r\nglasses=1\r\n", false},
         {"a character: spaces around it", " \t lookup_front  =  0 \t\r\n", false},
@@ -597,11 +602,17 @@ int main(int argc, char** argv)
         {"a character: a comment and a similar name", "#lookup_front=0\r\n;lookup_front=0\r\n[lookup_front=0\r\nmy_lookup_front=0\r\nlookup_front\r\n", true},
         {"a character: settings of an older version", "enabled=1\n", true},
         {"a character: an empty file", "", true},
-        {"a character: no file", nullptr, false}};
+        {"a character: no file", nullptr, false},
+        // lines added with PowerShell's >> are UTF-16, and a file may be saved so or with a byte-order mark (settings_text)
+        {"a character: a line added as UTF-16", "enabled=1\r\n", false, utf16("lookup_front=0\r\n")},
+        {"a character: a UTF-16 file", "", false, "\xff\xfe" + utf16("# modmee.ini\r\nlookup_front=0\r\n")},
+        {"a character: a mark in front of the line", "\xef\xbb\xbflookup_front=0\r\n", false},
+        {"a character: a later UTF-16 line counts", "lookup_front=0\r\n", true, utf16("lookup_front=1\r\n")}};
     for (const auto& t : FILES)
         for (const bool with : {true, false}) {
             fresh(t.name);
             settings(t.ini);
+            if (!t.added.empty()) std::ofstream(INI, std::ios::binary | std::ios::app) << t.added;
             if (t.ini) WANT(editor_reads() == t.on);
             if (with) hook(theirs);
             const bool ok = t.on || !with;  // (without a hook the switch changes nothing)
@@ -618,7 +629,7 @@ with tempfile.TemporaryDirectory(prefix="modmee-pool-front-") as tmp:
     cpp = Path(tmp) / "t.cpp"
     exe = Path(tmp) / "t"
     cpp.write_text(code)
-    subprocess.run(["clang++", "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-const-variable", "-Wno-unused-parameter", "-Wno-int-to-pointer-cast",
+    subprocess.run(["clang++", "-std=c++20", "-O1", "-g", "-I", str(src), "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-const-variable", "-Wno-unused-parameter", "-Wno-int-to-pointer-cast",
                     "-Wno-format-zero-length", "-Wno-missing-field-initializers", "-fsanitize=address,undefined", "-fno-sanitize=function",
                     "-fno-sanitize-recover=undefined", *flags, str(cpp), "-o", str(exe)], check=True)
     subprocess.run([str(exe), str(Path(tmp) / "plugins/modmee_characters/0")], check=True, timeout=60)

@@ -1,8 +1,8 @@
-# Modmee 0.43.0 editor guide
+# Modmee 0.43.1 editor guide
 
 **Thank you to [worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) and the WorldSmith contributors.** Their camera and distance targeting, tracking of displaced clothing, multilingual search, numeric entry and step controls, regional shape weighting and checks for module dependencies and exports inspired all six changes. Modmee implements these methods with its own editor, actor checks and packaging tools. No WorldSmith artwork or binaries are included.
 
-Open **F5 → Settings → Credits** to see the credit in the editor. The [full notice](https://github.com/Modmee/modmee-character-editor/blob/v0.43.0/NOTICE-worldsmith.md) is also in `Licenses/NOTICE-worldsmith.md` in the Universal ZIP. Modmee retains the research credits for **KLVS and Z-ROX**. The importers for characters and clothes build on **[VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots** (MIT, `Licenses/NOTICE-vicepeds.md`).
+Open **F5 → Settings → Credits** to see the credit in the editor. The [full notice](https://github.com/Modmee/modmee-character-editor/blob/v0.43.1/NOTICE-worldsmith.md) is also in `Licenses/NOTICE-worldsmith.md` in the Universal ZIP. Modmee retains the research credits for **KLVS and Z-ROX**. The importers for characters and clothes build on **[VicePeds](https://github.com/FrosttysBots/VicePeds) by FrosttysBots** (MIT, `Licenses/NOTICE-vicepeds.md`).
 
 **LMB performance warning.** Installing or repairing on supported LMB setups disables the bundled lock, job queue and frame heap optimizations for **every launch from the selected folder** until reverted. Setup may also disable conflicting recomp sync. FPS may drop. This release has no FPS fix or live performance results.
 

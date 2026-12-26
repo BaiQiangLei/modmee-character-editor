@@ -505,6 +505,24 @@ int main()
     t->let_go(b.h.lo, b.h.hi), b.scale() = 0, b.ctl[9] = 0, tick(20);
     CHECK(b.scale() == 0 && b.ctl[9] == 0 && !lifted.contains(b.ptr()) && t->look_state(k, nullptr, 0) == MODMEE_DONE && t->look_state(k + 40, nullptr, 0) == MODMEE_OTHER);
 
+    // another look on the same person has its own face and nothing of the one before, nor of one refused: a look names only the
+    // sliders it moves
+    look_service::Look f;
+    f.model = CC_DOLL_JASON, f.who = PERSCHAR_JASON, f.pieces = b.worn, f.face = {{"head_w", 0.1f}, {"nose_l", 0.08f}};
+    const std::string fa = f.encode();
+    f.face = {{"nose_l", -0.05f}};
+    const std::string fb = f.encode();
+    f.face = {{"head_w", 0.15f}}, f.pieces.push_back({0xC11D, 1});
+    const std::string fr = f.encode();
+    CHECK(wait_look(t->look_put(b.h.lo, b.h.hi, fa.data(), uint32_t(fa.size()))) == MODMEE_DONE);
+    tick(), CHECK(std::fabs(last_face[0] - 0.1f) < 1e-6f && std::fabs(last_face[2] - 0.08f) < 1e-6f);
+    CHECK(wait_look(t->look_put(b.h.lo, b.h.hi, fb.data(), uint32_t(fb.size()))) == MODMEE_DONE);
+    tick(), CHECK(last_face[0] == 0 && std::fabs(last_face[2] + 0.05f) < 1e-6f);
+    CHECK(wait_look(t->look_put(b.h.lo, b.h.hi, fr.data(), uint32_t(fr.size()))) == MODMEE_REFUSED);
+    CHECK(wait_look(t->look_put(b.h.lo, b.h.hi, fb.data(), uint32_t(fb.size()))) == MODMEE_DONE);
+    tick(), CHECK(last_face[0] == 0 && std::fabs(last_face[2] + 0.05f) < 1e-6f);
+    t->let_go(b.h.lo, b.h.hi), tick(20);
+
     // no: the player, the editor's copy, nobody, damaged bytes, somebody else's look
     CHECK(!t->look_put(player->h.lo, player->h.hi, look.data(), uint32_t(look.size())) && !t->look_put(5, 5, look.data(), uint32_t(look.size())) && !t->look_put(b.h.lo, b.h.hi, nullptr, 9));
     g_doll.ptr = b.ptr();
@@ -590,6 +608,22 @@ int main()
     g_small = true;
     CHECK(wait_made(t->person_make(MAN, 1, 2, 3, 0), none, &why) == MODMEE_REFUSED && why.find("too small") != why.npos && !none[0] && orphans.size() == 2);
     g_small = false;
+
+    // a no is still the answer when ticks of ours came before the caller asked, as in the game
+    const auto late = [&](uint64_t model, int ticks) {
+        const uint32_t n = t->person_make(model, 1, 2, 3, 0);
+        tick(ticks);
+        char w[200] = "";
+        const int32_t r = t->person_made(n, none, w, sizeof w);
+        why = w;
+        return r;
+    };
+    CHECK(late(CHILD, 1) == MODMEE_REFUSED && why.find("children") != why.npos);
+    CHECK(late(UNKNOWN, 3) == MODMEE_REFUSED && why.find("F5 > Character") != why.npos);
+    g_frequent = false;
+    CHECK(late(MAN, 200) == MODMEE_OTHER && why.find("does not make") != why.npos);
+    g_frequent = true;
+    CHECK(!logged("they are gone again"));
 
     // a script that rarely runs makes nobody; six seconds, then no
     g_frequent = false;

@@ -85,7 +85,7 @@ namespace Modmee.Setup
                     if(attempt==1) ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
                     try {
                         using(var web=new WebClient()) {
-                            web.Headers[HttpRequestHeader.UserAgent]="Modmee-LocalPictures/0.43.0";
+                            web.Headers[HttpRequestHeader.UserAgent]="Modmee-LocalPictures/0.43.1";
                             var transfer=web.DownloadFileTaskAsync(uri,tmp);
                             using(token.Register(web.CancelAsync)) transfer.GetAwaiter().GetResult();
                         }

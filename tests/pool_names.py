@@ -75,6 +75,9 @@ code = r"""
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <iterator>
+#include <sstream>
+#include "core/settings_text.hpp"
 #include <map>
 #include <set>
 #include <string>

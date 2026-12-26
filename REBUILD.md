@@ -1,4 +1,4 @@
-# Rebuilding Modmee 0.43.0
+# Rebuilding Modmee 0.43.1
 
 **Build in an empty folder.** An old `build/` keeps the programs of the version it was made for, for example the converter of 0.42.0, which still had network code (#131). Since 0.42.5 CMake stops when the build folder belongs to another version.
 

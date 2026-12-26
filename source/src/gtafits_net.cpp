@@ -51,7 +51,7 @@ std::string fetch(uint64_t stamp,const Job& j,const std::string& file={}) {
     auto deadline=GetTickCount64()+(photo?6500:9000);
     auto stopped=[&]{return generation!=stamp||GetTickCount64()>=deadline;};
     if(stopped())return {};
-    Internet session{WinHttpOpen(L"Modmee/0.43.0 GTAFits outfit reader",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0)};
+    Internet session{WinHttpOpen(L"Modmee/0.43.1 GTAFits outfit reader",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0)};
     if(!session.h||!WinHttpSetTimeouts(session.h,2000,2500,2000,3000))return {};
     Internet server{WinHttpConnect(session.h,photo?L"cdn.gtafits.com":L"gtafits.com",INTERNET_DEFAULT_HTTPS_PORT,0)};
     if(!server.h)return {};

@@ -1,4 +1,4 @@
-# NPC variants in 0.43.0
+# NPC variants in 0.43.1
 
 For game build 1.0.2.1. Keep the usual people file, editor data and loader layout. Back up your saves and profiles. Gameplay testing is pending.
 

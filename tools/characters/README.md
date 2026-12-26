@@ -2,7 +2,7 @@
 
 These are the tools for importing a whole character. They are a download of their own since 0.42.5. **Import as character** in F5 needs the optional Python setup and this second download, everything else in F5 works without it. A character that you already imported keeps working: it has a module of its own.
 
-**Why a download of its own.** Microsoft Defender can delete `character.bin`, the module that runs an imported character in the game. It did so on 1 of 24 fresh Windows machines, where we handed the file over alone, and called it `Trojan:Win32/Wacatac.B!ml`. We do not know why. The file is built from `source/src/plugin.cpp`, as the target `character` in [CMakeLists.txt](https://github.com/Modmee/modmee-character-editor/blob/v0.43.0/source/CMakeLists.txt). The import puts a copy of it into `plugins` for each character, named `modmee_character_N.asi`, so a scanner can name that copy as well.
+**Why a download of its own.** Microsoft Defender can delete `character.bin`, the module that runs an imported character in the game. It did so on 1 of 24 fresh Windows machines, where we handed the file over alone, and called it `Trojan:Win32/Wacatac.B!ml`. We do not know why. The file is built from `source/src/plugin.cpp`, as the target `character` in [CMakeLists.txt](https://github.com/Modmee/modmee-character-editor/blob/v0.43.1/source/CMakeLists.txt). The import puts a copy of it into `plugins` for each character, named `modmee_character_N.asi`, so a scanner can name that copy as well.
 
 **If your scanner names it,** leave the scanner on and do not force the file. You cannot import whole characters then, and a character whose copy is gone does not load. Please write us the path and the name that the scanner shows: [#116](https://github.com/Modmee/modmee-character-editor/issues/116).
 
@@ -10,7 +10,7 @@ This experimental importer fits a whole model to the FR1 skeleton and builds a s
 
 ## Set up
 
-1. Install Modmee 0.43.0 with its own setup.
+1. Install Modmee 0.43.1 with its own setup.
 2. Unpack the whole download of the character tools into a new folder of its own, for example `D:\ModmeeCharacterTools`. Nothing has to be copied into the game or the VISE folder: the tools take the `character.bin` of their own folder. Only when there is none do they take the one that an older Modmee left in `plugins\modmee_core`.
 3. Install 64-bit Python 3.12. Then give the tools a Python environment of their own with NumPy, SciPy and Pillow. Packages in your user folder do not count, and that is where `pip` puts them when it may not write into Python's own folder. Run these commands in PowerShell, in the folder of the character tools, with your own paths. In a new PowerShell window set the three names again.
 

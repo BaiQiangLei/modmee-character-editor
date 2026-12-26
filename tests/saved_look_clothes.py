@@ -270,6 +270,28 @@ int main(){
         say("a saved character of themselves: their own clothes stay",!g_full_model&&wears(l,-1)&&!gives());
         fresh(who);opens();click(place(1));click(ownLook);l=outcome();
         say("a saved look, then one of themselves: their own clothes stay",!g_full_model&&wears(l,-1)&&!gives());
+        // a saved character of themselves while a look is on: taking the look off starts F5's wardrobe over, and what the
+        // saved one brings still has to count when F5 closes, as on their own body
+        auto own_click=[&](){click(ownLook+top);worn=wd_merge(worn,g_wear,false);};  // (the keeper puts the picks on the copy)
+        auto top_goes=[&](){return !g_full_model&&gives()&&!game_layers(W)&&(his()||contains(l,shirt));};
+        fresh(who);opens(2);own_click();l=outcome();
+        say("a saved character of themselves with a picked top, a look on: the top goes on",top_goes());
+        fresh(who);opens();click(place(1));own_click();l=outcome();
+        say("... and after a saved look in the same visit",top_goes());
+        fresh(who);opens(2);own_click();undo();l=outcome();
+        say("... the click and Undo: as never clicked",g_full_model==ids[2]&&wears(l,-1)&&!gives());
+        fresh(who);opens(2);own_click();undo();undo(true);worn=wd_merge(worn,g_wear,false);l=outcome();
+        say("... the click, Undo, Redo: the top goes on",top_goes());
+        // (given out at the close, F5's choice counts, a face on, tattoos taken off)
+        auto closed=[&](int look,uint32_t earlier,const std::string& saved,bool again){
+            fresh(who);opens(look,earlier);click(saved);if(again){undo();undo(true);}g_wd_keep_kick=0;closes(W);
+            return std::to_string(g_wd_keep_kick!=0)+std::to_string(gives())+std::to_string(g_wear.face.on())+std::to_string(g_wear.tattoo_off.size());};
+        const std::string face_only=ownLook+"copyface 0000000000001234 11111111:22222222:378ad10c\n";
+        const std::string tattoo_only=ownLook+"wear 38 11112222:33334444\nwearoff 38 55556666:77778888\n";
+        say("a copied face alone, a look on: the close as on their own body",closed(-1,0,face_only,false)=="1010"&&closed(2,0,face_only,false)=="1010");
+        say("... also after Undo and Redo",closed(2,0,face_only,true)=="1010");
+        say("a tattoo taken off alone, a look on: the close as on their own body",closed(-1,0,tattoo_only,false)=="1001"&&closed(2,0,tattoo_only,false)=="1001");
+        say("nothing picked after a top of an earlier visit, a look on: as on their own body",closed(-1,shirt,ownLook,false)=="1100"&&closed(2,shirt,ownLook,false)=="1100");
         // (a whole look was on when F5 opened: taking it off never gave an outfit out, and must not begin to)
         fresh(who);opens(2);click(place(1));click(bodyOnly);const bool two=g_wd_changed_in_subj;closes(W);const bool after=gives();
         fresh(who);opens(2);click(bodyOnly);const bool one=g_wd_changed_in_subj;closes(W);

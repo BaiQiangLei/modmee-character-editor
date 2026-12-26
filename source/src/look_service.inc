@@ -251,6 +251,7 @@ void undress(Body& b)  // the look is let go of, the person stays
     if (b.ptr)
         hl_drop(b.ptr);
     b.want = {}, b.hold = {}, b.owners.clear(), b.face_on = false, b.step = 0;
+    std::fill(std::begin(b.face), std::end(b.face), 0.f);  // a look names only the face sliders it moves: the next starts from none
 }
 void dress(Body& b)
 {
@@ -387,6 +388,8 @@ void away(Body& b)
 }
 void make(Make& m)
 {
+    if (m.answer < 0)
+        return;  // a no stands until the caller takes it: nobody is left to look at, and below they would be "gone again"
     const auto end = [&](int32_t r, std::string why) {
         logf("look service: person %016llx is not made (%s)", static_cast<unsigned long long>(m.model), why.c_str());
         m.answer = r, m.why = std::move(why), m.step = 3;

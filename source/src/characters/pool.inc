@@ -54,9 +54,12 @@ void status() {
 // has to count here too: from the editor's modmee.ini, two folders above the slot, read as load_cfg reads it. Not readable: as 0.
 // hidden_drives (iris_live.inc g_drives) the same way.
 int editor_switch(const char* name, int most) {
-    std::ifstream f(path32.parent_path().parent_path()/L"modmee.ini");
+    std::ifstream f(path32.parent_path().parent_path()/L"modmee.ini", std::ios::binary);
     int on = f ? 1 : 0;
-    for (std::string line; std::getline(f, line);) {
+    std::string text(std::istreambuf_iterator<char>(f), {});
+    modmee::settings_text(text);  // as load_cfg (ini_all): lines added as UTF-16 (PowerShell >>) and a byte-order mark count too
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
         const auto eq = line.find('=');
         if (eq == std::string::npos || trim(line.substr(0, eq)) != name) continue;
         const std::string v = trim(line.substr(eq + 1));

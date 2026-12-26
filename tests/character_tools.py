@@ -25,8 +25,8 @@ from _browser_character import textured  # noqa: E402
 from _pe_fixture import image  # noqa: E402
 
 NOTICES = sorted(p.name for p in ROOT.glob("NOTICE*.md"))
-PAGE = "https://github.com/Modmee/modmee-character-editor/releases/tag/v0.43.0"
-GUIDE = "https://github.com/Modmee/modmee-character-editor/blob/v0.43.0/tools/characters/README.md"
+PAGE = "https://github.com/Modmee/modmee-character-editor/releases/tag/v0.43.1"
+GUIDE = "https://github.com/Modmee/modmee-character-editor/blob/v0.43.1/tools/characters/README.md"
 
 
 def flat(name):

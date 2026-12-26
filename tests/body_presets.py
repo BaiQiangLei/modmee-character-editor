@@ -177,6 +177,8 @@ uint64_t model_hash64(const char* s){for(size_t i=0;i<ids.size();i++)if(g_people
 void cc_head_pick_end(){}
 int picked=-9;
 void cc_pick_person(int k){picked=k;}
+void own_load_note();  // creator.inc, with the saved characters below
+extern bool g_game_open_fit;  // (defined further down)
 bool cc_other(){return g_cc_who==PERSCHAR_JASON;}
 bool head_on(){return g_cfg.head_model && g_cfg.head_model != g_cfg.src_model;}
 uintptr_t actor=456;
@@ -314,6 +316,7 @@ struct {
     bool clothes=false,tracked=false;
     std::map<int,List> picks;
     std::map<uint32_t,uint32_t> saved_looks;
+    struct OwnLoad{unsigned who=0;std::map<int,List> clothes,set;List tattoo_off;facecopy::Face face;bool fit=false;};std::map<uint32_t,OwnLoad> own_loads;
     bool same_appearance() const {return true;}
 } g_cc_opening_outfit;
 bool wd_item_in(const List& a,unsigned h){return contains(a,h);}

@@ -2,7 +2,7 @@
 
 [AutoFit setup](clothing/README.md) enables **Clothes → Import clothing** for regular leads. Open **TattooStudio.html** from the extracted tools folder to layer PNGs on a texture or an imported character’s embedded GLB material.
 
-**The tools for importing a whole character are a download of their own.** They are `character.bin`, `tools/characters` and `tools/prepare_character.py`, and this package has none of them since 0.42.5. Microsoft Defender can delete `character.bin`: it did on 1 of 24 fresh Windows machines, where we handed the file over alone. **Import as character** in F5 needs the optional Python setup and that second download, everything else in F5 works without it. The [page of 0.43.0](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.43.0) says where the tools are. [Their guide](https://github.com/Modmee/modmee-character-editor/blob/v0.43.0/tools/characters/README.md) has the setup, all commands and how to update an older slot with `--refresh-slot`.
+**The tools for importing a whole character are a download of their own.** They are `character.bin`, `tools/characters` and `tools/prepare_character.py`, and this package has none of them since 0.42.5. Microsoft Defender can delete `character.bin`: it did on 1 of 24 fresh Windows machines, where we handed the file over alone. **Import as character** in F5 needs the optional Python setup and that second download, everything else in F5 works without it. The [page of 0.43.1](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.43.1) says where the tools are. [Their guide](https://github.com/Modmee/modmee-character-editor/blob/v0.43.1/tools/characters/README.md) has the setup, all commands and how to update an older slot with `--refresh-slot`.
 
 # Shared colours in F5
 
@@ -135,4 +135,4 @@ python tools/material_colours.py model.glb new-texture.glb --texture 0=custom.pn
 
 # Prepare a character for offline fitting
 
-This command belongs to the tools for importing a whole character. See [their guide](https://github.com/Modmee/modmee-character-editor/blob/v0.43.0/tools/characters/README.md#prepare-a-character-for-offline-fitting).
+This command belongs to the tools for importing a whole character. See [their guide](https://github.com/Modmee/modmee-character-editor/blob/v0.43.1/tools/characters/README.md#prepare-a-character-for-offline-fitting).

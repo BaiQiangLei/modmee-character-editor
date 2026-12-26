@@ -221,6 +221,7 @@ void street_write(FILE*);
 std::string cc_head_name() { return ""; }
 void cc_look_after_original() {}  // tests/look_after_original.py
 """ + fn(creator, "void cc_pick_person(int k)\n{") + (street or "void street_write(FILE*) {}\n") + r"""
+void own_load_note() {}  // tests/saved_look_clothes.py
 """ + part(pages, "struct PageLines {", "#ifdef MODMEE_LOCAL_GARMENTS") + part(creator, "struct CcSlot {", "struct SlotEdit {") + r"""
 std::vector<CcSlot> g_cc_slots;
 fs::path cc_slot_file(int n) { return g_dir / "modmee_saved" / ("character_" + std::string(cc_other() ? "072b3ff4_" : "d058819f_") + std::to_string(n) + ".txt"); }

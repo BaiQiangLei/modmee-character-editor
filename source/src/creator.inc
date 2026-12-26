@@ -4957,6 +4957,7 @@ void cc_slot_replace(int n)
     tb_after_slot_save(n);
 }
 void cc_slot_wardrobe(int n);
+void own_load_note();  // (below)
 // (saved_cut) The two sets of a saved character, each in the cuts of the body it goes on. As for a click that is the body
 // chosen on the Body page, if there is one of the other sex, else the character's own; the other set (xwear) is for the other sex.
 void cc_slot_cuts()
@@ -5032,6 +5033,8 @@ void cc_slot_load(int n)
         if (!cc_other())
             g_bc_head_next = hm;
         const GroupChosen chosen;
+        if (want == -1)
+            own_load_note();  // (before the look comes off: that starts F5's wardrobe over)
         cc_pick_person(want);
     } else if (!cc_other() && want == now && want != -1 && hm != g_cfg.head_model) {
         char b[24];
@@ -8342,6 +8345,14 @@ struct CcOpeningOutfit {
     HcSpec hair;
     decltype(g_wear.kinds) picks, was;
     std::map<uint32_t, uint32_t> saved_looks;  // since then: a saved character's whole look, by its revision -> on whom (saved_look_note)
+    struct OwnLoad {  // ... and a saved character of yourself put on over a look, with what F5 had started with (own_load_note)
+        uint32_t who = 0;
+        std::map<int, std::vector<Item>> clothes, set;
+        std::vector<Item> tattoo_off;
+        facecopy::Face face;
+        bool fit = false;
+    };
+    std::map<uint32_t, OwnLoad> own_loads;
 
     void begin() {
         clear_outfit_pick();
@@ -8416,6 +8427,7 @@ bool wardrobe_edited(uint32_t who)
 bool g_wd_changed_in_subj = false;  // the wardrobe changed while the editor worked on the played character's copy
 double g_wd_keep_kick = 0;          // when the editor closed with a changed set: the played character gets it at once
 bool saved_look_on(uint32_t who);   // (below, with the saved characters) one of them brought the whole look that is on
+bool own_load_back(uint32_t who);   // (there too) one of yourself, put on over a look, is what is on
 void wd_exact_note(uint32_t who, std::vector<Item> items);  // wear_ui.inc (note 7i): the copy's own list goes on the played one at the close
 // Undo and a look chosen again (undo_keeps_look). The choice is known by the revision of the set. A whole look, another saved
 // character, another outfit or Original look end it, and Undo puts the old set back: up to 0.42.5 without the choice, so F5
@@ -9611,7 +9623,7 @@ void cc_doll_tick()
                         g_ol_back_real = true;  // his own look: the person's look comes off him too (or his own goes on again)
                     g_ol_own_asked = false;
                 }
-                if (!relook && !gone && g_subj.who == real && g_cc_who == real && saved_look_on(real))
+                if (!relook && !gone && g_subj.who == real && g_cc_who == real && (saved_look_on(real) || own_load_back(real)))
                     g_wd_changed_in_subj = true;  // chosen here as a look from the list is: the game's outfit must not go over it
                 if (!relook && !gone && g_subj.who == real && g_cc_who == real && g_wd_changed_in_subj &&
                     g_game_open_who == real && (g_outfit_pick.current(real) || g_style_pick.current(real) || g_game_open_set != g_wear.kinds || g_game_open_tattoo_off != g_wear.tattoo_off ||
@@ -11899,6 +11911,29 @@ bool saved_look_on(uint32_t who)
     const auto click = clicks.find(g_full_edit);
     return g_cfg.saved_look_clothes && click != clicks.end() && click->second == who && full_look_edited() &&
            full_pick(who, who == PERSCHAR_JASON ? g_ol.model : g_cfg.enabled ? g_cfg.src_model : 0);  // (the person may be gone)
+}
+// A saved character of yourself takes a look off. With that F5's wardrobe starts over (reset_layers), and the saved set is on by
+// then: what it brought no longer counted when F5 closed, and the game's clothes went on over it. A load that chose something
+// keeps what F5 had started with, by the revision it gets, as a saved look does: Undo moves on from it, Redo brings it back.
+void own_load_note()
+{
+    if (g_wear.kinds.empty() && g_game_open_set.empty() && g_game_open_face == g_wear.face && g_game_open_tattoo_off == g_wear.tattoo_off)
+        return;  // (it chose nothing, as cc_slot_wardrobe counts it)
+    wd_revision_on();
+    g_full_edit = g_wd_gen;
+    g_cc_opening_outfit.own_loads[g_full_edit] = {g_cc_who, g_game_open_clothes, g_game_open_set, g_game_open_tattoo_off, g_game_open_face, g_game_open_fit};
+}
+// true: such a load is what F5 shows at its close. What F5 had started with is put back, so what it brought counts as chosen.
+bool own_load_back(uint32_t who)
+{
+    const auto& loads = g_cc_opening_outfit.own_loads;
+    const auto load = loads.find(g_full_edit);
+    if (load == loads.end() || load->second.who != who || g_full_model || orig_due_for(who))
+        return false;
+    const auto& f5 = load->second;
+    g_game_open_clothes = f5.clothes, g_game_open_set = f5.set, g_game_open_tattoo_off = f5.tattoo_off;
+    g_game_open_face = f5.face, g_game_open_fit = f5.fit;
+    return true;
 }
 void cc_slot_wardrobe(int n)
 {

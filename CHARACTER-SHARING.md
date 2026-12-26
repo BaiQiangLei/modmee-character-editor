@@ -1,6 +1,6 @@
 # Saving and sharing characters
 
-0.43.0. Use the same build on both sides for edited NPCs. Tests used disposable profiles and simulated actors. Gameplay verification is pending.
+0.43.1. Use the same build on both sides for edited NPCs. Tests used disposable profiles and simulated actors. Gameplay verification is pending.
 
 ## F5 → Saved characters
 

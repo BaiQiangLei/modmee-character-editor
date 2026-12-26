@@ -1,4 +1,4 @@
-Modmee Character Editor 0.43.0
+Modmee Character Editor 0.43.1
 Windows x64   |   Universal installer   |   GPL-3.0
 
 New in F5 > Clothes
@@ -58,7 +58,7 @@ Defender also deleted their character.bin, on 1 of 24 fresh Windows
 machines, where we handed it over alone. "Import as character" in F5 needs
 the optional Python setup and this second download, everything else in F5
 works without it. This page says where the tools are:
-https://github.com/Modmee/modmee-character-editor/releases/tag/v0.43.0
+https://github.com/Modmee/modmee-character-editor/releases/tag/v0.43.1
 Characters that you already imported stay as they are.
 
 If setup does not start or stops
@@ -95,7 +95,7 @@ items" in its protection history.
 * character.bin in plugins\modmee_core: an older version put it there, and
   this version neither brings nor needs it. Setup leaves it for the character
   tools of that older version. If a scanner names it, let the scanner remove
-  it and take the character tools of 0.43.0. Each imported character has a
+  it and take the character tools of 0.43.1. Each imported character has a
   copy of it, plugins\modmee_character_N.asi. Without that copy the
   character does not load.
 
@@ -304,7 +304,7 @@ operation to Modmee-backups-old. It deletes nothing, and Install Modmee works
 again after that.
 
 Two files do not come back. Setup keeps no copy of modmee_garment.exe and
-modmee_online.exe from the versions up to 0.42.9, because some virus
+modmee_online.exe from the versions up to 0.43.0, because some virus
 scanners block older ones, and deletes the copies that older setups left in
 Modmee-backups. It says both. After Undo, F5 of the older version says that
 a file is missing. To go back to an older version, install it from its own
@@ -327,7 +327,7 @@ Source
 
 The editor, installer, importer, build scripts and tests of this version
 are on its release page and here:
-https://github.com/Modmee/modmee-character-editor/tree/v0.43.0
+https://github.com/Modmee/modmee-character-editor/tree/v0.43.1
 REBUILD.md says how to build them, REVISION.txt names the source this
 package was made from. License texts are under Licenses.
 The editor is built with the SDK of VISE 0.8.0 by letilav0 (MIT):

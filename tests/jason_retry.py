@@ -140,6 +140,7 @@ void editor_open(){
 }
 bool g_wd_changed_in_subj=false;
 bool saved_look_on(uint32_t){return false;}  // a saved character's look: tests/saved_look_clothes.py
+bool own_load_back(uint32_t){return false;}  // a saved character of yourself under another look: tests/saved_look_clothes.py
 void editor_close(){
     bool relook=false,gone=false;
     struct {uintptr_t ptr=456;} d;
