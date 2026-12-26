@@ -2,7 +2,6 @@
 # Updated for the grouped F5 layout of Modmee 0.41.0. Exact menu text only.
 # Pick it with Settings > Language in the editor (F5), or put language=zh-CN in modmee.ini.
 #name: 简体中文
-
 %: the tones are matched again. Undo (Ctrl+Z) goes back.	%：肤色已重新匹配。撤销（Ctrl+Z）可返回。
 '. Clear the search box, or open 'Any person' to search everyone.	'。请清除搜索框，或打开“任意人物”搜索所有人。
 's body does not fit the head and look worn now. Nothing changed.	的身体与当前佩戴的头部和外观不匹配。未做任何更改。
@@ -85,6 +84,7 @@ ANY SKIN	任意肤色
 APPLY TO ALL	应用到全部
 AREA	区域
 ARMOR	护甲
+ARMS	手臂
 AS MEASURED	按测量值
 AS THE BODY	跟随身体
 AVATAR	虚拟形象
@@ -161,6 +161,7 @@ BASE	基础
 BEARD	胡须
 BEARD COLOUR	胡须颜色
 BEFORE	之前
+BELLY	腰腹
 BIKINI	比基尼
 BLACK	黑色
 BODY	身体
@@ -312,6 +313,7 @@ CHANGE	更改
 CHANGED	已更改
 CHARACTER PRESETS	角色预设
 CHARACTERS	角色
+CHEST	胸部
 CHEST HAIR	胸毛
 CHOOSE	选择
 CHOOSE A CHARACTER FILE	选择角色文件
@@ -668,6 +670,7 @@ FACE	面部
 FANTASY	奇幻
 FAVORITES	收藏
 FIND IN F5	搜索编辑器
+FIT & MOTION	体型与动作
 FIT ACROSS LAYERS	跨图层适配
 FIT TO HEAD	贴合头部
 FITS BODY	适合身体
@@ -809,6 +812,7 @@ HEAD TO BODY	头部配合身体
 HEADPHONES	耳机
 HELMETS	头盔
 HIDE	隐藏
+HIPS	臀部
 HOLD	保持
 HOLD: BEFORE	按住：修改前
 HOODIES	连帽衫
@@ -1039,6 +1043,7 @@ LB + Right	LB + 右
 LBRB	LBRB
 LEFT	左
 LEGGINGS	紧身裤
+LEGS	腿部
 LESS	更少
 LINKED TIPS	发梢联动
 LIVE	实时
@@ -1275,6 +1280,7 @@ Much more	多很多
 Mullet fit	鲻鱼头贴合
 Muscle (all parts together)	肌肉（所有部位一起）
 NAILS	美甲
+NECK	颈部
 NECKLACES	项链
 NEWEST	最新
 NO COMPATIBLE ITEMS	没有兼容的单品
