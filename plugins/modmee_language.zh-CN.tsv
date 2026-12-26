@@ -80,6 +80,7 @@ ALL HAIR	全部头发
 ALL PIECES	全部单品
 ANATOMY	身体结构
 ANY AGE	任意年龄
+ANY PERSON	任意人物
 ANY SKIN	任意肤色
 APPLY TO ALL	应用到全部
 AREA	区域
@@ -311,6 +312,7 @@ CASUAL	休闲
 CATEGORY	分类
 CHANGE	更改
 CHANGED	已更改
+CHARACTER	角色
 CHARACTER PRESETS	角色预设
 CHARACTERS	角色
 CHEST	胸部
@@ -325,6 +327,7 @@ CHOOSE WHO TO EDIT	选择要编辑的人
 CHOOSE YOUR VICERPF.EXE	选择你的 VICERPF.EXE
 CLASSIC	经典
 CLEAR	清除
+CLOSE	关闭
 CLOSE MORE	收起更多
 CLOTHES	衣服
 CLOTHES - JASON	服装 - JASON
@@ -333,6 +336,7 @@ CLOTHES FIT	衣服贴合度
 CLOTHING	服装
 COLOURS & PATTERNS	颜色与图案
 COMPACT	紧凑
+COMPARE	对比
 CONFIRM	确认
 COPY	复制
 COPY CLOTHES	复制服装
@@ -601,6 +605,7 @@ Dressing	穿衣中
 Dye worn pieces	给已穿单品染色
 EAST ASIAN	东亚裔
 EDITABLE	可编辑
+EDITED	已编辑
 EDITING	编辑中
 EVERYONE	所有人
 EVERYTHING	全部
@@ -930,6 +935,9 @@ Importers build on VicePeds by FrosttysBots (MIT)	导入器基于 FrosttysBots �
 Imports read again.	已重新读取导入项。
 In Starred	在「已加星标」中
 In the editor now - a person of the world	当前在编辑器中 - 世界中的人
+In the editor now - a person of the world, applied to world	正在编辑器中 - 世界中的人，已应用到世界
+In the editor now - a person of the world, private draft	正在编辑器中 - 世界中的人，私有草稿
+In the editor now - own look	正在编辑器中 - 自有外观
 In the game	游戏中佩戴的
 Includes readable fields only	仅包含可读取的字段
 Including your AutoFit converter's data	包括你的 AutoFit 转换器的数据
@@ -1738,12 +1746,14 @@ Runs hidden, about a minute	后台运行，约一分钟
 SAVE HERE	保存到此处
 SAVE LOOK	保存外观
 SAVE NAME	保存名称
+SAVED	已存
 SAVED CHARACTERS	已保存的角色
 SAVED LOOKS	已保存的外观
 SAVED OUTFITS	已保存的服装
 SEARCH	搜索
 SELECT	选择
 SEPARATE TIPS	发梢单独
+SETTINGS	设置
 SHAKE	摇头
 SHAPE OF THE CLOTHES	衣服的形状
 SHARE	共享
@@ -1988,6 +1998,7 @@ TAKING PICTURES	正在拍照
 TATTOOS	纹身
 TATTOOS - JASON	纹身 - JASON
 TATTOOS - LUCIA	纹身 - LUCIA
+THE NEAREST PERSON	最近的人
 THE WHOLE BODY	整个身体
 THIS CHARACTER	此角色
 TILT	侧头
@@ -2306,6 +2317,11 @@ VEST	背心
 VESTS	背心
 VICEPEDS   /   CHARACTERS	VICEPEDS   /   角色
 VIEW	视角
+VIEW: FACE	视角：面部
+VIEW: FEET	视角：脚部
+VIEW: LEGS	视角：腿部
+VIEW: UPPER BODY	视角：上身
+VIEW: WHOLE BODY	视角：全身
 VROID HUB   /   FULL AVATAR	VROID HUB   /   完整形象
 VROID HUB ACCOUNT	VROID HUB 账户
 VRoid Hub   /   Full avatar	VRoid Hub   /   完整形象
