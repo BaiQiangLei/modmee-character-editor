@@ -104,15 +104,57 @@ Age	年龄
 All	全部
 All 40 places are taken: remove one first (select it, press Delete).	40 个位置都被占用：请先移除一个（选中后按 Delete）。
 All 40 slots occupied. No files replaced.	40 个槽位已满。未替换任何文件。
+All armor off	去除全部护甲
+All bags off	去除全部包袋
+All beard colour off	去除全部胡须颜色
+All beard off	去除全部胡须
+All bikini off	去除全部比基尼
+All bodysuits off	去除全部连体衣
+All bracelets off	去除全部手链
+All bras off	去除全部文胸
 All categories	所有类别
+All chest hair off	去除全部胸毛
 All clothes	全部衣服
 All clothes. Other cuts may clip.	全部衣服。其他版型可能穿模。
+All coveralls off	去除全部连体工装
+All dresses off	去除全部连衣裙
+All eyebrows off	去除全部眉毛
+All glasses off	去除全部眼镜
+All gloves off	去除全部手套
+All grills off	去除全部牙饰
 All hair	全部头发
+All hair colour off	去除全部发色
+All hairstyle off	去除全部发型
+All hats off	去除全部帽子
+All headphones off	去除全部耳机
+All helmets off	去除全部头盔
+All hoodies off	去除全部连帽衫
+All jackets off	去除全部夹克
+All leggings off	去除全部紧身裤
+All makeup off	去除全部妆容
 All mask fits are shown. Search Mascot for animal heads. Fit varies by body.	显示所有面具版型。搜索 Mascot 可找动物头套。贴合度因身体而异。
+All masks off	去除全部面具
+All nails off	去除全部美甲
+All necklaces off	去除全部项链
+All other off	去除全部其他
+All outfits off	去除全部套装
+All pants off	去除全部裤子
 All pieces	全部单品
+All piercings off	去除全部穿孔饰品
+All rings off	去除全部戒指
 All saved looks	全部已保存的外观
 All sections locked. Change locks on Saved.	所有部分已锁定。可在“已保存”中更改锁定。
 All sections unlocked.	所有部分已解锁。
+All shirts off	去除全部衬衫
+All shoes off	去除全部鞋子
+All shorts off	去除全部短裤
+All skirts off	去除全部裙子
+All socks off	去除全部袜子
+All sweatshirts off	去除全部卫衣
+All tattoos off	去除全部纹身
+All tops off	去除全部上装
+All vests off	去除全部背心
+All watches off	去除全部手表
 Already in the GTA wardrobe.	已在 GTA 衣柜中。
 Already selected.	已选择。
 An import is still on its way: one at a time.	仍有一项导入正在进行：一次只能导入一项。
@@ -676,6 +718,7 @@ FABRIC COLOURS	面料颜色
 FACE	面部
 FANTASY	奇幻
 FAVORITES	收藏
+FEET AND ANKLES	脚部和脚踝
 FIND IN F5	搜索编辑器
 FIT & MOTION	体型与动作
 FIT ACROSS LAYERS	跨图层适配
@@ -696,6 +739,7 @@ Face refresh unavailable on this renderer. Jaw, chin, cheek, nose and lip change
 Failed fits	适配失败
 Favorites in other categories	其他类别中的收藏
 Feet	脚部
+Feet and ankles	脚部和脚踝
 File missing or changed. Select it again.	文件缺失或已变化。请重新选择。
 File saved. Clipboard busy. Choose Show last export to drag the file into chat.	文件已保存。剪贴板被占用。请选择「显示上次导出」，把文件拖进聊天。
 File selected in Explorer. Drag it into chat.	已在资源管理器中选中文件。把它拖进聊天即可。
@@ -812,9 +856,11 @@ HAIR AND BEARD - JASON	发型与胡须 - JASON
 HAIR AND BEARD - LUCIA	发型与胡须 - LUCIA
 HAIR COLOUR	发色
 HAIRSTYLE	发型
+HANDS AND WRISTS	手部和手腕
 HAT	帽子
 HATS	帽子
 HEAD	头部
+HEAD AND NECK	头颈部
 HEAD TO BODY	头部配合身体
 HEADPHONES	耳机
 HELMETS	头盔
@@ -845,6 +891,7 @@ Hand	手
 Hand, left	手，左
 Hand, right	手，右
 Hands	双手
+Hands and wrists	手部和手腕
 Has a picture on a garment. It shows once the garment is installed from FurrVI Studio.	图片在一件服装上。从 FurrVI Studio 安装该服装后显示。
 Hat	帽子
 Hats: Jason's original	帽子：Jason 的原版
@@ -2024,6 +2071,7 @@ TIPS	发梢
 TOOLS	工具
 TOP	上衣
 TOPS	上装
+TORSO FRONT	躯干正面
 TRY ON	试穿
 TRYING ON	试穿中
 Take his own look back first, then read everyone.	请先恢复他自己的外观，再读取所有人。
@@ -2242,6 +2290,7 @@ Tops: Jason's original	上装：Jason 的原版
 Tops: Jason's own	上装：Jason 的自有
 Tops: Lucia's original	上装：Lucia 的原版
 Tops: Lucia's own	上装：Lucia 的自有
+Torso front	躯干正面
 Torso, centre	躯干，中间
 Torso, front	躯干，前
 Torso, right	躯干，右
